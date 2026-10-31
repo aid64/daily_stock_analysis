@@ -44,11 +44,22 @@ def ensure_file_exists(path: Path, description: str) -> None:
         fail(f"{description} is missing: {path.relative_to(ROOT)}")
 
 
+def _symlinks_disabled() -> bool:
+    """Windows 无开发者模式时 git 以 core.symlinks=false 检出软链接为文本文件。"""
+    result = subprocess.run(
+        ["git", "config", "--bool", "core.symlinks"],
+        cwd=ROOT, capture_output=True, text=True, check=False,
+    )
+    return result.returncode == 0 and result.stdout.strip().lower() == "false"
+
+
 def ensure_symlink() -> None:
     ensure_file_exists(AGENTS, "canonical AGENTS.md")
     if not CLAUDE.exists():
         fail("CLAUDE.md is missing")
     if not CLAUDE.is_symlink():
+        if _symlinks_disabled() and CLAUDE.read_text(encoding="utf-8").strip() == "AGENTS.md":
+            return
         fail("CLAUDE.md must be a symlink to AGENTS.md")
 
     target = Path(CLAUDE.readlink())
@@ -113,6 +124,17 @@ def ensure_no_tracked_claude_artifacts() -> None:
         fail(f"tracked .claude artifact outside skills/: {path}")
 
 
+def ensure_no_tracked_agents_artifacts() -> None:
+    """`.agents/` 是本机镜像；被跟踪的副本会让第二真源重新进入仓库。"""
+    result = subprocess.run(
+        ["git", "ls-files", "--", ".agents"],
+        cwd=ROOT, capture_output=True, text=True, check=True,
+    )
+    tracked = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if tracked:
+        fail(f"tracked .agents artifacts must stay local: {', '.join(tracked[:5])}")
+
+
 def main() -> None:
     ensure_symlink()
     ensure_copilot_entry()
@@ -120,6 +142,7 @@ def main() -> None:
     ensure_skill_files()
     ensure_gitignore_rules()
     ensure_no_tracked_claude_artifacts()
+    ensure_no_tracked_agents_artifacts()
     print("[ai-assets] OK")
 
 

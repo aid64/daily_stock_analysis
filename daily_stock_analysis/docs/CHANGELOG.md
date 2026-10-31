@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [chore] 结构规整：`.qoder-credits/` 加入忽略；`.agents/skills/` 旧副本取消跟踪（本机镜像与 `.claude/skills/` 同步，单一真源不变）；`check_ai_assets.py` 兼容 Windows `core.symlinks=false` 下 `CLAUDE.md` 以文本文件检出的情况。
 - [修复] `DSA_Deck_Intraday` 限制为交易日 09:20–15:20（每20分钟）并关闭 `StartWhenAvailable`，避免盘后补跑卡在行情 prefetch、占住对比盘锁（10-28 21:03 实例）。
 - [修复] `DSA_Deck_Intraday` 执行上限 72h→30min；对比盘独占锁新增 6h 锁龄硬上限，属主 pid 存活但超龄（pid 复用/任务被杀后 launcher 存活）时按残留清除，避免次日整轮静默跳过。
 - [修复] 对比盘撮合接入涨跌停与过期报价：六源昨收按板块规则计算涨跌停（主板10%/创业板科创板20%/北交所30%/主板ST5%/ETF10%/转债20%），腾讯直连优先用显式涨跌停；涨停买入、跌停卖出、`is_stale` 报价拒单；六源链缺价的股票也走腾讯直连兜底。

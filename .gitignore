@@ -128,11 +128,14 @@ daily_stock_analysis/docs/specs/
 .workbuddy/
 
 # ── 本地工作区（AI 协作/任务追踪/agent 镜像，不入库）──
+# 历史调研文档（project-future-plan / quant-* / zhihu_*）已入库并被
+# quant_research/HANDOFF.md 等引用；它们仍可跟踪，新增任务文件默认不入库。
 .scratch/
 .agents/
 
 # AI 会话工作目录（本机工具产物）
 .zcode/
+.qoder-credits/
 pipeline.lock
 
 # 集群/审计任务临时脚本（本机产物）
