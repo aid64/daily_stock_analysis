@@ -1,7 +1,10 @@
 # ⚠️ 此 Fork 版本已废弃 (DEPRECATED)
 
+> 定位：说明本 Fork 已废弃、功能已迁入根目录上游 v3.26.0，仅作历史对照 ｜ 最近修订：2026-11-14
 > 归档日期: 2026-07-17
 > 原始仓库: `zmm1234/daily_stock_analysis`
+> 状态：历史
+> 关联：[文档索引](../docs/INDEX.md)、[文档编写规范](../docs/DOCUMENTATION-STANDARD.md)
 
 ## 说明
 

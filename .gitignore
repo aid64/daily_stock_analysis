@@ -150,3 +150,19 @@ quant_research/data/pit/*.json
 
 # 工具本地忽略副本
 .zcodeignore
+
+# --- 本机 agent 探针与一次性抓取残留（2026-11-21 补） ---
+# .dsh-probe/：本机 DSH 探测脚本，非仓库资产
+.dsh-probe/
+# 根目录一次性抓取 JSON（B站/抖音/快手等调研残留），不得入库
+/am-full.json
+/am-latest.json
+/bili-*.json
+/cb-latest.json
+/cb-latest-2.json
+/cb-pkg-now.json
+/dkn-latest.json
+/dm-full.json
+/dm-latest.json
+/kp-latest.json
+/purge-latest.json

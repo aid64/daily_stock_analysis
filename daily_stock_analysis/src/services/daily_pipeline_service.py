@@ -119,12 +119,15 @@ def _run_daily_pipeline_locked(force: bool = False) -> bool:
 
     # 1-3: quant 侧三步（子进程，跨项目契约）。
     # PIT 刷新节奏（FINAL-SOLUTION 0.1）：周日全量（914 只约 2 小时，
-    # 防截面断裂回退到 56 只），工作日增量 50 只 + 优先队列保证目标债新鲜。
+    # 防截面断裂回退到 56 只），工作日增量 + 优先队列保证目标债新鲜。
+    # limit 50→150：盘前任务因休眠被跳过时（2026-10-30 实测 09:28 才启动且
+    # 与管线抢锁），50 只/轮 × 5 分钟重试无法在收盘前补齐 292 只活跃券；
+    # 增量按 last_date 只拉缺失区间，单券显著变快，150 只仍在 420s 预算内。
     is_sunday = date.today().weekday() == 6
-    # --time-budget 540：给 600s 步骤超时留余量——预算用尽优雅退出
+    # --time-budget 420：给 600s 步骤超时留余量——预算用尽优雅退出
     #（增量断点安全），不再因网络劣化把整步判失败
     pit_cmd = ([py, "update_pit_tail.py"] if is_sunday
-               else [py, "update_pit_tail.py", "--limit", "50", "--time-budget", "420"])
+               else [py, "update_pit_tail.py", "--limit", "150", "--time-budget", "420"])
     steps = [
         ("pit_tail", pit_cmd, 10800 if is_sunday else 600),
         ("assemble", [py, "build_pit_snapshot.py",

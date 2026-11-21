@@ -18,6 +18,15 @@ $ErrorActionPreference = "Stop"
 # because the fetch stalled on a weak network). The bundled local map is
 # sufficient for runtime pricing; set False explicitly if fresh costs matter.
 $env:LITELLM_LOCAL_MODEL_COST_MAP = "True"
+# Agent shells (Qoder/other) may inject [::1] into NO_PROXY; httpx/LiteLLM
+# parses it as an invalid port ':1]' and every LLM call fails. Keep the
+# bracketed IPv6 form out of the server environment (::1 remains covered).
+if ($env:NO_PROXY) {
+    $cleanNoProxy = @($env:NO_PROXY -split ',' | Where-Object {
+        $_.Trim() -and $_.Trim() -notmatch '^\[.*\]$'
+    })
+    $env:NO_PROXY = ($cleanNoProxy -join ',')
+}
 $Port = 8000
 $ProjectRoot = Split-Path -Parent $PSScriptRoot   # scripts/ 的上级 = daily_stock_analysis/
 $LogFile = Join-Path $ProjectRoot "logs\keepalive.log"
