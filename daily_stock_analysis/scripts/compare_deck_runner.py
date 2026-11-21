@@ -40,6 +40,7 @@ LEDGER = PROJECT_DIR.parent / ".scratch" / "dsa-strategy-validation" / "compare_
 CAPITAL = 12411.0
 LEDGER_SCHEMA_VERSION = 3
 _TRADING_OK = True  # 交易闸: _main_inner 按时段设置(15:10 后收盘补结算为 False); 测试/直调默认放行
+_EXECUTION_GATE = None  # run_open 期间按墙钟二次校验开盘窗；慢预取跨过 10:00 时拒单
 _session_now: datetime | None = None  # 入口捕获的会话时间（交易所戳优先）; 慢行情后不得二次取时
 EX_DATE = date.today()  # 交易所日历日（_main_inner 启动时取墙钟日期；旧行情戳只用于报价新鲜度，不倒拨运行日期）
 COMM_RATE, COMM_MIN = 0.0000845, 5.0
@@ -368,7 +369,7 @@ def is_trading_session(now: datetime | None = None) -> bool:
 
     撮合窗截止 15:00: 15:00-15:10 为只结算窗（新成交闸关闭, 见 _fills_open/_session_gate）。"""
     now = now or datetime.now()
-    if now.weekday() >= 5:
+    if not is_exchange_trading_day(now.date()):
         return False
     hm = now.hour * 100 + now.minute
     return (930 <= hm <= 1130) or (1300 <= hm <= 1510)
@@ -605,9 +606,12 @@ def apply_orders(slot: dict, sells: list[dict], buys: list[dict], px: dict,
         )
 
     day_keys = slot.setdefault("_executed_keys", {}).setdefault(str(EX_DATE), [])
+    gate = globals().get("_EXECUTION_GATE")
+    trading_ok = _TRADING_OK and (gate is None or gate())
     ctx = ExecutionContext(slot=slot_name or "deck", trading_day=EX_DATE,
-                           trading_ok=_TRADING_OK, executed_order_keys=frozenset(day_keys))
-    result = execute_intents(float(slot.get("cash", 0.0)), lots, intents, quotes, ctx)
+                           trading_ok=trading_ok, executed_order_keys=frozenset(day_keys))
+    result = execute_intents(float(slot.get("cash", 0.0)), lots, intents, quotes, ctx,
+                              asset_policies=_deck_asset_policies())
     for key in result.order_keys:
         if key not in day_keys:
             day_keys.append(key)
@@ -632,6 +636,62 @@ def apply_orders(slot: dict, sells: list[dict], buys: list[dict], px: dict,
     for r in rejects:
         log.warning("apply_orders: %s", r)
     return rejects
+
+
+# 可重试拒绝: 行情缺失/过期、涨跌停、T+1、非撮合窗——下一撮合窗可能成交。
+# 资金不足/整手/无持仓/超卖/重复单属结构性问题: 逐日重复同一意图不会改变结果,
+# 若当作可重试会永久阻塞注册表。注：债券 ETF 曾因 lot=100 与单槽本金冲突而
+# 一手买不起（511010 一手 ¥1.4 万 > ¥1.24 万），现已按 10 份申报单位修正。
+_RETRYABLE_REJECT_REASONS = frozenset({
+    "session_closed", "no_quote", "stale_quote", "price_invalid",
+    "limit_up_down", "t_plus_1",
+})
+
+
+def _reject_reason(reject: object) -> str:
+    m = re.search(r"拒绝\[([a-zA-Z0-9_]+)\]", str(reject or ""))
+    return m.group(1).lower() if m else ""
+
+
+def _split_rejects(rejects: list[str]) -> tuple[list[str], list[str]]:
+    """按拒绝原因拆成 (可重试, 结构性)。无法解析的拒绝按结构性处理。"""
+    retryable: list[str] = []
+    structural: list[str] = []
+    for r in rejects:
+        (retryable if _reject_reason(r) in _RETRYABLE_REJECT_REASONS else structural).append(r)
+    return retryable, structural
+
+
+def _slot_state(slot: dict) -> tuple:
+    """现金 + 持仓快照: 判断本次撮合是否已有成交（用于区分【部分】/【顺延】）。"""
+    return (round(float(slot.get("cash") or 0.0), 2),
+            tuple(sorted((str(h.get("symbol")), int(h.get("qty") or 0))
+                         for h in slot.get("holds", []))))
+
+
+def _order_feedback(slot: dict, before: tuple, rejects: list[str], *,
+                    action: str, deferred: str) -> list[str]:
+    """统一成交反馈，供 `_subtask_registry_pass` 判定是否续做。
+
+    - 仅结构性拒绝 → 普通完成消息（注明结构性未成交，不再逐日重试）。
+    - 可重试拒绝且有成交 → 【部分】（注册表不登记，下一撮合窗只补差额）。
+    - 可重试拒绝且无成交 → 【顺延】。
+    """
+    if not rejects:
+        return [action]
+    retryable, structural = _split_rejects(rejects)
+    structural_note = ("；结构性未成交(不再重试): " + "; ".join(structural)[:120]) if structural else ""
+    if not retryable:
+        detail = "; ".join(structural)[:120]
+        if _slot_state(slot) == before:
+            # 无成交时不冒充"调仓→"; 结构性原因不会因重试改变, 不再占用注册表
+            target_msg = re.sub(r"(?:月度调仓|月度再平衡|调仓|建仓)→", "目标→", action)
+            return [f"{target_msg}（结构性未成交, 不再重试: {detail}）"]
+        return [f"{action}（结构性未成交: {detail}）"]
+    detail = "; ".join(retryable)[:160]
+    if _slot_state(slot) != before:
+        return [f"【部分】{action}（部分未成交 {len(retryable)} 笔: {detail}{structural_note}）"]
+    return [f"【顺延】{deferred}（未成交: {detail}{structural_note}）"]
 
 
 def _num(value) -> float:
@@ -923,6 +983,7 @@ def momentum_signal(led: dict, px: dict, dry: bool, fills_ok: bool | None = None
         tradable = fills_ok if fills_ok is not None else _session_fills_ok()
         now = globals().get("_session_now") or datetime.now()
         rejects: list[str] = []
+        before = _slot_state(slot)
         if changed and not tradable:
             log.warning("非交易时段(交易所 %s), A 槽调仓抑制为只记录", now)
         if changed and tradable:
@@ -935,9 +996,10 @@ def momentum_signal(led: dict, px: dict, dry: bool, fills_ok: bool | None = None
             return [f"A_动量 目标未变(as_of {data.get('as_of')})"]
         if not tradable:
             return [f"【顺延】A_动量 目标→{sorted(target)} (非撮合时段, 未成交, 待续做)"]
-        if rejects:
-            return [f"A_动量 调仓→{sorted(target)} (部分未成交: {len(rejects)} 笔被拒)"]
-        return [f"A_动量 调仓→{sorted(target)}"]
+        return _order_feedback(
+            slot, before, rejects,
+            action=f"A_动量 调仓→{sorted(target)}",
+            deferred=f"A_动量 目标→{sorted(target)} (未成交, 待续做)")
     except Exception as exc:
         log.error("A 动量引擎信号失败: %r", exc)
         return ["【异常】A_动量 引擎信号提取失败, 持仓不变"]
@@ -976,6 +1038,7 @@ def rotation_signal(led: dict, px: dict, dry: bool, fills_ok: bool | None = None
     now = globals().get("_session_now") or datetime.now()
     tradable = fills_ok if fills_ok is not None else _session_fills_ok()
     rejects: list[str] = []
+    before = _slot_state(slot)
     if tradable:
         rejects = apply_orders(slot, sells, buys, px)
     else:
@@ -985,9 +1048,10 @@ def rotation_signal(led: dict, px: dict, dry: bool, fills_ok: bool | None = None
     slot["note"] = f"信号 {datetime.now():%m-%d %H:%M} 25日{scores[best]:+.2%}→{target or '空仓'}"
     if not tradable:
         return [f"【顺延】B_轮动 目标→{target or '空仓'} (非撮合时段, 未成交, 待续做)"]
-    if rejects:
-        return [f"B_轮动 调仓→{target or '空仓'} (部分未成交: {len(rejects)} 笔被拒)"]
-    return [f"B_轮动 调仓→{target or '空仓'}"]
+    return _order_feedback(
+        slot, before, rejects,
+        action=f"B_轮动 调仓→{target or '空仓'}",
+        deferred=f"B_轮动 目标→{target or '空仓'} (未成交, 待续做)")
 
 
 def smallcap_universe(month_end: str, exclude_new: bool, top: int) -> list[dict]:
@@ -995,8 +1059,10 @@ def smallcap_universe(month_end: str, exclude_new: bool, top: int) -> list[dict]
     pro = ts_client()
     db = pro.call("daily_basic", trade_date=month_end, fields="ts_code,circ_mv,close")
     sb = pro.call("stock_basic", list_status="L", fields="ts_code,name,list_date")
-    if db is None or sb is None:
-        raise RuntimeError("daily_basic/stock_basic 数据源不可用")
+    if db is None or db.empty:
+        raise RuntimeError(f"daily_basic {month_end} 无数据（非交易日或数据未就绪）")
+    if sb is None or sb.empty:
+        raise RuntimeError("stock_basic 数据源不可用")
     df = db.merge(sb, on="ts_code", how="left").dropna(subset=["circ_mv", "name"])
     # 退市整理股（如 301139 元道退）仍会出现在 list_status=L 中；与 ST 同属
     # 不可投资壳/退市风险池，必须剔除，否则小市值会把它当折价标的买入。
@@ -1043,17 +1109,26 @@ def smallcap_rebalance(led: dict, slot_name: str, slots: int, cap_per: float,
             continue
         picks_syms.append(sym)
         picks.append({"symbol": sym, "name": r["name"], "price": price, "qty": qty})
+    if not picks:
+        # 空候选/全无报价不得当成"清仓信号"（2026-11-02 非交易日月末实测）。
+        return [f"【异常】{slot_name} 月末候选无有效报价({len(recs)} 只), 持仓不变"]
     sells = [{"symbol": h["symbol"], "qty": h["qty"], "price": px.get(h["symbol"], {}).get("price") or h["price"], "is_stock": True}
              for h in slot.get("holds", []) if h["symbol"] not in picks_syms]
     if dry:
         return [f"{slot_name}(dry) 目标{picks_syms}"]
+    target_syms = [p["symbol"] for p in picks]
+    before = _slot_state(slot)
     rejects = apply_orders(slot, sells, [
         {"symbol": p["symbol"], "name": p["name"], "qty": p["qty"], "price": p["price"], "is_stock": True} for p in picks], px)
     slot["universe_rule"] = slot.get("universe_rule", "") + f" | 最后选股 {month_end}"
     if rejects:
-        slot["note"] = f"{EX_DATE} 调仓被拒: {rejects[0][:80]}"
-        return [f"【顺延】{slot_name} 未成交: {'; '.join(rejects)[:160]}"]
-    return [f"{slot_name} 月度再平衡→{[p['symbol'] for p in picks] or '空仓'}"]
+        slot["note"] = f"{EX_DATE} 调仓未成交: {rejects[0][:80]}"
+    else:
+        slot["note"] = f"{EX_DATE} 月末候选{len(picks)}只: " + " ".join(p["symbol"] for p in picks[:3])
+    return _order_feedback(
+        slot, before, rejects,
+        action=f"{slot_name} 月度再平衡→{target_syms or '空仓'}",
+        deferred=f"{slot_name} 目标→{target_syms or '空仓'} (未成交, 待续做)")
 
 
 def pead_rebalance(led: dict, px: dict, dry: bool) -> list[str]:
@@ -1089,12 +1164,17 @@ def pead_rebalance(led: dict, px: dict, dry: bool) -> list[str]:
                 for p in picks if p["symbol"] not in {h["symbol"] for h in slot.get("holds", [])}]
         for h in slot.get("holds", []):
             h.setdefault("held_since", EX_DATE.isoformat())
+        target_syms = [p["symbol"] for p in picks]
+        before = _slot_state(slot)
         rejects = apply_orders(slot, sells, buys, px)
         if rejects:
-            slot["note"] = f"{EX_DATE} 调仓被拒: {rejects[0][:80]}"
-            return [f"【顺延】I_PEAD 未成交: {'; '.join(rejects)[:160]}"]
-        slot["note"] = f"{EX_DATE} 候选{len(cands)}→持仓{len(picks)}"
-        return [f"I_PEAD 调仓→{[p['symbol'] for p in picks] or '空仓'}"]
+            slot["note"] = f"{EX_DATE} 调仓未成交: {rejects[0][:80]}"
+        else:
+            slot["note"] = f"{EX_DATE} 候选{len(cands)}→持仓{len(picks)}"
+        return _order_feedback(
+            slot, before, rejects,
+            action=f"I_PEAD 调仓→{target_syms or '空仓'}",
+            deferred=f"I_PEAD 目标→{target_syms or '空仓'} (未成交, 待续做)")
     except Exception as exc:
         log.error("I_PEAD 调仓失败: %r", exc)
         return ["【异常】I_PEAD 候选重取失败, 持仓不变"]
@@ -1128,12 +1208,17 @@ def reversal_rebalance(led: dict, px: dict, dry: bool) -> list[str]:
                  for h in slot.get("holds", []) if h["symbol"] not in {p["symbol"] for p in picks}]
         buys = [{"symbol": p["symbol"], "name": p["name"], "qty": p["qty"], "price": p["price"], "is_stock": True}
                 for p in picks if p["symbol"] not in {h["symbol"] for h in slot.get("holds", [])}]
+        target_syms = [p["symbol"] for p in picks]
+        before = _slot_state(slot)
         rejects = apply_orders(slot, sells, buys, px)
         if rejects:
-            slot["note"] = f"{EX_DATE} 调仓被拒: {rejects[0][:80]}"
-            return [f"【顺延】J_反转 未成交: {'; '.join(rejects)[:160]}"]
-        slot["note"] = f"{EX_DATE} 21日跌幅最深候选: " + " ".join(f"{p['name']}{p['ret21']:+.0f}%" for p in picks[:3])
-        return [f"J_反转 调仓→{[p['symbol'] for p in picks] or '空仓'}"]
+            slot["note"] = f"{EX_DATE} 调仓未成交: {rejects[0][:80]}"
+        else:
+            slot["note"] = f"{EX_DATE} 21日跌幅最深候选: " + " ".join(f"{p['name']}{p['ret21']:+.0f}%" for p in picks[:3])
+        return _order_feedback(
+            slot, before, rejects,
+            action=f"J_反转 调仓→{target_syms or '空仓'}",
+            deferred=f"J_反转 目标→{target_syms or '空仓'} (未成交, 待续做)")
     except Exception as exc:
         log.error("J_反转 调仓失败: %r", exc)
         return ["【异常】J_反转 候选重取失败, 持仓不变"]
@@ -1216,12 +1301,17 @@ def buywatch_rebalance(led: dict, px: dict, dry: bool) -> list[str]:
                  for h in slot.get("holds", []) if h["symbol"] not in {p["symbol"] for p in picks}]
         buys = [{"symbol": p["symbol"], "name": p["name"], "qty": p["qty"], "price": p["price"], "is_stock": True}
                 for p in picks if p["symbol"] not in {h["symbol"] for h in slot.get("holds", [])}]
+        target_syms = [p["symbol"] for p in picks]
+        before = _slot_state(slot)
         rejects = apply_orders(slot, sells, buys, px)
         if rejects:
-            slot["note"] = f"{EX_DATE} 调仓被拒: {rejects[0][:80]}"
-            return [f"【顺延】K_项目选股 未成交: {'; '.join(rejects)[:160]}"]
-        slot["note"] = f"{EX_DATE} " + " ".join(f"{p['name']}(分{p['score']})" for p in picks[:3])
-        return [f"K_项目选股 调仓→{[p['symbol'] for p in picks]}"]
+            slot["note"] = f"{EX_DATE} 调仓未成交: {rejects[0][:80]}"
+        else:
+            slot["note"] = f"{EX_DATE} " + " ".join(f"{p['name']}(分{p['score']})" for p in picks[:3])
+        return _order_feedback(
+            slot, before, rejects,
+            action=f"K_项目选股 调仓→{target_syms}",
+            deferred=f"K_项目选股 目标→{target_syms} (未成交, 待续做)")
     except Exception as exc:
         log.error("K_项目选股 调仓失败: %r", exc)
         return ["【异常】K_项目选股 候选重取失败, 持仓不变"]
@@ -1236,7 +1326,16 @@ def names_of(cands: list[dict]) -> dict[str, str]:
 
 
 def _prev_month_end() -> str:
+    """上一月最后一个交易日，不能用自然月末。
+
+    2026-10-31 是周六：daily_basic(trade_date=20261031) 返回空截面，
+    smallcap_rebalance 会把空目标误当成"清仓"执行（2026-11-02 实测）。
+    """
     t = EX_DATE.replace(day=1) - timedelta(days=1)
+    for _ in range(31):
+        if is_exchange_trading_day(t):
+            return f"{t:%Y%m%d}"
+        t -= timedelta(days=1)
     return f"{t:%Y%m%d}"
 
 
@@ -1267,19 +1366,45 @@ def _is_month_first_trading_day() -> bool:
 
 
 def _lot_size(symbol: str) -> int:
-    """ETF/股票 100 股/手；转债 10 张/手。
+    """申报单位：转债 10 张/手；债券 ETF 10 份/手；股票与股票 ETF 100 股/手。
 
-    511010 等债券 ETF 的最小交易单位同样是 100 份；此前按 10 份处理会与
-    paper_execution 的 ETF 政策冲突，买入被 lot_size 拒绝。
+    债券 ETF 的 10 份申报单位来自 quant 引擎配置（etf_mwu.yaml / etf_mwu_cb_monthly.yaml
+    的 defensive_lot_size: 10）——引擎按 10 份生成防御目标，执行侧必须同口径，否则
+    引擎说「进防御」而执行侧算出一手 1.4 万元 > 单槽本金，防御腿会永久空仓。
+    paper_execution 的 ETF 默认 lot=100 只适合股票 ETF；债券 ETF 的放宽在
+    _deck_asset_policies() 里按调用传入，不改全局默认。
     """
     try:
         from src.core.paper_execution import AssetClass
         from src.services import deck_registry
         if deck_registry.classify_symbol(symbol) == AssetClass.CB:
             return 10
+        if symbol in _BOND_ETF_SYMBOLS:
+            return _BOND_ETF_LOT
     except Exception:
         pass
     return 100
+
+
+# 债券 ETF：交易所申报单位 10 份，与 quant 引擎 defensive_lot_size 一致。
+_BOND_ETF_LOT = 10
+_BOND_ETF_SYMBOLS = frozenset({"511010.SH", "511260.SH"})
+
+
+def _deck_asset_policies():
+    """runner 侧资产策略：ETF 申报单位放宽到 10 份，以容纳债券 ETF。
+
+    paper_execution 默认 ETF lot=100（对股票 ETF 正确）。放宽到 10 不会放松股票 ETF：
+    本文件所有买入数量都由 _lot_size 计算，股票 ETF 恒为 100 的整数倍，
+    必然也是 10 的整数倍。
+    """
+    from src.core.paper_execution import AssetClass, AssetPolicy, DEFAULT_ASSET_POLICIES
+    pol = dict(DEFAULT_ASSET_POLICIES)
+    base = pol[AssetClass.ETF]
+    pol[AssetClass.ETF] = AssetPolicy(
+        base.asset_class, lot_size=_BOND_ETF_LOT,
+        t_plus_1=base.t_plus_1, fixed_value=base.fixed_value)
+    return pol
 
 
 def mwu_target_orders(target: dict[str, float], cur: dict[str, int], prices: dict[str, float],
@@ -1356,6 +1481,7 @@ def mwu_rebalance(led: dict, px: dict, dry: bool, slot_name: str = "G_MWU融合"
         now = globals().get("_session_now") or datetime.now()
         tradable = fills_ok if fills_ok is not None else _session_fills_ok()
         rejects: list[str] = []
+        before = _slot_state(slot)
         if (sells or buys) and not tradable:
             log.warning("非交易时段(交易所 %s), %s 调仓抑制为只记录", now, slot_name)
         if (sells or buys) and tradable:
@@ -1367,9 +1493,10 @@ def mwu_rebalance(led: dict, px: dict, dry: bool, slot_name: str = "G_MWU融合"
             return [f"{slot_name} 目标未变(as_of {data.get('as_of')}){cash_note}"]
         if not tradable:
             return [f"【顺延】{slot_name} 目标→{sorted(target)} (非撮合时段, 未成交, 待续做){cash_note}"]
-        if rejects:
-            return [f"{slot_name} 调仓→{sorted(target)} (部分未成交: {len(rejects)} 笔被拒){cash_note}"]
-        return [f"{slot_name} 调仓→{sorted(target)}{cash_note}"]
+        return _order_feedback(
+            slot, before, rejects,
+            action=f"{slot_name} 调仓→{sorted(target)}{cash_note}",
+            deferred=f"{slot_name} 目标→{sorted(target)} (未成交, 待续做){cash_note}")
     except Exception as exc:
         log.error("%s 调仓失败: %r", slot_name, exc)
         return [f"【异常】{slot_name} 引擎目标提取失败, 持仓保持不变"]
@@ -1389,6 +1516,27 @@ def cb_target_lots(targets: dict, px: dict, e2_defensive: bool, capital: float =
     return want
 
 
+def _plan_stale_gap(plan: dict) -> int:
+    # 计划新鲜度：调仓日与 PIT 末端相差的季度数。仅用于运行时告警，不改变执行行为。
+    a = str(plan.get('latest_rebalance') or '')[:10]
+    b = str(plan.get('pit_end') or '')[:10]
+    if len(a) != 10 or len(b) != 10:
+        return 0
+    ya = a[0:4]
+    ma = a[5:7]
+    yb = b[0:4]
+    mb = b[5:7]
+    if not (ya.isdigit() and ma.isdigit() and yb.isdigit() and mb.isdigit()):
+        return 0
+    ima = int(ma)
+    imb = int(mb)
+    if ima < 1 or ima > 12 or imb < 1 or imb > 12:
+        return 0
+    qa = int(ya) * 4 + (ima - 1) // 3
+    qb = int(yb) * 4 + (imb - 1) // 3
+    return qb - qa if qb > qa else 0
+
+
 def cb_rebalance(led: dict, px: dict, dry: bool) -> list[dict]:
     """E 月度调仓：重取引擎目标 → 按 weight 换算整手张数 → 与持仓 diff 先卖后买。"""
     ctrl = led.setdefault("_control", {})
@@ -1403,8 +1551,17 @@ def cb_rebalance(led: dict, px: dict, dry: bool) -> list[dict]:
             log.error("E 月度调仓: quant 导出失败(exit=%s) %s", r.returncode, (r.stderr or "")[-300:])
             return [f"【异常】E 月度调仓: quant 导出失败(exit={r.returncode}), 持仓不变"]
         plan = json.loads((PROJECT_DIR.parent / "quant_research" / "output" / "paper_tracking" / "current_plan.json").read_text(encoding="utf-8"))
+        _stale_q = _plan_stale_gap(plan)
+        if _stale_q > 1:
+            log.warning('E 月度调仓: 下发计划已过期 %d 个季度（调仓日 %s / PIT 末端 %s），仍将按其目标执行；如需让位现金请先重新生成计划',
+                        _stale_q, str(plan.get('latest_rebalance')), str(plan.get('pit_end')))
         targets = {k: v for k, v in (plan.get("targets") or {}).items()
                    if isinstance(v, dict) and v.get("signal_state") == "executable"}
+        # 让位现金显式分支：目标为空时按现金处理并留下可读记录（第 121 轮）
+        cash_reason = ""
+        if not targets:
+            cash_reason = str(plan.get("no_action_reason") or "目标为空且未给出原因")
+            log.error("E 月度调仓: 让位现金（%s），按现金处理清空持仓", cash_reason)
         slot = led["strategies"]["E_可转债双低"]
         cur = {h["symbol"]: h["qty"] for h in slot.get("holds", [])}
         ensure_prices(px, sorted(targets))
@@ -1422,12 +1579,18 @@ def cb_rebalance(led: dict, px: dict, dry: bool) -> list[dict]:
         sells = [s for s in sells if s["qty"] > 0]
         buys = [{"symbol": sym, "qty": lots - cur.get(sym, 0), "price": price_of[sym]}
                 for sym, lots in want.items() if lots > cur.get(sym, 0)]
+        before = _slot_state(slot)
         rejects = apply_orders(slot, sells, buys, px)
         if rejects:
-            slot["note"] = f"月度调仓 {EX_DATE} 被拒: {rejects[0][:80]}"
-            return [f"【顺延】E_可转债双低 未成交: {'; '.join(rejects)[:160]}"]
-        slot["note"] = f"月度调仓 {EX_DATE} 目标{len(want)}只 executable"
-        return [f"E_可转债双低 月度调仓→{sorted(want)}"]
+            slot["note"] = f"月度调仓 {EX_DATE} 未成交: {rejects[0][:80]}"
+        elif cash_reason:
+            slot["note"] = f"让位现金 {EX_DATE}: {cash_reason[:80]}"
+        else:
+            slot["note"] = f"月度调仓 {EX_DATE} 目标{len(want)}只 executable"
+        return _order_feedback(
+            slot, before, rejects,
+            action=("E_可转债双低 让位现金→清仓" if cash_reason else f"E_可转债双低 月度调仓→{sorted(want)}"),
+            deferred=f"E_可转债双低 目标→{sorted(want)} (未成交, 待续做)")
     except Exception as exc:
         log.error("E 月度调仓失败: %r", exc)
         return [f"【异常】E 月度调仓失败: {exc!r:.120}"]
@@ -1693,8 +1856,12 @@ def risk_round(led: dict, px: dict, dry: bool) -> list[dict]:
                         after = sum(h["qty"] for h in slot.get("holds", []))
                         if after < before:
                             reduced_any = True
+                            slot["note"] = (f"{EX_DATE} 熔断一级减1/3: {before}→{after}"
+                                            f"（{cause[:40]}）")
                         elif before > 0:
                             pending.append(s)   # 有仓但卖单全被拒(如T+1) → 不得声称已减仓
+                            slot["note"] = (f"{EX_DATE} 熔断一级减1/3 未成交, 持仓{before}不变"
+                                            f"（{cause[:40]}）")
                 if reduced_any:
                     crash = "watch"
                     ctrl["crash_state"] = "watch"
@@ -1728,6 +1895,11 @@ def risk_round(led: dict, px: dict, dry: bool) -> list[dict]:
                             if before > 0 and after >= before:
                                 cleared = False
                                 pending_clear.append(s)   # 清仓卖单全被拒 → 不得声称已清仓
+                                slot["note"] = (f"{EX_DATE} 熔断二级清仓未成交, 持仓{before}不变"
+                                                f"（{cause[:40]}）")
+                            else:
+                                slot["note"] = (f"{EX_DATE} 熔断二级清仓: {before}→{after}"
+                                                f"（{cause[:40]}）")
                     if cleared:
                         crash = "defensive"
                         ctrl["crash_state"] = "defensive"
@@ -1762,10 +1934,15 @@ def risk_round(led: dict, px: dict, dry: bool) -> list[dict]:
                           "price": prices.get(h["symbol"].split(".")[0], {}).get("price") or h["price"]}
                          for h in slot.get("holds", [])]
                 apply_orders(slot, sells, [], px)
-                if before <= 0 or sum(h["qty"] for h in slot.get("holds", [])) < before:
+                _after_e = sum(h["qty"] for h in slot.get("holds", []))
+                if before <= 0 or _after_e < before:
                     ew["credit_half_active"] = True
+                    slot["note"] = (f"{EX_DATE} 信用告警减半仓: {before}→{_after_e}"
+                                    f"（转债最低 {lowest}）")
                     msgs.append(f"【信用告警】转债最低 {lowest} → E 减半仓")
                 else:
+                    slot["note"] = (f"{EX_DATE} 信用告警减半仓未成交, 持仓{before}不变"
+                                    f"（转债最低 {lowest}）")
                     msgs.append(f"【信用告警】转债最低 {lowest} → E 减半卖单未成交, 待下轮重试")
         # 已减半则同一阈值事件不重复减半; 价格回升≥100 后重新武装
     elif lowest >= 100:
@@ -1859,13 +2036,21 @@ _CAL_CACHE: dict = {}
 
 
 def is_exchange_trading_day(d: date) -> bool:
-    """tushare trade_cal 交易日校验；接口失败时保守视为交易日（close_done 幂等兜底）。
+    """交易日校验：优先本地交易所日历（XSHG），不可用时回退 tushare trade_cal。
 
     周末直接 False（确定性判定, 不依赖 API 可用性: 修复两套日历函数周末降级行为不一致）。"""
     if d.weekday() >= 5:
         return False
     if _CAL_CACHE.get(d.isoformat()) is not None:
         return _CAL_CACHE[d.isoformat()]
+    try:
+        import exchange_calendars as xcals
+        import pandas as pd
+        local = bool(xcals.get_calendar("XSHG").is_session(pd.Timestamp(d)))
+        _CAL_CACHE[d.isoformat()] = local
+        return local
+    except Exception as exc:
+        log.warning("本地交易日历不可用(%s), 回退 tushare: %r", d, exc)
     result = True
     try:
         import tushare as ts
@@ -2549,12 +2734,17 @@ def holder_rebalance(led: dict, px: dict, dry: bool) -> list[str]:
                  for h in slot.get("holds", []) if h["symbol"] not in {p["symbol"] for p in picks}]
         buys = [{"symbol": p["symbol"], "name": p["name"], "qty": p["qty"], "price": p["price"], "is_stock": True}
                 for p in picks if p["symbol"] not in {h["symbol"] for h in slot.get("holds", [])}]
+        target_syms = [p["symbol"] for p in picks]
+        before = _slot_state(slot)
         rejects = apply_orders(slot, sells, buys, px)
         if rejects:
-            slot["note"] = f"{EX_DATE} 调仓被拒: {rejects[0][:80]}"
-            return [f"【顺延】M_筹码集中度 未成交: {'; '.join(rejects)[:160]}"]
-        slot["note"] = f"{EX_DATE} 户数降幅候选: " + " ".join(f"{p['name']}{p['holder_chg']:+.0f}%" for p in picks[:3])
-        return [f"M_筹码集中度 调仓→{[p['symbol'] for p in picks] or '空仓'}"]
+            slot["note"] = f"{EX_DATE} 调仓未成交: {rejects[0][:80]}"
+        else:
+            slot["note"] = f"{EX_DATE} 户数降幅候选: " + " ".join(f"{p['name']}{p['holder_chg']:+.0f}%" for p in picks[:3])
+        return _order_feedback(
+            slot, before, rejects,
+            action=f"M_筹码集中度 调仓→{target_syms or '空仓'}",
+            deferred=f"M_筹码集中度 目标→{target_syms or '空仓'} (未成交, 待续做)")
     except Exception as exc:
         log.error("M_筹码集中度 调仓失败: %r", exc)
         return ["【异常】M_筹码集中度 候选重取失败, 持仓不变"]
@@ -2618,12 +2808,17 @@ def sequoia_scan(led: dict, px: dict, dry: bool) -> list[str]:
                  for h in slot.get("holds", []) if h["symbol"] not in {p["symbol"] for p in picks}]
         buys = [{"symbol": p["symbol"], "qty": p["qty"], "price": p["price"], "is_stock": True}
                 for p in picks if p["symbol"] not in {h["symbol"] for h in slot.get("holds", [])}]
+        target_syms = [p["symbol"] for p in picks]
+        before = _slot_state(slot)
         rejects = apply_orders(slot, sells, buys, px)
         if rejects:
-            slot["note"] = f"{EX_DATE} 调仓被拒: {rejects[0][:80]}"
-            return [f"【顺延】N_技术形态 未成交: {'; '.join(rejects)[:160]}"]
-        slot["note"] = f"{EX_DATE} 多策略命中: " + " ".join(f"{p['symbol']}×{p['hits']}" for p in picks[:3])
-        return [f"N_技术形态 调仓→{[p['symbol'] for p in picks] or '空仓'}"]
+            slot["note"] = f"{EX_DATE} 调仓未成交: {rejects[0][:80]}"
+        else:
+            slot["note"] = f"{EX_DATE} 多策略命中: " + " ".join(f"{p['symbol']}×{p['hits']}" for p in picks[:3])
+        return _order_feedback(
+            slot, before, rejects,
+            action=f"N_技术形态 调仓→{target_syms or '空仓'}",
+            deferred=f"N_技术形态 目标→{target_syms or '空仓'} (未成交, 待续做)")
     except Exception as exc:
         log.error("N_技术形态 扫描失败: %r", exc)
         return ["【异常】N_技术形态 扫描失败, 持仓不变"]
@@ -2722,12 +2917,17 @@ def industry_rebalance(led: dict, px: dict, dry: bool) -> list[str]:
                  for h in slot.get("holds", []) if h["symbol"] not in {p["symbol"] for p in picks}]
         buys = [{"symbol": p["symbol"], "qty": p["qty"], "price": p["price"], "is_stock": True}
                 for p in picks if p["symbol"] not in {h["symbol"] for h in slot.get("holds", [])}]
+        target_syms = [p["symbol"] for p in picks]
+        before = _slot_state(slot)
         rejects = apply_orders(slot, sells, buys, px)
         if rejects:
-            slot["note"] = f"{EX_DATE} 调仓被拒: {rejects[0][:80]}"
-            return [f"【顺延】O_行业轮动 未成交: {'; '.join(rejects)[:160]}"]
-        slot["note"] = f"{EX_DATE} 行业动量Top3龙头轮动"
-        return [f"O_行业轮动 调仓→{[p['symbol'] for p in picks] or '空仓'}"]
+            slot["note"] = f"{EX_DATE} 调仓未成交: {rejects[0][:80]}"
+        else:
+            slot["note"] = f"{EX_DATE} 行业动量Top3龙头轮动"
+        return _order_feedback(
+            slot, before, rejects,
+            action=f"O_行业轮动 调仓→{target_syms or '空仓'}",
+            deferred=f"O_行业轮动 目标→{target_syms or '空仓'} (未成交, 待续做)")
     except Exception as exc:
         log.error("O_行业轮动 调仓失败: %r", exc)
         return ["【异常】O_行业轮动 候选重取失败, 持仓不变"]
@@ -2918,12 +3118,14 @@ def _weekly_tasks(led: dict, px: dict, dry: bool, fills_ok: bool) -> list:
 
 def _subtask_registry_pass(led: dict, ctrl: dict, registry_key: str, key: str,
                            tasks: list, *, tag: str, fills_ok: bool,
-                           defer_labels: tuple[str, ...] = ()) -> list[str]:
+                           defer_labels: tuple[str, ...] = (),
+                           gate=None) -> list[str]:
     """子任务注册表的**唯一实现**（月频与周频共用，避免同一语义两套代码）。
 
     语义：
     - 非撮合时段 → 只顺延不执行；用空列表占位（已有部分完成记录不被覆盖）。
-    - 撮合时段 → 逐个执行未完成子任务；子任务自报【异常】/【顺延】则不登记（后续同窗续做）。
+    - 撮合时段 → 逐个执行未完成子任务；子任务自报【异常】/【顺延】/【部分】
+      则不登记（后续同窗续做）。
     - 全部成功登记 "all"，部分成功登记已完成标签列表 → 后续同窗（月内每日 /
       同周后续交易日）经列表门续做至齐备。
     - 子任务成功即清除该槽 `erp_scaled` 标记（重建后待总闸重新缩放）。
@@ -2948,6 +3150,10 @@ def _subtask_registry_pass(led: dict, ctrl: dict, registry_key: str, key: str,
     for label, slots, call in tasks:
         if label in ok or label in deferred:
             continue  # 幂等 / 周期首日延后: 不执行不登记
+        if gate is not None and not gate():
+            # 开盘窗已过: 不再启动新子任务（慢预取仍会耗时），留到收盘续做。
+            msgs.append(f"【顺延】{tag}开盘窗已过, 剩余子任务待收盘")
+            break
         try:
             sub = list(call() or [])
         except Exception as exc:                      # noqa: BLE001
@@ -2955,8 +3161,8 @@ def _subtask_registry_pass(led: dict, ctrl: dict, registry_key: str, key: str,
             msgs.append(f"【异常】{tag}子任务 {label} 失败: {exc!r:.120}")
             continue
         msgs.extend(sub)
-        if any(isinstance(m, str) and m.startswith(("【异常】", "【顺延】")) for m in sub):
-            continue  # 子策略自报失败/顺延: 不登记, 后续同窗续做
+        if any(isinstance(m, str) and m.startswith(("【异常】", "【顺延】", "【部分】")) for m in sub):
+            continue  # 子策略自报失败/顺延/部分成交: 不登记, 后续同窗补差额
         ok.append(label)
         scaled = ctrl.get("erp_scaled")
         if scaled:
@@ -2992,12 +3198,15 @@ def benchmark_build_one(led: dict, slot_name: str, symbol: str, px: dict, dry: b
         return [f"【异常】{slot_name} 现金不足一手 {symbol}"]
     if dry:
         return [f"{slot_name}(dry) 建仓→{symbol} x{qty}"]
+    before = _slot_state(slot)
     rejects = apply_orders(slot, [], [{"symbol": symbol, "qty": qty, "price": price,
                                        "is_stock": False}], px, slot_name)
-    if rejects:
-        return [f"【异常】{slot_name} 建仓被拒: {'; '.join(rejects)[:100]}"] + rejects
-    slot["note"] = f"基准建仓 {symbol} x{qty} @{price}（买入持有）"
-    return [f"{slot_name} 建仓→{symbol} x{qty}"]
+    if not rejects:
+        slot["note"] = f"基准建仓 {symbol} x{qty} @{price}（买入持有）"
+    return _order_feedback(
+        slot, before, rejects,
+        action=f"{slot_name} 建仓→{symbol} x{qty}",
+        deferred=f"{slot_name} 建仓待续做→{symbol} x{qty}")
 
 
 def _bootstrap_tasks(led: dict, px: dict, dry: bool) -> list:
@@ -3007,7 +3216,8 @@ def _bootstrap_tasks(led: dict, px: dict, dry: bool) -> list:
 
 
 def _run_due_registries(led: dict, ctrl: dict, px: dict, dry: bool, fills_ok: bool,
-                        *, defer_engine_on_period_start: bool = False) -> list[str]:
+                        *, defer_engine_on_period_start: bool = False,
+                        open_gate=None) -> list[str]:
     """执行到期的一次性/周度/月度注册表，并应用 ERP 缩放。
 
     close 与 open 共用；仅调用方决定 fills_ok 与是否写 marks/close_done。
@@ -3020,7 +3230,8 @@ def _run_due_registries(led: dict, ctrl: dict, px: dict, dry: bool, fills_ok: bo
     if not dry and ctrl.setdefault("bootstrap_done", {}).get("once") != "all":
         msgs.extend(_subtask_registry_pass(
             led, ctrl, "bootstrap_done", "once",
-            _bootstrap_tasks(led, px, dry), tag="建仓", fills_ok=fills_ok))
+            _bootstrap_tasks(led, px, dry), tag="建仓", fills_ok=fills_ok,
+            gate=open_gate))
     # 周度注册表: 与月度同构（同一语义单一实现 `_subtask_registry_pass`）。
     # 门: 周首交易日启动; 非撮合窗顺延; 部分完成(列表记录)则**同周后续交易日**续做至齐备
     #     （周频窗口只有"周首交易日"这一个，此前裸调用错过即整周丢失，且消息仍报"调仓→"）。
@@ -3035,7 +3246,7 @@ def _run_due_registries(led: dict, ctrl: dict, px: dict, dry: bool, fills_ok: bo
         msgs.extend(_subtask_registry_pass(
             led, ctrl, "week_rebalance_done", week_key,
             _weekly_tasks(led, px, dry, fills_ok), tag="周度", fills_ok=fills_ok,
-            defer_labels=week_defer))
+            defer_labels=week_defer, gate=open_gate))
     month_key = EX_DATE.isoformat()[:7]
     done = ctrl.setdefault("rebalance_done", {})
     # 月度注册表: 子策略粒度幂等 + 失败重试 + 非撮合窗顺延。
@@ -3048,7 +3259,7 @@ def _run_due_registries(led: dict, ctrl: dict, px: dict, dry: bool, fills_ok: bo
         msgs.extend(_subtask_registry_pass(
             led, ctrl, "rebalance_done", month_key,
             _monthly_tasks(led, px, dry, fills_ok), tag="月度", fills_ok=fills_ok,
-            defer_labels=month_defer))
+            defer_labels=month_defer, gate=open_gate))
     # ERP 缩放执行侧: 周度/月度重建之后调用(重建清标记 → 此处重新应用 ×0.5; 据实 + 被拒次日补做)
     msgs.extend(erp_scale_pass(led, px, dry))
     return msgs
@@ -3078,8 +3289,16 @@ def run_open(dry: bool, *, force: bool = False) -> str:
     snap_msg = maybe_refresh_snapshot(dry)
     if not dry and not force and not _open_fills_ok(datetime.now()):
         return "【顺延】开盘窗已过(快照刷新耗时)，本轮不建仓"
-    registry_msgs = _run_due_registries(
-        led, ctrl, px, dry, fills_ok=True, defer_engine_on_period_start=True)
+    # 子任务内部的行情预取可能跨过 10:00；成交前按墙钟二次校验，
+    # 跨窗时内核以 session_closed 拒单，注册表留待收盘续做（2026-11-02 修）。
+    global _EXECUTION_GATE
+    _EXECUTION_GATE = lambda: _open_fills_ok(datetime.now())
+    try:
+        registry_msgs = _run_due_registries(
+            led, ctrl, px, dry, fills_ok=True, defer_engine_on_period_start=True,
+            open_gate=_EXECUTION_GATE)
+    finally:
+        _EXECUTION_GATE = None
     after = json.dumps(
         {key: ctrl.get(key) for key in (
             "bootstrap_done", "week_rebalance_done", "rebalance_done", "erp_scaled",

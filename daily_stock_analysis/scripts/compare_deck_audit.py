@@ -7,8 +7,9 @@
   2. 执行日志：logs/compare_deck_task.log 最近 start/exit 与退出码
   3. 计划任务：DSA_Deck_Intraday 存在且已启用
   3b. 唤醒任务：DSA_Deck_Close 存在、WakeToRun、sync launcher、15:00:30
+   3c. 轮次完整性：当日 start/exit 配对，暴露被强杀的轮次
   4. 抽样净值：3 只持仓 现价×qty+cash vs 台账 equity（容差 1%）
-  5. 时间健康：交易所时间戳 vs 本机时钟偏差（提醒用，不判失败）
+  5. 时间健康：交易所时间戳 vs 行情戳滞后（与本机时钟误差分开报，提醒用，不判失败）
 """
 from __future__ import annotations
 
@@ -27,7 +28,13 @@ LEDGER = PROJECT_DIR.parent / ".scratch" / "dsa-strategy-validation" / "compare_
 TASK_LOG = PROJECT_DIR / "logs" / "compare_deck_task.log"
 BACKUP_ROOT = PROJECT_DIR / "data" / "backups"
 CLOSE_BACKUP_ROOT = PROJECT_DIR / "data" / "backups_close"
+PIT_PATH = PROJECT_DIR.parent / "quant_research" / "data" / "pit" / "convertible_pit.parquet"
 CAPITAL = 12411.0
+
+# 2.74：本地交易日历降级可见性（判定口径零变化）。日历不可用仍按工作日放行，
+# 但把降级次数与原因记下来，由报告末尾的检查项报出，不再无声。
+_CALENDAR_DEGRADED = {"hits": 0, "reason": ""}
+
 
 results: list[dict] = []
 
@@ -42,8 +49,125 @@ def _is_exchange_trading_day(d: date) -> bool:
         import exchange_calendars as xcals
         import pandas as pd
         return bool(xcals.get_calendar("XSHG").is_session(pd.Timestamp(d)))
-    except Exception:
+    except Exception as exc:
+        _CALENDAR_DEGRADED["hits"] = _CALENDAR_DEGRADED["hits"] + 1
+        _CALENDAR_DEGRADED["reason"] = repr(exc)[:80]
         return d.weekday() < 5
+
+
+def _calendar_last_session():
+    # 交易所日历覆盖末端：取不到时返回 (None, 原因)，由调用方决定如何报告。
+    try:
+        import exchange_calendars as xcals
+    except Exception as exc:
+        return None, "日历库不可用: " + type(exc).__name__
+    try:
+        return xcals.get_calendar("XSHG").last_session.date(), ""
+    except Exception as exc:
+        return None, "读取覆盖末端失败: " + type(exc).__name__
+
+
+def _calendar_coverage_gap(today, last):
+    # 覆盖天数差：正数为剩余天数，0 为最后一天，负数为已越界；last 为 None 时返回 None。
+    if last is None:
+        return None
+    return (last - today).days
+
+
+def _last_completed_session(now: datetime) -> date:
+    """最近已收盘交易日：交易日 15:00 后为当日，否则回溯上一交易日。"""
+    day = now.date()
+    if not _is_exchange_trading_day(day) or (now.hour * 100 + now.minute) < 1500:
+        day -= timedelta(days=1)
+        for _ in range(30):
+            if _is_exchange_trading_day(day):
+                break
+            day -= timedelta(days=1)
+    return day
+
+
+def _gap_slots(reason: str, led: dict) -> str:
+    # 把缺失原因里的缺价标的映射到持有它们的槽位名（只读，不推断）。
+    at = reason.find('缺价 [')
+    if at < 0:
+        return ''
+    seg = reason[at:].split(']')[0]
+    syms = [s.strip() for s in seg.split('[')[-1].split(',') if s.strip()]
+    if not syms:
+        return ''
+    digs = []
+    for s in syms:
+        d = ''
+        for ch in s:
+            if ch.isdigit():
+                d = d + ch
+        if d:
+            digs.append(d)
+    hits = []
+    for nm, slot in (led.get('strategies') or {}).items():
+        for h in (slot.get('holds') or []):
+            dg = ''
+            for ch in str(h.get('symbol') or ''):
+                if ch.isdigit():
+                    dg = dg + ch
+            if dg and dg in digs and nm not in hits:
+                hits.append(nm)
+    if not hits:
+        return '；影响槽 未匹配'
+    return '；影响槽 ' + '、'.join(hits)
+
+
+def _gap_reason(day: str, lines=None) -> str:
+    """缺失交易日的成因摘要：当日收盘轮次数、非零退出数、日志里的原因词。
+
+    只读日志，不做推断；日志不可读时显式说明，不静默返回空串。
+    """
+    if lines is None:
+        try:
+            lines = TASK_LOG.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return "日志不可读"
+    starts = 0
+    exits = 0
+    bad = 0
+    reason = ""
+    for ln in lines:
+        if not ln.startswith(day):
+            continue
+        if "close start" in ln:
+            starts += 1
+        elif "close exit=" in ln:
+            exits += 1
+            tail = ln.split("close exit=", 1)[1].strip()
+            code = tail.split(" ")[0] if tail else ""
+            if code and code != "0":
+                bad += 1
+        if not reason and "【异常】" in ln:
+            at = ln.find("【异常】")
+            reason = ln[at:at + 44].strip()
+    if starts == 0:
+        return "当日无收盘轮" if exits == 0 else "有退出无启动（日志异常）"
+    head = "收盘 %d 轮 / 非零退出 %d" % (starts, bad)
+    if reason:
+        return head + "；" + reason
+    return head
+
+
+def _missing_mark_sessions(marks: list[dict], limit: int = 5) -> list[str]:
+    """相邻 marks 之间缺失的交易日（用于暴露静默跳日，而非只看最新一条）。"""
+    dates = sorted({date.fromisoformat(str(m["date"])[:10]) for m in marks
+                    if str(m.get("date") or "")[:10]})
+    gaps: list[str] = []
+    for prev, cur in zip(dates, dates[1:]):
+        day = prev + timedelta(days=1)
+        missing: list[str] = []
+        while day < cur:
+            if _is_exchange_trading_day(day):
+                missing.append(day.isoformat())
+            day += timedelta(days=1)
+        if missing:
+            gaps.append(f"{prev}→{cur} 缺 {','.join(missing)}")
+    return gaps[-limit:]
 
 
 def tencent_live(codes6: list[str]) -> dict[str, float]:
@@ -75,7 +199,7 @@ def exchange_stamp() -> str:
 
 
 def time_health(stamp: str, now: datetime | None = None) -> tuple[str, str]:
-    """交易所时间戳 vs 本机时钟；跨日旧戳只标注，绝不做跨日相减。"""
+    """交易所时间戳相对本机的滞后；跨日旧戳只标注，绝不做跨日相减。"""
     now = now or datetime.now()
     if not stamp:
         return "WARN", "交易所时间戳缺失"
@@ -84,13 +208,25 @@ def time_health(stamp: str, now: datetime | None = None) -> tuple[str, str]:
     except ValueError:
         return "WARN", f"交易所时间戳格式异常: {stamp[:16]}"
     if ex.date() != now.date():
-        return "WARN", f"交易所时间戳 {ex:%m-%d %H:%M} 非当日（市场已收盘），不计算本机偏差"
+        # 分两种: 本机非交易日 → 时间戳停在最后交易日属正常（2026-11-21 周六实测：
+        # 原逻辑把周五 16:14 的戳判成 WARN，文案自己都写着「市场已收盘」，属噪声）。
+        # 本机是交易日而戳非当日 → 才可能是真断供，保持 WARN。
+        try:
+            from exchange_calendars import get_calendar as _gc
+            import pandas as _pd
+            _today_is_session = bool(_gc("XSHG").is_session(_pd.Timestamp(now.date())))
+        except Exception:
+            _today_is_session = now.weekday() < 5
+        if not _today_is_session:
+            return "PASS", (f"本机非交易日（{now:%Y-%m-%d} 休市），"
+                            f"交易所时间戳停在 {ex:%m-%d %H:%M} 属正常")
+        return "WARN", f"交易所时间戳 {ex:%m-%d %H:%M} 非当日（市场已收盘），不计算行情戳滞后"
     if ex.hour * 100 + ex.minute >= 1500:
-        return "PASS", f"交易所已收盘（{ex:%m-%d %H:%M}），不计算本机偏差"
-    skew_min = abs((now - ex).total_seconds()) / 60
-    status = "WARN" if skew_min > 12 * 60 else "PASS"
-    return status, (f"交易所时间戳 {ex:%m-%d %H:%M} | 本机偏差约 {skew_min/60:.1f}h"
-                    "（时钟不可信已知, 执行器已用交易所时间校准）")
+        return "PASS", f"交易所已收盘（{ex:%m-%d %H:%M}），不计算行情戳滞后"
+    lag_min = abs((now - ex).total_seconds()) / 60
+    status = "WARN" if lag_min > 12 * 60 else "PASS"
+    return status, (f"交易所时间戳 {ex:%m-%d %H:%M} | 行情戳滞后约 {lag_min/60:.1f}h"
+                    "（该量是行情源更新间隔，不是本机时钟误差；时钟已另测在秒级）")
 
 
 def source_consistency(bs_rows: list, tencent_price, stamp: str,
@@ -157,9 +293,14 @@ def main() -> int:
         # 新鲜度三态: 15:10 后今日 mark 缺失 FAIL / >15 天 FAIL / >10 天 WARN / 新鲜 PASS。
         try:
             age_days = (now - datetime.strptime(last_date, "%Y-%m-%d")).days
+            age_bad = False
         except ValueError:
             age_days = 9999
-        if after_close and trading_today and last_date != now.date().isoformat():
+            age_bad = True
+        if age_bad:
+            check("marks 最新", "FAIL",
+                  f"{last_date}，最新 mark 日期无法解析（按断供处理）")
+        elif after_close and trading_today and last_date != now.date().isoformat():
             check("marks 最新", "FAIL",
                   f"{last_date}，15:10 后今日 mark 缺失（收盘未完成）")
         elif age_days > 15:
@@ -170,6 +311,24 @@ def main() -> int:
             check("marks 最新", "PASS", f"{last_date} ({len(marks)} 条)")
     else:
         check("marks 最新", "FAIL", "无任何净值记录")
+
+    gaps = _missing_mark_sessions(marks) if marks else []
+    gaps_detail = "相邻 marks 无缺失交易日"
+    if gaps:
+        _parts = []
+        for _g in gaps:
+            _seg = _g.split("缺 ", 1)
+            if len(_seg) < 2:
+                _parts.append(_g)
+                continue
+            _days = [d.strip() for d in _seg[1].split(",") if d.strip()]
+            _annot = []
+            for d in _days:
+                _why = _gap_reason(d)
+                _annot.append(d + '(' + _why + _gap_slots(_why, led) + ')')
+            _parts.append(_seg[0] + "缺 " + ", ".join(_annot))
+        gaps_detail = "; ".join(_parts)
+    check("marks 连续性", "WARN" if gaps else "PASS", gaps_detail)
 
     ctrl = led.get("_control", {})
     ctrl_keys = {k: str(v)[:20] for k, v in ctrl.items() if k in ("close_done", "event_scan_last", "dividend_check_last", "erp_last_check")}
@@ -198,28 +357,172 @@ def main() -> int:
               f"{len(invested)}/{len(active)} 有持仓"
               + ("" if invested else "（仅基准/现金）"))
     else:
-        if after_close and trading_today:
+        if not trading_today:
+            # 非交易日（周末/节假日）本就不该收盘：判 PASS 并说明，不制造假告警。
+            # 2026-11-21 周六实测：原逻辑走 else 分支报「今日未收盘」WARN，属噪声。
+            check("注册表", "PASS",
+                  f"非交易日（{now:%Y-%m-%d} 休市），无需收盘；最近 close_done={close_done or '缺失'}")
+            check("主动槽覆盖", "PASS", "非交易日，不做覆盖判定")
+        elif after_close:
             check("注册表", "FAIL",
                   f"15:10 后今日仍未收盘 (close_done={close_done or '缺失'})")
+            check("主动槽覆盖", "WARN", "今日未收盘")
         else:
-            check("注册表", "WARN", f"今日未收盘 (close_done={close_done or '缺失'})")
-        check("主动槽覆盖", "WARN", "今日未收盘")
+            check("注册表", "PASS",
+                  f"交易日未到收盘时点（{now:%H:%M}）；最近 close_done={close_done or '缺失'}")
+            check("主动槽覆盖", "PASS", "未到收盘时点，不做覆盖判定")
 
-    # 自洽: equity ≈ cash + Σ(qty×成本价) (容差 3% — 成本价≠现价的固有偏差上限)
+    # 自洽: 槽位 equity 必须与最近一条 marks 一致。不能用 cash+成本价——
+    # 正常浮亏超过 3% 时会误报（2026-10-31 F2 浮亏 3.2% 实测 FAIL）。
+    last_equity = (marks[-1].get("equity") or {}) if marks else {}
     bad = []
     for name, s in led.get("strategies", {}).items():
-        approx = s.get("cash", 0) + sum(h["qty"] * h.get("price", 0) for h in s.get("holds", []))
-        eq = s.get("equity", 0)
-        if eq and abs(approx - eq) / max(eq, 1) > 0.03:
-            bad.append(f"{name}(¥{approx:,.0f} vs ¥{eq:,.0f})")
+        eq = float(s.get("equity") or 0)
+        mark_eq = last_equity.get(name)
+        if eq > 0 and mark_eq is not None:
+            mark_eq = float(mark_eq)
+            if abs(eq - mark_eq) / max(eq, 1) > 0.005:
+                bad.append(f"{name}(字段¥{eq:,.0f} vs mark¥{mark_eq:,.0f})")
+        if float(s.get("cash") or 0) < 0 or any(int(h.get("qty") or 0) < 0 for h in s.get("holds", [])):
+            bad.append(f"{name}(负现金/负持仓)")
     check("槽位自洽", "PASS" if not bad else "FAIL", "全部自洽" if not bad else "; ".join(bad))
+
+    # 净值停滞: 某槽 equity 连续 N 条 mark 完全不变 → 该槽实际上没有在建仓/估值。
+    # 2026-11-20 实测: H_MWU_CB融合 从 11-03 起连续 13 个交易日 12461.80 不变,
+    # 根因是债券 ETF 按 100 份/手导致一手 ¥1.4 万 > 单槽本金, 防御腿永远买不进;
+    # 当时的审计对此零提示。
+    # 分档（2026-11-20 校准）: 连续 6 档常是正常换手间隙（最近 5 个交易日无换手），
+    # 故 WARN 阈值取 10（两周）。全期 23 档的 5 个槽位（B_轮动 / L_北向择时 /
+    # N_技术形态对照 / X_事件套利 / Y_确定性收益）是已定性空仓: B/N/Y 从未启动、
+    # L 观察态不交易、X 扫描中持续否决——它们长期不动属预期内, 故不判 FAIL，
+    # 以免审计长期红着失去信号价值；只在该槽位出现新持仓或新成交时才值得再看。
+    _FLAT_WARN = 10
+    _KNOWN_IDLE = frozenset({
+        "B_轮动", "L_北向择时", "N_技术形态对照", "X_事件套利", "Y_确定性收益",
+    })
+    try:
+        _eqs: dict[str, list[float]] = {}
+        for _m in marks:
+            for _nm, _v in (_m.get("equity") or {}).items():
+                try:
+                    _eqs.setdefault(_nm, []).append(float(_v))
+                except (TypeError, ValueError):
+                    continue
+        _flat_warn = []
+        _flat_known = []
+        for _nm, _ser in _eqs.items():
+            if not _ser:
+                continue
+            _run = 1
+            _best = 1
+            for _i in range(1, len(_ser)):
+                if abs(_ser[_i] - _ser[_i - 1]) < 0.005:
+                    _run += 1
+                    _best = max(_best, _run)
+                else:
+                    _run = 1
+            if _best < _FLAT_WARN:
+                continue
+            _desc = f"{_nm}(连续{_best}档¥{_ser[-1]:,.2f})"
+            (_flat_known if _nm in _KNOWN_IDLE else _flat_warn).append(_desc)
+        if _flat_warn:
+            _tail = (f"；另有 {len(_flat_known)} 个已定性空仓槽位长期不动" if _flat_known else "")
+            check("净值停滞", "WARN",
+                  f"{len(_flat_warn)} 个槽位连续 ≥{_FLAT_WARN} 档净值不变（两周以上无换手，需确认是否卡住）: "
+                  + "; ".join(_flat_warn) + _tail)
+        elif _flat_known:
+            check("净值停滞", "PASS",
+                  f"仅 {len(_flat_known)} 个已定性空仓槽位长期不动: " + "; ".join(_flat_known))
+        else:
+            check("净值停滞", "PASS", f"无槽位连续 ≥{_FLAT_WARN} 档净值不变")
+    except Exception as _exc:  # noqa: BLE001
+        check("净值停滞", "WARN", f"判定失败: {_exc!r:.80}")
+
+    # note 过旧: slot["note"] 是展示字段（30 个写入点、0 个读取点、0 个清理点），
+    # 各策略只在自己函数被执行时写自己的 note，熔断清仓等旁路不写。
+    # 2026-11-20 实测: 18 个槽位里 10 个 note 停在 11-02/11-03，已 18 天未更新,
+    # 而它们实际已建仓/已清仓/已换仓多次——看账本的人会被误导。
+    # 判定: note 内嵌的日期距 close_done 超过 _NOTE_STALE_DAYS 即 WARN。
+    _NOTE_STALE_DAYS = 10
+    try:
+        _cd = str(ctrl.get("close_done") or "")[:10]
+        _cd_d = datetime.strptime(_cd, "%Y-%m-%d").date() if _cd else None
+        _stale_notes = []
+        _note_idle = []
+        _NOTE_IDLE_OK = frozenset({
+            "B_轮动", "N_技术形态对照", "X_事件套利", "Y_确定性收益", "L_北向择时",
+        })
+        if _cd_d is not None:
+            for _nm, _s in (led.get("strategies") or {}).items():
+                _note = str((_s or {}).get("note") or "")
+                if not _note:
+                    continue
+                _dates = re.findall(r"(20\d{2}-\d{2}-\d{2})", _note)
+                if not _dates:
+                    continue
+                try:
+                    _nd = datetime.strptime(_dates[0], "%Y-%m-%d").date()
+                except ValueError:
+                    continue
+                _age = (_cd_d - _nd).days
+                if _age < _NOTE_STALE_DAYS:
+                    continue
+                # 白名单: 从未启动/已定性空仓的槽位, note 停在开账日属预期, 不报。
+                # 与「净值停滞」的白名单同源; 这些槽位一旦有持仓或成交, 自然脱离本说明。
+                if _nm in _NOTE_IDLE_OK and not (_s or {}).get("holds"):
+                    _note_idle.append(f"{_nm}({_dates[0]}，{_age} 天前)")
+                    continue
+                _stale_notes.append(f"{_nm}(note {_dates[0]}，{_age} 天前)")
+        _idle_tail = (f"；另有 {len(_note_idle)} 个已定性空仓槽位 note 停在开账日" if _note_idle else "")
+        if _stale_notes:
+            check("note 过旧", "WARN",
+                  f"{len(_stale_notes)} 个槽位 note 停在 {_NOTE_STALE_DAYS}+ 天前（实际状态可能已变）: "
+                  + "; ".join(_stale_notes) + _idle_tail)
+        elif _note_idle:
+            check("note 过旧", "PASS",
+                  f"仅 {len(_note_idle)} 个已定性空仓槽位 note 停在开账日: " + "; ".join(_note_idle))
+        else:
+            check("note 过旧", "PASS", f"无槽位 note 停在 {_NOTE_STALE_DAYS}+ 天前")
+    except Exception as _exc:  # noqa: BLE001
+        check("note 过旧", "WARN", f"判定失败: {_exc!r:.80}")
+
+    # 字段体积: 账本里有几个「只追加不裁剪」的字段, 会随交易日线性增长。
+    # 2026-11-20 实测: veto_log 28 条 / 7959 字符（占账本 8.3%, 平均每条 284,
+    # 日增约 340 字符）; credit_watch.median_history 逐日追加; universe_rule 每次
+    # 月度调仓 +20 字符。三者均无任何裁剪/限长代码（检索 [-N:]/pop/del/limit 全为 0）。
+    # 判定: 单字段序列化后超过 _FIELD_WARN_CHARS 即 WARN, 提示人工确认增长是否可持续。
+    _FIELD_WARN_CHARS = 4000
+    try:
+        _big_fields = []
+        for _nm, _s in (led.get("strategies") or {}).items():
+            if not isinstance(_s, dict):
+                continue
+            for _k, _v in _s.items():
+                if isinstance(_v, (list, dict)):
+                    try:
+                        _n = len(json.dumps(_v, ensure_ascii=False))
+                    except (TypeError, ValueError):
+                        continue
+                    if _n >= _FIELD_WARN_CHARS:
+                        _cnt = len(_v)
+                        _big_fields.append(f"{_nm}.{_k}({_cnt} 项/{_n} 字符)")
+        if _big_fields:
+            check("字段体积", "WARN",
+                  f"{len(_big_fields)} 个字段超过 {_FIELD_WARN_CHARS} 字符（只追加不裁剪，需确认增长是否可持续）: "
+                  + "; ".join(_big_fields))
+        else:
+            check("字段体积", "PASS", f"无字段超过 {_FIELD_WARN_CHARS} 字符")
+    except Exception as _exc:  # noqa: BLE001
+        check("字段体积", "WARN", f"判定失败: {_exc!r:.80}")
 
     # 2. 执行日志: 配对 start/exit；最后一轮无 exit 显式 WARN
     # （旧实现取最后一条事件, 遇 start 会 IndexError, 或拿更早的 exit 误判）。
     recent = {"intraday": {"start": None, "exit": None},
               "close": {"start": None, "exit": None}}
     try:
-        lines = TASK_LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-500:]
+        # 收盘轮的多行持仓/预注册摘要可达数百行；只取末尾 500 行会把最近的
+        # intraday start/exit 挤出窗口，误报“执行日志缺失”（2026-10-31 实测）。
+        lines = TASK_LOG.read_text(encoding="utf-8", errors="replace").splitlines()
         for ln in lines:
             m = re.match(r"(\S+) (\w+) (start|exit=(-?\d+))", ln)
             if not m:
@@ -249,14 +552,184 @@ def main() -> int:
         else:
             check("执行日志", "PASS", f"intraday 最近 {stamp} exit={code}")
 
+    # 3c. 轮次完整性（盘中与收盘两条链；按轮次时间窗配对，超各自执行上限才报警）
+    try:
+        _tl = TASK_LOG.read_text(encoding='utf-8', errors='replace').splitlines()
+        _day = datetime.now().strftime('%Y-%m-%d')
+        _now_hm = datetime.now().strftime('%H:%M:%S')
+        _now_min = int(_now_hm[0:2]) * 60 + int(_now_hm[3:5])
+        _limit_intra = 25  # 盘中链执行上限实测
+        _limit_close = 120  # 收盘链执行上限实测：任务 XML ExecutionTimeLimit=120 分钟
+
+        def _chain(_kind):
+            _ss = []
+            _ee = []
+            for _ln in _tl:
+                if not _ln.startswith(_day) or len(_ln) < 21 or _ln[10:11] != 'T':
+                    continue
+                _rest = _ln[20:]
+                if _rest == _kind + ' start':
+                    _ss.append(_ln[11:19])
+                elif _rest.startswith(_kind + ' exit='):
+                    _ee.append(_ln[11:19])
+            return _ss, _ee
+
+        def _pair(_ss, _ee, _limit):
+            _orphan = []
+            _pending = []
+            for _i, _s in enumerate(_ss):
+                _nxt = _ss[_i + 1] if _i + 1 < len(_ss) else '99:99:99'
+                _hit = None
+                for _e in _ee:
+                    if _e >= _s and _e < _nxt:
+                        _hit = _e
+                        break
+                if _hit is None:
+                    _age = _now_min - (int(_s[0:2]) * 60 + int(_s[3:5]))
+                    if _age >= _limit:
+                        _orphan.append(_s)
+                    else:
+                        _pending.append(_s)
+            return _orphan, _pending
+
+        _iss, _iee = _chain('intraday')
+        _css, _cee = _chain('close')
+        _io, _ip = _pair(_iss, _iee, _limit_intra)
+        _co, _cp = _pair(_css, _cee, _limit_close)
+        _bad = ([('盘中 ' + _x) for _x in _io]
+                + [('收盘 ' + _x) for _x in _co])
+        _wait = ([('盘中 ' + _x) for _x in _ip]
+                 + [('收盘 ' + _x) for _x in _cp])
+        _tail = ''
+        if _wait:
+            _tail = '；执行上限内未结束: ' + ', '.join(_wait)
+        if _bad:
+            check('轮次完整性', 'WARN',
+                  '今日 盘中 %d 轮 / 收盘 %d 轮；其中 %d 轮无 exit 记录（疑似超时被强杀）: %s%s' % (len(_iss), len(_css), len(_bad), ', '.join(_bad), _tail))
+        else:
+            check('轮次完整性', 'PASS',
+                  '今日 盘中 %d 轮 / 收盘 %d 轮均配对或在上限内%s' % (len(_iss), len(_css), _tail))
+    except Exception as exc:
+        check('轮次完整性', 'WARN', '读取失败: ' + repr(exc)[:80])
+
+    # 3d. 盘中覆盖（声明栅格 vs 今日实际启动；容差=半个间隔，未覆盖即报警）
+    try:
+        import re as _re3d
+        _now_min3d = datetime.now().hour * 60 + datetime.now().minute
+        _day3d = datetime.now().strftime('%Y-%m-%d')
+        _start3d = -1
+        _iv3d = 0
+        _du3d = 0
+        _src3d = 'none'
+        _xr3 = subprocess.run(['schtasks', '/Query', '/TN', 'DSA_Deck_Intraday', '/XML'],
+                              capture_output=True, timeout=20)
+        _xt3 = None
+        for _enc3 in ('utf-16', 'utf-8', 'gbk', 'latin-1'):
+            try:
+                _cand3 = _xr3.stdout.decode(_enc3)
+            except Exception:
+                continue
+            if '<Task' in _cand3:
+                _xt3 = _cand3
+                break
+        if _xt3:
+            _mc3 = _re3d.search(r'<CalendarTrigger>(.*?)</CalendarTrigger>', _xt3, _re3d.S)
+            if _mc3:
+                _seg3 = _mc3.group(1)
+                _sb3 = _re3d.search(r'<StartBoundary>(.*?)</StartBoundary>', _seg3)
+                _rp3 = _re3d.search(r'<Repetition>(.*?)</Repetition>', _seg3, _re3d.S)
+                if _sb3 and _rp3:
+                    _rseg3 = _rp3.group(1)
+                    _iv3 = _re3d.search(r'<Interval>PT([0-9]+)M</Interval>', _rseg3)
+                    _du3 = _re3d.search(r'<Duration>PT([0-9]+)H</Duration>', _rseg3)
+                    _hm3 = _re3d.search(r'T([0-9]{2}):([0-9]{2})', _sb3.group(1))
+                    if _iv3 and _du3 and _hm3:
+                        _iv3d = int(_iv3.group(1))
+                        _du3d = int(_du3.group(1)) * 60
+                        _start3d = int(_hm3.group(1)) * 60 + int(_hm3.group(2))
+                        _src3d = 'task_definition'
+        if _start3d < 0:
+            _start3d = 9 * 60 + 20
+            _iv3d = 20
+            _du3d = 420
+            _src3d = 'fallback'
+        _slot3d = []
+        _t3 = _start3d
+        _end3d = min(_now_min3d, _start3d + _du3d)
+        while _t3 <= _end3d:
+            _slot3d.append(_t3)
+            _t3 += _iv3d
+        _act3d = []
+        for _ln3 in TASK_LOG.read_text(encoding='utf-8', errors='replace').splitlines():
+            if not _ln3.startswith(_day3d) or len(_ln3) < 21 or _ln3[10:11] != 'T':
+                continue
+            if _ln3[20:] == 'intraday start':
+                _act3d.append(int(_ln3[11:13]) * 60 + int(_ln3[14:16]) + int(_ln3[17:19]) / 60.0)
+        _tol3d = _iv3d / 2.0
+        _miss3d = []
+        _hit3d = 0
+        for _s3 in _slot3d:
+            _best3 = None
+            for _a3 in _act3d:
+                _d3 = abs(_a3 - _s3)
+                if _best3 is None or _d3 < _best3:
+                    _best3 = _d3
+            if _best3 is not None and _best3 <= _tol3d:
+                _hit3d += 1
+            else:
+                _miss3d.append(_s3)
+        _off3d = 'n/a'
+        if _act3d:
+            _off3d = '%+d' % int(round(min(_act3d) - _start3d))
+        _total3d = _du3d // _iv3d + 1
+        _head3d = '声明 %d 格 / 已到点 %d 格 / 覆盖 %d 格 / 首启偏移 %s 分 / 栅格来源 %s' % (_total3d, len(_slot3d), _hit3d, _off3d, _src3d)
+        _miss3d_txt = ', '.join(['%02d:%02d' % (_m3 // 60, _m3 % 60) for _m3 in _miss3d])
+        if not _slot3d:
+            check('盘中覆盖', 'PASS', '尚未到声明窗口起点；' + _head3d)
+        elif _miss3d:
+            check('盘中覆盖', 'WARN', '未覆盖 %d 格: %s；%s' % (len(_miss3d), _miss3d_txt, _head3d))
+        else:
+            check('盘中覆盖', 'PASS', _head3d)
+    except Exception as exc:
+        check('盘中覆盖', 'WARN', '读取失败: ' + repr(exc)[:80])
+
+    # 3e. 交易日历覆盖（越界后缺口告警会把法定假日当交易日；仅提醒，不改判定口径）
+    try:
+        _cal_last, _cal_reason = _calendar_last_session()
+        _cal_today = datetime.now().date()
+        if _cal_last is None:
+            check("日历覆盖", "WARN", "无法读取交易所日历覆盖末端（%s）" % _cal_reason)
+        else:
+            _cal_gap = _calendar_coverage_gap(_cal_today, _cal_last)
+            _cal_head = "覆盖末端 %s / 今日 %s / %s %d 天" % (
+                _cal_last.isoformat(), _cal_today.isoformat(),
+                "剩余" if _cal_gap >= 0 else "已越界", abs(_cal_gap))
+            if _cal_gap < 0:
+                check("日历覆盖", "WARN", "交易日历已过期，缺口告警会把法定假日当交易日；" + _cal_head)
+            else:
+                check("日历覆盖", "PASS", _cal_head)
+    except Exception as exc:
+        check("日历覆盖", "WARN", "读取失败: " + repr(exc)[:80])
+
     # 3. 计划任务
     try:
         r = subprocess.run(["schtasks", "/Query", "/TN", "DSA_Deck_Intraday", "/FO", "LIST"],
                            capture_output=True, timeout=15)
         q = r.stdout.decode("gbk", errors="replace")
-        enabled = ("已启用" in q) or ("Ready" in q) or ("就绪" in q)
-        check("计划任务", "PASS" if enabled else "FAIL",
-              "DSA_Deck_Intraday 已启用" if enabled else "未启用/未找到")
+        # 状态语义表（与文档 2.7 一致）：就绪、运行中、队列中均属健康；已禁用才是停用。
+        healthy_tokens = ("Ready", "Running", "Queued", "就绪", "正在运行", "已排队", "已启用")
+        disabled_tokens = ("Disabled", "已禁用")
+        is_disabled = any(t in q for t in disabled_tokens)
+        is_healthy = any(t in q for t in healthy_tokens)
+        status_line = ""
+        for _ln in q.splitlines():
+            if _ln.strip().startswith(("Status", "状态")):
+                status_line = _ln.strip()
+                break
+        if is_healthy and not is_disabled:
+            check("计划任务", "PASS", f"DSA_Deck_Intraday 状态: {status_line or '已取到健康字样'}")
+        else:
+            check("计划任务", "FAIL", f"未启用/未找到: {status_line or q.strip()[:80]}")
     except Exception as exc:
         check("计划任务", "WARN", f"查询失败: {exc!r:.80}")
 
@@ -289,8 +762,10 @@ def main() -> int:
             return None
 
     task_results = {n: _last_result(n) for n in
-                    ("DSA_Deck_Intraday", "DSA_Deck_Close", "DSA_Ledger_Backup",
-                     "DSA_PIT_Daily", "DSA_Deck_Precompute", "DSA_Offsite_Copy")}
+                    ("DSA_Deck_Intraday", "DSA_Deck_Close", "DSA_Deck_Open",
+                     "DSA_Ledger_Backup", "DSA_PIT_Daily", "DSA_PIT_Close",
+                     "DSA_PIT_WeeklyFull", "DSA_Deck_Precompute",
+                     "DSA_Offsite_Copy")}
     # 0x800710E0 = Task Scheduler 拒绝重复实例（IgnoreNew）。以执行日志为准：
     # 最近一轮 intraday exit=0 时不应把调度器拒绝算成 runner 失败。
     intraday_exit = (recent.get("intraday") or {}).get("exit")
@@ -298,14 +773,91 @@ def main() -> int:
             and isinstance(intraday_exit, tuple) and intraday_exit[1] == 0):
         task_results["DSA_Deck_Intraday"] = 0
     missing_results = [n for n, v in task_results.items() if v is None]
-    bad_results = [f"{n}={v}" for n, v in task_results.items() if v not in (None, 0)]
+    missing_results = [n for n, v in task_results.items() if v is None]
+    # 码语义表（与文档 2.7 一致）：状态码与设计性退出不计入失败，只有未登记码才提醒。
+    STATE_CODES = {
+        267009: "运行中",
+        267011: "尚未运行",
+        267014: "上次运行被终止",
+        2147946720: "任务层拒绝启动",
+        3221225786: "已停用任务的历史终止码",
+    }
+    # 需关注的状态码：运行中意味着本轮结果尚未定稿，被终止意味着上一轮被强杀，
+    # 两者都不该判通过；其余登记码（尚未运行、已停用任务的历史终止码）仍按状态说明处理。
+    ATTENTION_CODES = {
+        267009: "运行中，本轮结果尚未定稿",
+        267014: "上次运行被终止（疑似被强杀）",
+        2147946720: "任务层拒绝启动",
+    }
+    DESIGN_CODES = {1: "设计性退出"}
+    state_notes = []
+    attention_notes = []
+    design_notes = []
+    bad_results = []
+    for _name, _val in task_results.items():
+        if _val is None or _val == 0:
+            continue
+        if _val in ATTENTION_CODES:
+            attention_notes.append(f"{_name}={_val}({ATTENTION_CODES[_val]})")
+        elif _val in STATE_CODES:
+            state_notes.append(f"{_name}={_val}({STATE_CODES[_val]})")
+        elif _val in DESIGN_CODES:
+            design_notes.append(f"{_name}={_val}({DESIGN_CODES[_val]})")
+        else:
+            bad_results.append(f"{_name}={_val}")
+    bench = []
+    if state_notes:
+        bench.append("状态码: " + ", ".join(state_notes))
+    if design_notes:
+        bench.append("设计性退出: " + ", ".join(design_notes))
+    tail = ("；" + "；".join(bench)) if bench else ""
     if missing_results:
-        check("任务结果", "WARN", f"无法读取: {missing_results}")
+        check("任务结果", "WARN", f"无法读取: {missing_results}{tail}")
     elif bad_results:
-        check("任务结果", "WARN", f"非零: {', '.join(bad_results)}")
+        check("任务结果", "WARN", f"未登记码: {', '.join(bad_results)}{tail}")
+    elif attention_notes:
+        check("任务结果", "WARN", f"需关注状态码: {', '.join(attention_notes)}{tail}")
     else:
-        check("任务结果", "PASS",
-              "Intraday / Close / Ledger_Backup / PIT / Precompute / Offsite_Copy 均 0")
+        check("任务结果", "PASS", f"无未登记码{tail}")
+
+    # 计划新鲜度（E 槽让位现金可见化；与文档 2.30 同一判定：调仓日距 PIT 末端超过一个季度即过期）
+    try:
+        _plan_path = (PROJECT_DIR.parent / "quant_research" / "output" / "paper_tracking" / "current_plan.json")
+        _plan_obj = json.loads(_plan_path.read_text(encoding="utf-8"))
+        _reb = str(_plan_obj.get("latest_rebalance") or "")
+        _pit = str(_plan_obj.get("pit_end") or "")
+        _tg = _plan_obj.get("targets") or {}
+        _why = _plan_obj.get("no_action_reason")
+        _qi = int(_pit[0:4]) * 4 + (int(_pit[5:7]) - 1) // 3
+        _qj = int(_reb[0:4]) * 4 + (int(_reb[5:7]) - 1) // 3
+        _gap = _qi - _qj
+        _head = "调仓日 %s / PIT 末端 %s / 季度差 %d / 目标 %d 只" % (_reb, _pit, _gap, len(_tg))
+        if _gap > 1 and len(_tg) > 0:
+            _tail = ("；原因: " + str(_why)) if _why else "；原因为空"
+            check("计划新鲜度", "WARN", "计划过期但下发件仍带 %d 只目标（矛盾态）；" % len(_tg) + _head + _tail)
+        elif _gap > 1:
+            _tail = ("；原因: " + str(_why)) if _why else "；原因为空"
+            check("计划新鲜度", "WARN", "计划过期 → 让位现金；" + _head + _tail)
+        elif len(_tg) == 0 and not _why:
+            check("计划新鲜度", "WARN", "目标为空且原因为空（原因未写）；" + _head)
+        else:
+            check("计划新鲜度", "PASS", _head)
+    except Exception as exc:
+        check("计划新鲜度", "WARN", "读取失败: " + repr(exc)[:90])
+
+    # 3e. PIT 新鲜度（E/H 输入；管线有硬门，审计侧留痕并暴露截面不足）
+    try:
+        import pandas as pd
+
+        pit = pd.read_parquet(PIT_PATH, columns=["as_of", "symbol"])
+        as_of = pd.to_datetime(pit["as_of"], errors="coerce").dt.normalize()
+        pit_end = as_of.max().date()
+        expected = _last_completed_session(now)
+        end_symbols = int(pit.loc[as_of.eq(as_of.max()), "symbol"].nunique())
+        check("PIT 新鲜度", "PASS" if pit_end >= expected and end_symbols >= 200 else "WARN",
+              f"end={pit_end} expected>={expected} 截面{end_symbols}只")
+    except Exception as exc:  # noqa: BLE001
+        check("PIT 新鲜度", "WARN", f"读取失败: {exc!r:.80}")
 
     # 3d. 备份与收盘台账快照（数据耐久性）
     today = datetime.now().date()
@@ -325,6 +877,8 @@ def main() -> int:
         age = (today - latest).days
         if age <= 0:
             check("备份", "PASS", f"今日备份 {latest}")
+        elif not trading_today and age <= 3:
+            check("备份", "PASS", f"最新备份 {latest}（{age} 天前）；非交易日，容忍至 3 天")
         elif age <= 2:
             check("备份", "WARN", f"最新备份 {latest}（{age} 天前）")
         else:
@@ -350,6 +904,8 @@ def main() -> int:
         close_age = (today - close_day).days
         if close_age <= 0:
             check("收盘备份", "PASS", f"今日收盘备份 {close_day}")
+        elif not trading_today and close_age <= 3:
+            check("收盘备份", "PASS", f"最新收盘备份 {close_day}（{close_age} 天前）；非交易日，容忍至 3 天")
         elif close_age <= 2:
             check("收盘备份", "WARN", f"最新收盘备份 {close_day}（{close_age} 天前）")
         else:
@@ -371,7 +927,11 @@ def main() -> int:
             check("收盘快照", "WARN",
                   f"{snapshot.name} 生成于 {snap_at:%H:%M}，早于 15:00（盘前/盘中快照）")
     except FileNotFoundError:
-        check("收盘快照", "WARN", f"今日无快照: {snapshot.name}（审计任务 17:30 生成）")
+        if not trading_today:
+            check("收盘快照", "PASS",
+                  f"非交易日（{now:%Y-%m-%d} 休市），无 {snapshot.name} 属正常")
+        else:
+            check("收盘快照", "WARN", f"今日无快照: {snapshot.name}（审计任务 17:30 生成）")
     except Exception as exc:
         check("收盘快照", "FAIL", f"快照无法解析: {exc!r:.80}")
 
@@ -428,7 +988,65 @@ def main() -> int:
     # 5. 时间健康（跨日旧戳只标注，不把日期边界误报成时钟偏差）
     status, detail = time_health(stamp, datetime.now())
     check("时间健康", status, detail)
+    # 2.72 提示项：下发件目标为空是设计分支（见 strategy-compare-deck.md 2.70），只提示、不判失败
+    _plan_p = Path(__file__).resolve().parents[2].joinpath("quant_research", "output", "paper_tracking", "current_plan.json")
+    if not _plan_p.exists():
+        check("下发件目标", "WARN", "current_plan.json 缺失: %s" % _plan_p)
+    else:
+        try:
+            _plan_obj = json.loads(_plan_p.read_text(encoding="utf-8"))
+            _plan_tgt = _plan_obj.get("targets") or {}
+            _plan_cnt = len(_plan_tgt)
+            _plan_why = str(_plan_obj.get("no_action_reason") or "-")
+            if _plan_cnt > 0:
+                check("下发件目标", "PASS", "%d 个目标" % _plan_cnt)
+            else:
+                check("下发件目标", "WARN", "目标为空: %s" % _plan_why[:40])
+        except Exception as exc:
+            check("下发件目标", "WARN", "current_plan.json 解析失败: %r" % exc)
 
+    # 2.74：日历降级可见性——只提示不判失败，判定口径未变
+    if _CALENDAR_DEGRADED["hits"] > 0:
+        check("交易日历降级", "WARN",
+              "本地日历不可用 %d 次，按工作日放行: %s"
+              % (_CALENDAR_DEGRADED["hits"], _CALENDAR_DEGRADED["reason"]))
+    else:
+        check("交易日历降级", "PASS", "本地日历可用")
+    # 2.79：runner 交易日门可见性——静态确认会话判定仍接交易日判定，并报出今日判定
+    _runner_p = PROJECT_DIR / "scripts" / "compare_deck_runner.py"
+    _today = _is_exchange_trading_day(datetime.now().date())
+    if not _runner_p.exists():
+        check("runner 交易日门", "WARN", "compare_deck_runner.py 缺失；今日交易日=%s" % _today)
+    else:
+        _runner_txt = _runner_p.read_text(encoding="utf-8")
+        if "if not is_exchange_trading_day(now.date()):" in _runner_txt:
+            check("runner 交易日门", "PASS", "会话判定已接交易日判定；今日交易日=%s" % _today)
+        else:
+            check("runner 交易日门", "WARN", "会话判定未接交易日判定；今日交易日=%s" % _today)
+    # 2.80：runner 日历兜底可见性——查任务日志尾部有无今日「交易日历获取失败」
+    # 2.82：日志缺失或读失败改为告警——原先把「日志缺失」也报成通过，与它存在的理由相反
+    _rfb_tag = datetime.now().strftime("%Y-%m-%d")
+    _rfb_n = 4000
+    _rfb_dated = False
+    _rfb_hits = []
+    _rfb_note = "日志缺失"
+    _rfb_ok = False
+    try:
+        if TASK_LOG.exists():
+            with TASK_LOG.open("r", encoding="utf-8", errors="replace") as _rfb_fh:
+                _rfb_tail = _rfb_fh.readlines()[-_rfb_n:]
+            _rfb_dated = any(_rfb_tag in _ln for _ln in _rfb_tail)
+            _rfb_hits = [_ln.strip() for _ln in _rfb_tail if "交易日历获取失败" in _ln and _rfb_tag in _ln]
+            _rfb_note = "尾部 %d 行，按日匹配=%s" % (len(_rfb_tail), _rfb_dated)
+            _rfb_ok = True
+    except OSError as _rfb_exc:
+        _rfb_note = "日志读取失败: %r" % _rfb_exc
+    if _rfb_hits:
+        check("runner 日历兜底", "WARN", "今日日历兜底 %d 次: %s" % (len(_rfb_hits), _rfb_hits[-1][:70]))
+    elif not _rfb_ok:
+        check("runner 日历兜底", "WARN", "%s；今日兜底状态无法确认" % _rfb_note)
+    else:
+        check("runner 日历兜底", "PASS", "%s；今日未观察到兜底" % _rfb_note)
     _emit()
     n_fail = sum(1 for r in results if r["status"] == "FAIL")
     return 1 if n_fail else 0
@@ -443,8 +1061,8 @@ def _emit() -> None:
     # 三态结论: 有 FAIL → 异常; 核心证据任一非 PASS → 样本不足;
     # 其余 WARN 属提醒项不阻断判定。注册表/主动槽/任务结果/唤醒任务都是首次全建仓
     # 的必要证据，不能让"只成交 C/D"或任务非零结果被"正常"掩盖。
-    core = ("marks 最新", "执行日志", "抽样净值", "注册表", "主动槽覆盖",
-            "任务结果", "唤醒任务", "备份", "收盘备份", "收盘快照")
+    core = ("marks 最新", "marks 连续性", "执行日志", "抽样净值", "注册表",
+            "主动槽覆盖", "任务结果", "唤醒任务", "备份", "收盘备份", "收盘快照")
     if n_fail:
         verdict = f"【异常】{n_fail} 项 FAIL"
     elif any(r["status"] != "PASS" and r["check"] in core for r in results):

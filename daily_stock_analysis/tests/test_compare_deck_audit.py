@@ -189,6 +189,44 @@ def test_audit_verdict_normal_when_all_core_pass(monkeypatch, tmp_path):
     assert rc == 0
 
 
+def test_audit_slot_consistency_uses_last_mark_not_cost(monkeypatch, tmp_path):
+    """浮亏 >3% 不是台账不自洽：F2 成本 12,401 / mark 12,006 应 PASS。"""
+    led = _ledger([_today()], strategies={
+        "F2_小市值5只神帖对照": {
+            "cash": 6262.0,
+            "holds": [
+                {"symbol": "SZ001325", "qty": 100, "price": 34.42},
+                {"symbol": "SZ001396", "qty": 100, "price": 26.97},
+            ],
+            "equity": 12006.0,
+        },
+    })
+    led["marks"][-1]["equity"] = {"F2_小市值5只神帖对照": 12006.0}
+    rc, _, rows = _run_audit(monkeypatch, tmp_path, led,
+                             f"{_today()}T09:00:00 intraday start\n{_today()}T09:00:01 intraday exit=0\n")
+    assert _row(rows, "槽位自洽")["status"] == "PASS"
+
+
+def test_audit_slot_consistency_flags_stale_equity_field(monkeypatch, tmp_path):
+    """槽位 equity 与最近 marks 不一致 → FAIL（真实台账漂移）。"""
+    led = _ledger([_today()], strategies={
+        "F2_小市值5只神帖对照": {"cash": 6262.0, "holds": [], "equity": 12401.0},
+    })
+    led["marks"][-1]["equity"] = {"F2_小市值5只神帖对照": 12006.0}
+    rc, _, rows = _run_audit(monkeypatch, tmp_path, led,
+                             f"{_today()}T09:00:00 intraday start\n{_today()}T09:00:01 intraday exit=0\n")
+    assert _row(rows, "槽位自洽")["status"] == "FAIL"
+
+
+def test_missing_mark_sessions_detects_trading_day_gap(monkeypatch):
+    """相邻 marks 跳过一个交易日必须可见（不只检查最新一条）。"""
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: d.weekday() < 5)
+    gaps = mod._missing_mark_sessions([
+        {"date": "2026-11-03"}, {"date": "2026-11-05"},
+    ])
+    assert gaps and "2026-11-04" in gaps[0]
+
+
 def test_audit_warns_missing_backup_and_snapshot(monkeypatch, tmp_path):
     """备份/收盘快照缺失属于核心证据缺口，不得宣称正常。"""
     led = _ledger([_today()])

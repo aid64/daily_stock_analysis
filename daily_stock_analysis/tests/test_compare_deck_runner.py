@@ -80,6 +80,16 @@ def test_apply_orders_replaces_position():
     assert slot["holds"] == []
 
 
+def test_apply_orders_open_gate_rejects_after_window(monkeypatch):
+    """慢预取跨过 10:00 后，成交闸必须拒单而不是按 10:30 价格成交。"""
+    monkeypatch.setattr(mod, "_EXECUTION_GATE", lambda: False)
+    slot = _slot(cash=1000.0)
+    rejects = mod.apply_orders(slot, [], [{"symbol": "510300.SH", "qty": 100, "price": 4.0}],
+                               {"510300.SH": {"price": 4.0}})
+    assert slot["holds"] == [] and slot["cash"] == 1000.0
+    assert any("session_closed" in r for r in rejects)
+
+
 def test_apply_orders_limit_up_from_pre_close_rejected():
     """六源链只给昨收时，内核仍应拦住涨停买入（创业板 20%）。"""
     slot = _slot(cash=12411.0)
@@ -388,23 +398,23 @@ def test_build_close_summary_flat_when_no_actions(monkeypatch):
 
 # ---------------------------------------------------------------- mwu_target_orders
 def test_mwu_target_orders_lot_sizes_and_diff():
-    # 511010 债券 ETF 也是 100 份/手, 其余 100 股
+    # 511010 债券 ETF 按交易所 10 份/手（与 quant 引擎 defensive_lot_size 同口径），其余 100 股
     target = {"511010.SH": 0.66, "512480.SH": 0.34}
     prices = {"511010.SH": 140.0, "512480.SH": 1.0}
     sells, buys = mod.mwu_target_orders(target, {}, prices, capital=50000)
-    # 0.66*50000=33000 / 14000 → 2手=200份; 0.34*50000=17000 / 100 → 17000股
-    assert {"symbol": "511010.SH", "qty": 200, "price": 140.0} in buys
+    # 0.66*50000=33000 / (140*10) → 23手=230份; 0.34*50000=17000 / 100 → 17000股
+    assert {"symbol": "511010.SH", "qty": 230, "price": 140.0} in buys
     assert {"symbol": "512480.SH", "qty": 17000, "price": 1.0} in buys
     assert sells == []
 
 
 def test_mwu_target_orders_partial_trim_and_exit():
-    # 部分加仓按整手向下取整；目标剔除全卖（卖出允许零股）
+    # 部分加仓按整手向下取整（债券 ETF 10 份/手）；目标剔除全卖（卖出允许零股）
     target = {"511010.SH": 0.66}
     prices = {"511010.SH": 140.0, "512480.SH": 1.0}
     sells, buys = mod.mwu_target_orders(target, {"511010.SH": 80, "512480.SH": 1000},
                                         prices, capital=50000)
-    assert {"symbol": "511010.SH", "qty": 100, "price": 140.0} in buys  # 80→180（整手）
+    assert {"symbol": "511010.SH", "qty": 150, "price": 140.0} in buys  # 80→230（整手）
     assert {"symbol": "512480.SH", "qty": 1000, "price": 1.0} in sells  # 剔除
     assert not any(o["symbol"] == "511010.SH" for o in sells)
 
@@ -516,6 +526,9 @@ def test_end_to_end_monthly_rebalance(tmp_path, monkeypatch):
 
     # fake 台账副本到 tmp（不碰真台账）
     led = _fake_ledger()
+    # 月度选股需要真实槽位预算；fixture 的 F 只有 116 权益，按 1/8 预算买不起整手，
+    # 新空候选保护会正确拒绝而不是“清仓成功”。本测试只验证全链，给 F 满额现金。
+    led["strategies"]["F_小市值20"].update({"cash": 12411.0, "equity": 12411.0, "holds": []})
     for k in ("rebalance_done", "close_done", "erp_last_check"):
         led.setdefault("_control", {}).pop(k, None)
     test_led = tmp_path / "ledger.json"
@@ -579,7 +592,7 @@ def test_end_to_end_monthly_rebalance(tmp_path, monkeypatch):
     assert new_led["_control"]["rebalance_done"].get("2026-10") == "all"
     last = new_led["marks"][-1]
     assert last["date"] == "2026-10-08"
-    # F 槽: 缓冲带保留旧持仓(rank≤40) + 补新 → 不会崩
+    # F 槽: 月频选股在真实预算下成交
     assert "F_小市值20" in last["equity"]
     assert "G_MWU融合" in last["equity"]
     # 引擎被调用 ≥1 次(周度 A/G + 月度 H 均走引擎子进程)
@@ -590,7 +603,7 @@ def test_end_to_end_monthly_rebalance(tmp_path, monkeypatch):
 
 
 # ------------------------------------------------- 月度注册表(子任务幂等/失败重试/顺延)
-def _monthly_env(tmp_path, monkeypatch, fills_time, fail=()):
+def _monthly_env(tmp_path, monkeypatch, fills_time, fail=(), partial=()):
     """月度块聚焦环境: fake 台账 + 全策略/数据源 mock, 返回 (台账路径, 各策略调用计数)。"""
     import json as _json
     from datetime import date as _date
@@ -622,7 +635,11 @@ def _monthly_env(tmp_path, monkeypatch, fills_time, fail=()):
     def _seam(fn):
         def f(*a, **k):
             calls[fn] += 1
-            return ["【异常】fixture source failed"] if fn in fail else []
+            if fn in fail:
+                return ["【异常】fixture source failed"]
+            if fn in partial:
+                return ["【部分】fixture partial"]
+            return []
         return f
 
     for fn in strat:
@@ -657,6 +674,32 @@ def test_monthly_registry_failure_not_all_and_retry_next_day(tmp_path, monkeypat
     assert saved["_control"]["rebalance_done"]["2026-10"] == "all"
     assert retried["n"] == 2            # 两个小市值子任务补做
     assert calls["cb_rebalance"] == 1   # 已成功项不重跑(仅首轮 1 次)
+
+
+def test_monthly_registry_retries_partial_fill_next_day(tmp_path, monkeypatch):
+    """月度【部分】成交不得登记 "all"; 次日列表门只补未完成子任务。"""
+    import json as _json
+
+    p, calls = _monthly_env(tmp_path, monkeypatch, datetime(2026, 10, 8, 10, 0),
+                            partial=("cb_rebalance",))
+    mod.run_close(False)
+    saved = _json.loads(p.read_text(encoding="utf-8"))
+    done = saved["_control"]["rebalance_done"]["2026-10"]
+    assert done != "all" and "cb" not in done
+    assert "mwu_cb" in done and "pead" in done
+
+    monkeypatch.setattr(mod, "_is_month_first_trading_day", lambda: False)
+    retried = {"n": 0}
+
+    def _ok_cb(*a, **k):
+        retried["n"] += 1
+        return []
+    monkeypatch.setattr(mod, "cb_rebalance", _ok_cb)
+    mod.run_close(False)
+    saved = _json.loads(p.read_text(encoding="utf-8"))
+    assert saved["_control"]["rebalance_done"]["2026-10"] == "all"
+    assert retried["n"] == 1
+    assert calls["mwu_rebalance"] == 1   # 已成功项不重跑
 
 
 def test_open_runs_due_registries_without_marks_or_close_done(tmp_path, monkeypatch):
@@ -784,7 +827,7 @@ def test_monthly_registry_deferred_outside_fills_window(tmp_path, monkeypatch):
 
 
 # ------------------------------------------------- 周度注册表(与月度同构/消息据实)
-def _weekly_env(tmp_path, monkeypatch, fills_time, fail=(), defer=()):
+def _weekly_env(tmp_path, monkeypatch, fills_time, fail=(), defer=(), partial=()):
     """周度块聚焦环境: fake 台账 + 周频三槽 mock, 返回 (台账路径, 各策略调用计数)。"""
     import json as _json
     from datetime import date as _date
@@ -818,6 +861,8 @@ def _weekly_env(tmp_path, monkeypatch, fills_time, fail=(), defer=()):
                 return ["【异常】fixture engine failed"]
             if name in defer:
                 return ["【顺延】fixture deferred"]
+            if name in partial:
+                return ["【部分】fixture partial"]
             return [f"{name} 调仓→fixture"]
         return f
 
@@ -912,6 +957,81 @@ def test_weekly_registry_defers_when_subtask_reports_deferral(tmp_path, monkeypa
     assert calls == {"momentum": 1, "rotation": 2, "mwu": 1}
 
 
+def test_registry_open_gate_stops_remaining_subtasks(monkeypatch):
+    """开盘窗过期后不再启动后续子任务；已完成项保留，剩余项由收盘续做。"""
+    ctrl = {}
+    calls = []
+
+    def _task(label):
+        def _run():
+            calls.append(label)
+            return [f"{label} 调仓→fixture"]
+        return _run
+
+    gate_calls = {"n": 0}
+
+    def _gate():
+        gate_calls["n"] += 1
+        return gate_calls["n"] <= 1
+
+    msgs = mod._subtask_registry_pass(
+        {}, ctrl, "week_rebalance_done", "2026-W45",
+        [("a", (), _task("a")), ("b", (), _task("b"))],
+        tag="周度", fills_ok=True, gate=_gate)
+    assert calls == ["a"]
+    assert ctrl["week_rebalance_done"]["2026-W45"] == ["a"]
+    assert any("开盘窗已过" in m for m in msgs)
+
+
+def test_weekly_registry_retries_partial_fill_same_week(tmp_path, monkeypatch):
+    """【部分】成交不得登记成功；同周后续交易日只补未完成子任务。"""
+    import json as _json
+    from datetime import date as _date
+
+    p, calls = _weekly_env(tmp_path, monkeypatch, datetime(2026, 10, 19, 14, 40),
+                           partial=("rotation",))
+    out = mod.run_close(False)
+    saved = _json.loads(p.read_text(encoding="utf-8"))
+    done = saved["_control"]["week_rebalance_done"]["2026-W43"]
+    assert done == ["momentum", "mwu"]        # rotation 部分成交, 未登记
+    assert "【部分】" in out
+
+    monkeypatch.setattr(mod, "EX_DATE", _date(2026, 10, 20))
+    monkeypatch.setattr(mod, "_is_week_first_trading_day", lambda: False)
+    monkeypatch.setattr(mod, "exchange_now", lambda: datetime(2026, 10, 20, 10, 0))
+    monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 20, 10, 0), raising=False)
+
+    def _retry_rotation(*a, **k):
+        calls["rotation"] += 1
+        return ["rotation 调仓→fixture"]
+
+    monkeypatch.setattr(mod, "rotation_signal", _retry_rotation)
+    mod.run_close(False)
+    saved = _json.loads(p.read_text(encoding="utf-8"))
+    assert saved["_control"]["week_rebalance_done"]["2026-W43"] == "all"
+    assert calls == {"momentum": 1, "rotation": 2, "mwu": 1}
+
+
+def test_order_reject_classification():
+    """行情/时段/涨跌停/T+1 可重试；资金/整手/持仓不可重试。"""
+    retry = [
+        "BUY 510300.SH x100 拒绝[no_quote] x",
+        "BUY 510300.SH x100 拒绝[stale_quote] x",
+        "BUY 510300.SH x100 拒绝[limit_up_down] x",
+        "SELL 510300.SH x100 拒绝[t_plus_1] x",
+        "BUY 510300.SH x100 拒绝[SESSION_CLOSED] x",
+    ]
+    structural = [
+        "BUY 511010.SH x100 拒绝[insufficient_cash] x",
+        "BUY 510300.SH x150 拒绝[lot_size] x",
+        "SELL 510300.SH x100 拒绝[no_position] x",
+        "BUY 600000.SH 无法识别代码: x",
+    ]
+    got_retry, got_structural = mod._split_rejects(retry + structural)
+    assert got_retry == retry
+    assert got_structural == structural
+
+
 def test_weekly_slot_message_is_honest_about_non_fill(monkeypatch):
     """未实际成交不得声称"调仓→"（仓库硬约束）。以 B_轮动 三种路径为例。"""
     import pandas as pd
@@ -939,14 +1059,28 @@ def test_weekly_slot_message_is_honest_about_non_fill(monkeypatch):
     assert "调仓→" not in msg and "未成交" in msg
     assert "待续做" in msg
 
-    # 2) 撮合窗内但被拒: 标注部分未成交
+    # 2) 撮合窗内、已有成交但仍有可重试拒绝: 【部分】→ 注册表下一窗补差额
     monkeypatch.setattr(mod, "exchange_now", lambda: datetime(2026, 10, 19, 14, 40))
-    monkeypatch.setattr(mod, "apply_orders",
-                        lambda *a, **k: ["BUY 510300.SH x2500 拒绝[SESSION_CLOSED] x"])
+
+    def _partial_apply(slot, *a, **k):
+        slot["holds"] = [{"symbol": "510300.SH", "name": "沪深300ETF",
+                          "qty": 100, "price": 4.8, "notional": 480.0}]
+        slot["cash"] -= 480.0
+        return ["BUY 510300.SH x2500 拒绝[no_quote] 行情缺失"]
+
+    monkeypatch.setattr(mod, "apply_orders", _partial_apply)
     msg = mod.rotation_signal(_fake_ledger(), px, dry=False)[0]
+    assert msg.startswith("【部分】")
     assert "调仓→" in msg and "部分未成交" in msg
 
-    # 3) 撮合窗内且全成交: 维持原有"调仓→"表述
+    # 3) 仅结构性拒绝（资金不足/整手）: 不再逐日重试, 消息明确"结构性未成交"
+    monkeypatch.setattr(mod, "apply_orders",
+                        lambda *a, **k: ["BUY 510300.SH x2500 拒绝[insufficient_cash] 需 12000 > 现金 9000"])
+    msg = mod.rotation_signal(_fake_ledger(), px, dry=False)[0]
+    assert not msg.startswith(("【部分】", "【顺延】", "【异常】"))
+    assert "结构性未成交" in msg
+
+    # 4) 撮合窗内且全成交: 维持原有"调仓→"表述
     monkeypatch.setattr(mod, "apply_orders", lambda *a, **k: [])
     msg = mod.rotation_signal(_fake_ledger(), px, dry=False)[0]
     assert "调仓→" in msg and "未成交" not in msg
@@ -1305,8 +1439,12 @@ def test_week_first_cache_keyed_by_date(monkeypatch):
 
 
 def test_prev_month_end_pure(monkeypatch):
+    monkeypatch.setattr(mod, "is_exchange_trading_day", lambda d: d.weekday() < 5)
     monkeypatch.setattr(mod, "EX_DATE", date(2026, 10, 8))
     assert mod._prev_month_end() == "20260930"
+    # 2026-10-31 是周六：必须回退到 10-30，否则 daily_basic 返回空截面。
+    monkeypatch.setattr(mod, "EX_DATE", date(2026, 11, 2))
+    assert mod._prev_month_end() == "20261030"
 
 
 class _FrozenWall(datetime):
@@ -1814,8 +1952,8 @@ def test_mwu_rebalance_prefetches_target_quotes_and_sizes_on_equity(monkeypatch)
     assert "调仓→" in msgs[0]
 
 
-def test_mwu_rebalance_reports_unaffordable_target_as_cash(monkeypatch):
-    """511010 权重不足以买一手时，消息与 note 必须显式标注按现金，不能静默。"""
+def test_mwu_rebalance_bond_etf_affordable_at_ten_lot(monkeypatch):
+    """债券 ETF 按 10 份/手后，权重 90% 能买进整手，不再被判「不足一手」。"""
     from types import SimpleNamespace
 
     slot = {"holds": [], "cash": 12411.0, "equity": 12411.0}
@@ -1828,6 +1966,30 @@ def test_mwu_rebalance_reports_unaffordable_target_as_cash(monkeypatch):
                             stdout=engine, stderr="", returncode=0))
     monkeypatch.setattr(mod, "realtime_quotes",
                         lambda codes: {"511010.SH": {"price": 141.176, "pct": 0.0},
+                                       "512010.SH": {"price": 0.5, "pct": 0.0}})
+
+    msgs = mod.mwu_rebalance(led, {}, dry=False, fills_ok=True)
+
+    assert "不足一手" not in msgs[0]
+    assert [h["symbol"] for h in slot["holds"]] == ["511010.SH", "512010.SH"]
+    qty = [h["qty"] for h in slot["holds"] if h["symbol"] == "511010.SH"][0]
+    assert qty == 70
+
+
+def test_mwu_rebalance_reports_unaffordable_target_as_cash(monkeypatch):
+    """权重不足以买一手时，消息与 note 必须显式标注按现金，不能静默。"""
+    from types import SimpleNamespace
+
+    slot = {"holds": [], "cash": 12411.0, "equity": 12411.0}
+    led = {"strategies": {"G_MWU融合": slot}}
+    engine = json.dumps({"as_of": "2026-10-21",
+                         "target": {"511010.SH": 0.9, "512010.SH": 0.1}})
+    monkeypatch.setattr(mod, "EX_DATE", date(2026, 10, 21))
+    monkeypatch.setattr(mod, "_run_cmd",
+                        lambda cmd, cwd, timeout: SimpleNamespace(
+                            stdout=engine, stderr="", returncode=0))
+    monkeypatch.setattr(mod, "realtime_quotes",
+                        lambda codes: {"511010.SH": {"price": 1500.0, "pct": 0.0},
                                        "512010.SH": {"price": 0.5, "pct": 0.0}})
 
     msgs = mod.mwu_rebalance(led, {}, dry=False, fills_ok=True)
@@ -1994,6 +2156,25 @@ def test_cb_rebalance_exception_is_reported_as_abnormal(monkeypatch):
     assert msgs and msgs[0].startswith("【异常】")
 
 
+def test_smallcap_rebalance_keeps_holdings_when_candidates_unquoted(monkeypatch):
+    """候选存在但全部无报价时不得把旧持仓当成“目标空仓”清掉。"""
+    slot = {"holds": [{"symbol": "SH603273", "qty": 100, "price": 15.11}],
+            "cash": 10000.0, "equity": 11511.0}
+    led = {"strategies": {"F_小市值20": slot}}
+    monkeypatch.setattr(mod, "smallcap_universe",
+                        lambda *a, **k: [{"ts_code": "301578.SZ", "name": "辰奕智能",
+                                          "circ_mv": 100, "close": 10.0}])
+    monkeypatch.setattr(mod, "realtime_quotes", lambda codes: {})
+    monkeypatch.setattr(mod, "_fill_tencent_prices", lambda *a, **k: None)
+    monkeypatch.setattr(mod, "EX_DATE", date(2026, 11, 2))
+    monkeypatch.setattr(mod, "_TRADING_OK", True)
+
+    msgs = mod.smallcap_rebalance(led, "F_小市值20", 8, 2500, True, {}, False)
+    assert msgs and msgs[0].startswith("【异常】")
+    assert [h["symbol"] for h in slot["holds"]] == ["SH603273"]
+    assert slot["cash"] == 10000.0
+
+
 def test_smallcap_rebalance_prefetches_quotes_for_empty_slot(monkeypatch):
     """F/F2 首建仓同样不能只依赖已持仓预热列表。"""
     slot = {"holds": [], "cash": 12411.0, "equity": 12411.0}
@@ -2155,6 +2336,7 @@ def test_smallcap_rebalance_uses_per_stock_budget(monkeypatch):
     assert len(slot["holds"]) == 8
     assert all(h["qty"] == 1500 for h in slot["holds"])
     assert "月度再平衡" in msgs[0]
+    assert slot["note"].startswith("2026-10-21 月末候选8只")   # 成功轮刷新旧拒单 note
 
 
 def test_maybe_refresh_snapshot_rebuilds_on_stale_data(tmp_path, monkeypatch):
@@ -2262,6 +2444,19 @@ def test_smallcap_universe_raises_on_missing_source(monkeypatch):
     monkeypatch.setattr(mod, "ts_client", lambda: SimpleNamespace(call=lambda *a, **k: None))
     with pytest.raises(RuntimeError, match="daily_basic"):
         mod.smallcap_universe("20260930", True, 8)
+
+
+def test_smallcap_universe_raises_on_empty_cross_section(monkeypatch):
+    """非交易日月末（2026-10-31 周六）返回空表时不得静默当成“无候选”。"""
+    import pandas as pd
+    from types import SimpleNamespace
+
+    def _call(api, **kwargs):
+        return pd.DataFrame() if api == "daily_basic" else pd.DataFrame({"ts_code": []})
+
+    monkeypatch.setattr(mod, "ts_client", lambda: SimpleNamespace(call=_call))
+    with pytest.raises(RuntimeError, match="无数据"):
+        mod.smallcap_universe("20261031", True, 8)
 
 
 def test_ok_symbol_excludes_delisting_and_st_names():
