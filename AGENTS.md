@@ -1,6 +1,8 @@
 # AGENTS.md
 
-本文件用于约束本仓库的默认开发流程，目标是减少重复沟通、减少返工，并让改动和当前项目结构保持一致。
+> 定位：本文件用于约束本仓库的默认开发流程，目标是减少重复沟通、减少返工，并让改动和当前项目结构保持一致。 ｜ 最近修订：2026-10-31
+> 状态：真源
+> 关联：[文档索引](daily_stock_analysis/docs/INDEX.md)、[文档编写规范](daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
 
 如果本文件与仓库中的脚本、工作流、代码现状不一致，以实际可执行内容为准，并在相关改动中顺手修正文档，避免规则继续漂移。
 
@@ -69,7 +71,7 @@ python daily_stock_analysis/scripts/check_ai_assets.py
   - `daily_stock_analysis/src/core/`：主流程编排
   - `daily_stock_analysis/src/services/`：业务服务层
   - `daily_stock_analysis/src/repositories/`：数据访问层
-  - `daily_stock_analysis/src/reports/`：报告生成
+  - 报告生成：`daily_stock_analysis/src/report_language.py`、`daily_stock_analysis/src/schemas/report_schema.py`、`daily_stock_analysis/src/services/report_renderer.py`（历史目录 src/reports 已不存在，勿再引用）
   - `daily_stock_analysis/src/schemas/`：Schema / 数据结构
   - `daily_stock_analysis/data_provider/`：多数据源适配与 fallback
   - `daily_stock_analysis/api/`：FastAPI API
@@ -154,7 +156,7 @@ gh run view <run_id> --log-failed
 
 | 检查项 | 来源 | 说明 | 是否阻断 |
 | --- | --- | --- | --- |
-| `ai-governance` | `.github/workflows/ci.yml` | 校验 `AGENTS.md` / `CLAUDE.md` / `.github` 指令 / `.claude/skills` 关系 | 是 |
+| `ai-governance` | `.github/workflows/ci.yml` | 校验 `AGENTS.md` / `CLAUDE.md` / `.github` 指令 / `.claude/skills` 关系；执行 `check_docs.py --check`、`--strict-headers` 与 `--strict-config-keys` | 是 |
 | `backend-gate` | `.github/workflows/ci.yml` | 执行 `./scripts/ci_gate.sh`，并聚合 `quant-tests`（quant 门禁复用此必需检查） | 是 |
 | `quant-tests` | `.github/workflows/ci.yml` | `quant_research/` 改动时执行 `python -m pytest -q -m "not network"`；结果由 `backend-gate` 聚合阻断 | 是（经 `backend-gate`） |
 | `docker-build` | `.github/workflows/ci.yml` | Docker 构建与关键模块导入 smoke | 是 |
@@ -196,6 +198,10 @@ gh run view <run_id> --log-failed
   - 适用范围：`README.md`、`daily_stock_analysis/docs/**`、`AGENTS.md`、`.github/copilot-instructions.md`、`.github/instructions/**`、`.claude/skills/**`
   - 不强制代码测试。
   - 需确认命令、配置项、文件名、工作流名称与实际仓库一致。
+  - 文档分类/状态/索引/双语规范以 `daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md` 为准；提交前执行 `python daily_stock_analysis/scripts/check_docs.py --check`。
+  - 头注三要素由 CI 的 `--strict-headers` 阻断；本地体检或专项清理仍可用 `python daily_stock_analysis/scripts/check_docs.py --headers`（只报告，不阻断）。
+  - 正文反引号路径引用可加跑 `python daily_stock_analysis/scripts/check_docs.py --refs`（只报告未解析项，不进 CI 阻断链）。
+  - 配置键漂移由 CI 的 `--strict-config-keys` 阻断（比对 `.env.example`、配置类文档与后端代码）；本地排查可先用 `python daily_stock_analysis/scripts/check_docs.py --config-keys` 只看报告，不加 `--strict` 不会阻断。
   - 改动 AI 协作治理资产时，执行 `python daily_stock_analysis/scripts/check_ai_assets.py`。
 
 - 工作流 / 脚本 / Docker 改动：

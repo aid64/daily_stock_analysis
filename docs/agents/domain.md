@@ -1,5 +1,9 @@
 # Domain Docs
 
+> 定位：仓库双项目布局与本地任务目录前缀（dsa- / quant-）的协作上下文约定 ｜ 最近修订：2026-11-14
+> 状态：参考
+> 关联：[文档索引](../../daily_stock_analysis/docs/INDEX.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+
 ## Repository Structure
 
 此 Git 仓库包含两个独立运行项目：

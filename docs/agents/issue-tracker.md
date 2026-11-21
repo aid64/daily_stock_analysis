@@ -1,5 +1,9 @@
 # Issue Tracker: Local Markdown
 
+> 定位：Issue 和 spec 使用 .scratch/ 下的 Markdown 文件管理。 ｜ 最近修订：2026-08-27
+> 状态：参考
+> 关联：[文档索引](../../daily_stock_analysis/docs/INDEX.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+
 Issue 和 spec 使用 `.scratch/` 下的 Markdown 文件管理。
 
 ## Conventions

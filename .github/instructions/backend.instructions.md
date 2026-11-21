@@ -4,6 +4,10 @@ applyTo: "daily_stock_analysis/main.py,daily_stock_analysis/server.py,daily_stoc
 
 # Backend Instructions
 
+> 定位：- Preserve current pipeline boundaries and reuse existing services, repositories, sc… ｜ 最近修订：2026-08-14
+> 状态：参考
+> 关联：[文档索引](../../daily_stock_analysis/docs/INDEX.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+
 - Preserve current pipeline boundaries and reuse existing services, repositories, schemas, and fallback logic instead of creating parallel paths.
 - Changes touching config, CLI flags, schedule semantics, API behavior, auth, or report payloads must sync `.env.example` and assess Web/Desktop compatibility.
 - Changes in `data_provider/` must preserve provider priority, normalization behavior, timeout/retry expectations, and graceful degradation.

@@ -83,7 +83,16 @@ jobs:
       - name: 🤖 Check AI governance assets
         working-directory: daily_stock_analysis
         run: python scripts/check_ai_assets.py
+      - name: 📚 Check documentation standard
+        working-directory: daily_stock_analysis
+        run: python scripts/check_docs.py --check
+      - name: Check documentation headers
+        working-directory: daily_stock_analysis
+        run: python scripts/check_docs.py --strict-headers
 
+      - name: Check config key drift (strict)
+        working-directory: daily_stock_analysis
+        run: python scripts/check_docs.py --strict-config-keys
   backend-tests:
     name: backend-tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest

@@ -1,5 +1,9 @@
 # Security Policy
 
+> 定位：安全漏洞的报告渠道、受支持版本与披露约定 ｜ 最近修订：2026-11-14
+> 状态：参考
+> 关联：[文档索引](daily_stock_analysis/docs/INDEX.md)、[文档编写规范](daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+
 ## Supported versions
 
 Security fixes are applied to the `main` branch. Older commits and forks are

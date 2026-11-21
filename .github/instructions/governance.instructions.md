@@ -4,6 +4,10 @@ applyTo: "README.md,daily_stock_analysis/docs/**,AGENTS.md,CLAUDE.md,.github/**,
 
 # Governance Instructions
 
+> 定位：- Keep commands, file paths, workflow names, config keys, release paths, and directo… ｜ 最近修订：2026-08-14
+> 状态：参考
+> 关联：[文档索引](../../daily_stock_analysis/docs/INDEX.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+
 - Keep commands, file paths, workflow names, config keys, release paths, and directory references aligned with the executable repository state.
 - `AGENTS.md` is the canonical AI collaboration document; if its meaning changes, sync `CLAUDE.md`, `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md`, and repository skills as needed.
 - Root `SKILL.md` and `docs/openclaw-skill-integration.md` describe product or external integration behavior, not repository governance.
@@ -14,3 +18,11 @@ applyTo: "README.md,daily_stock_analysis/docs/**,AGENTS.md,CLAUDE.md,.github/**,
 - Preserve the repository's opt-in auto-tag behavior (`#patch`, `#minor`, `#major`) unless the change explicitly updates release policy.
 - When creating, reviewing, or suggesting PRs, prefer PR titles in `<type>: <change summary>` form and omit tool/agent source prefixes such as `[codex]`, `codex`, `autocode`, or `copilot`; treat this as non-blocking guidance, not a review hard blocker.
 - If only one language version of a document is updated, explain why the counterpart was not synchronized.
+
+## 验证命令
+
+以下三条与 `AGENTS.md` 验证矩阵一致，均为 CI `ai-governance` 的阻断项：
+
+- `python daily_stock_analysis/scripts/check_docs.py --check`：文档索引注册、相对链接、H1、CHANGELOG 扁平格式
+- `python daily_stock_analysis/scripts/check_docs.py --strict-headers`：头注三要素（定位 / 状态 / 关联），缺失即失败
+- `python daily_stock_analysis/scripts/check_ai_assets.py`：`AGENTS.md` / `CLAUDE.md` / 指令镜像 / skills 关系

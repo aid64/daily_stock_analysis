@@ -52,6 +52,8 @@ git diff --name-only "$BASE_REF"..HEAD
 
 ```bash
 # example (run inside daily_stock_analysis/)
+
+
 ./scripts/ci_gate.sh
 python -m pytest -m "not network"
 ```
