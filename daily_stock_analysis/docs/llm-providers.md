@@ -1,5 +1,9 @@
 # LLM 服务商配置指南
 
+> 定位：本文面向首次配置用户，说明如何选择 LLM 配置方式、如何把 Web 设置页「AI 模型配置」预设映射到 .env / GitHub Actions，以及如何处理常见检… ｜ 最近修订：2026-09-03
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 本文面向首次配置用户，说明如何选择 LLM 配置方式、如何把 Web 设置页「AI 模型配置」预设映射到 `.env` / GitHub Actions，以及如何处理常见检测错误。
 
 > 本页未引入新的外部 provider、模型名或 Base URL 兼容行为，仅整理配置参考与官方来源；实际兼容性仍以仓库当前运行时依赖与测试结论为准。
@@ -121,6 +125,74 @@ LITELLM_FALLBACK_MODELS=openai/gpt-5.6-terra,openai/gpt-5.6-luna
 | 硅基流动 / SiliconFlow | `siliconflow` | `openai` | `https://api.siliconflow.cn/v1` | `deepseek-ai/DeepSeek-V3.2,Qwen/Qwen3-235B-A22B-Thinking-2507` |
 | OpenRouter | `openrouter` | `openai` | `https://openrouter.ai/api/v1` | `~anthropic/claude-sonnet-latest,~openai/gpt-latest` |
 | Ollama | `ollama` | `ollama` | `http://127.0.0.1:11434` | `llama3.2,qwen2.5` |
+
+## LLM 配置键参考
+
+本节把 `.env.example` 里的 LLM 相关键按「单键通用配置」与「渠道族键」两类列清楚。键名与默认值取自 `.env.example` 的原始注释块与 `src/config.py` 的实际读取点，不凭记忆补写。
+
+### 读取方式（先读这段，再判断某个键是否失效）
+
+- `LLM_CHANNELS` 与单键通用配置是静态键，可以直接用字面量搜到读取点。
+- 渠道族键（`LLM_<VENDOR>_PROTOCOL` / `_BASE_URL` / `_API_KEY` / `_API_KEYS` / `_MODELS`）由通道名与字段名在 `src/config.py` 里拼装读取。**逐键 grep 字面量搜不到，不代表该键没被使用**——这是排障时最容易误判的一条。
+- 判断某个键是否仍在生效，用 `python daily_stock_analysis/scripts/check_docs.py --config-keys` 的三类输出（stale / gap / undocumented），而不是单看一次 grep 结果。
+
+### 单键通用配置
+
+| 键 | `.env.example` 默认 | 语义与边界 |
+| --- | --- | --- |
+| `LLM_TIMEOUT_SEC` | 60 | 单次 LLM 请求的超时秒数；选股链路复用同一配置，超时后降级为不含 LLM 排序的结果，不中断主流程 |
+| `LLM_MAX_TOKENS` | 2048 | 选股 LLM 重排请求的输出上限 |
+| `LLM_TEMPERATURE` | 0.7 | 生成温度；Web 设置页与桌面端导入不会静默清空或改写该值，只在真正发请求时生效 |
+| `LLM_PROMPT_CACHE_TELEMETRY_ENABLED` | true | 是否记录 provider cache usage 与 diagnostics；不控制 provider 的隐式缓存 |
+| `LLM_PROMPT_CACHE_HINTS_ENABLED` | false | 是否主动发送 provider-specific cache hint（`prompt_cache_key` / `cache_control` / `user_id` 等）；默认关闭 |
+| `LLM_PROMPT_CACHE_DIAGNOSTICS_LEVEL` | off | 可取 `off` / `basic` / `debug`；`debug` 也只输出脱敏诊断，不记录 raw prompt 与 request body |
+| `LLM_USAGE_HMAC_SECRET` | （空） | 留空时系统在数据目录生成 `.llm_usage_hmac_secret`；只有需要跨部署比较 usage message HMAC 时才显式配置同一个高熵随机值 |
+| `LLM_USAGE_HMAC_KEY_VERSION` | local-v1 | 密钥版本标签；轮换密钥时同步更新，便于区分历史记录 |
+| `LLM_USAGE_RETENTION_DAYS` | 90 | 调度器后台清理任务的保留天数；设为 `0` 表示该类型永不清理 |
+
+### 渠道族键命名契约
+
+| 键形态 | 取值 | 语义与边界 |
+| --- | --- | --- |
+| `LLM_CHANNELS` | 逗号分隔的通道名 | 多通道模式入口；留空则走单 provider 路径（`OPENAI_*` / `GEMINI_*` / `ANTHROPIC_*` 等） |
+| `LLM_<VENDOR>_PROTOCOL` | `openai` / `deepseek` / `gemini` / `anthropic` | 通道协议，决定用哪套客户端实现 |
+| `LLM_<VENDOR>_BASE_URL` | 厂商端点 | 官方协议的通道可留空（此时按协议使用官方默认端点） |
+| `LLM_<VENDOR>_API_KEY` | 单个密钥 | 多数通道用单密钥；个别通道提供 `_API_KEYS` 变体支持逗号分隔的多密钥轮换 |
+| `LLM_<VENDOR>_MODELS` | 逗号分隔的模型名 | 首个为主模型，其余按顺序作为 fallback |
+| `LLM_HERMES_EXTRA_HEADERS` | 空 | 仅 Hermes 通道保留该键；协议不支持时检测阶段直接报 `unsupported_extra_headers`，不会静默忽略 |
+
+### `.env.example` 已收录的通道（17 个）
+
+下表由 `.env.example` 实测生成，逐通道列出**完整键名**——要新增通道时，缺哪个字段就补哪个；要改动某个通道，直接按表里的键名搜索即可。
+
+- 通道列是**通道名**，不是配置键，因此一律不加行内代码标记：检查器会把行内代码里形状像键名的 UPPER_SNAKE token 当成配置键，通道名带下划线时（例如自定义代理通道）就会被误判成 stale。配置键请一律以 `LLM_<VENDOR>_*` 的完整键名给出。
+
+| 通道 | 已收录的键 |
+| --- | --- |
+| AIHUBMIX | `LLM_AIHUBMIX_PROTOCOL` / `LLM_AIHUBMIX_BASE_URL` / `LLM_AIHUBMIX_API_KEY` / `LLM_AIHUBMIX_MODELS` |
+| ANSPIRE | `LLM_ANSPIRE_PROTOCOL` / `LLM_ANSPIRE_BASE_URL` / `LLM_ANSPIRE_API_KEY` / `LLM_ANSPIRE_MODELS` |
+| ANTHROPIC | `LLM_ANTHROPIC_PROTOCOL` / `LLM_ANTHROPIC_API_KEY` / `LLM_ANTHROPIC_MODELS` |
+| DASHSCOPE | `LLM_DASHSCOPE_PROTOCOL` / `LLM_DASHSCOPE_BASE_URL` / `LLM_DASHSCOPE_API_KEY` / `LLM_DASHSCOPE_MODELS` |
+| DEEPSEEK | `LLM_DEEPSEEK_API_KEY` / `LLM_DEEPSEEK_BASE_URL` / `LLM_DEEPSEEK_MODELS` / `LLM_DEEPSEEK_PROTOCOL` |
+| GEMINI | `LLM_GEMINI_API_KEYS` / `LLM_GEMINI_MODELS` / `LLM_GEMINI_PROTOCOL` / `LLM_GEMINI_API_KEY` |
+| HERMES | `LLM_HERMES_PROTOCOL` / `LLM_HERMES_BASE_URL` / `LLM_HERMES_API_KEY` / `LLM_HERMES_MODELS` / `LLM_HERMES_EXTRA_HEADERS` |
+| MIMO | `LLM_MIMO_PROTOCOL` / `LLM_MIMO_BASE_URL` / `LLM_MIMO_API_KEY` / `LLM_MIMO_MODELS` |
+| MINIMAX | `LLM_MINIMAX_PROTOCOL` / `LLM_MINIMAX_BASE_URL` / `LLM_MINIMAX_API_KEY` / `LLM_MINIMAX_MODELS` |
+| MOONSHOT | `LLM_MOONSHOT_PROTOCOL` / `LLM_MOONSHOT_BASE_URL` / `LLM_MOONSHOT_API_KEY` / `LLM_MOONSHOT_MODELS` |
+| MY_PROXY | `LLM_MY_PROXY_BASE_URL` / `LLM_MY_PROXY_API_KEY` / `LLM_MY_PROXY_MODELS` / `LLM_MY_PROXY_PROTOCOL` |
+| OLLAMA | `LLM_OLLAMA_BASE_URL` / `LLM_OLLAMA_MODELS` |
+| OPENAI | `LLM_OPENAI_PROTOCOL` / `LLM_OPENAI_BASE_URL` / `LLM_OPENAI_API_KEY` / `LLM_OPENAI_MODELS` |
+| OPENROUTER | `LLM_OPENROUTER_PROTOCOL` / `LLM_OPENROUTER_BASE_URL` / `LLM_OPENROUTER_API_KEY` / `LLM_OPENROUTER_MODELS` |
+| SILICONFLOW | `LLM_SILICONFLOW_PROTOCOL` / `LLM_SILICONFLOW_BASE_URL` / `LLM_SILICONFLOW_API_KEY` / `LLM_SILICONFLOW_MODELS` |
+| VOLCENGINE | `LLM_VOLCENGINE_PROTOCOL` / `LLM_VOLCENGINE_BASE_URL` / `LLM_VOLCENGINE_API_KEY` / `LLM_VOLCENGINE_MODELS` |
+| ZHIPU | `LLM_ZHIPU_PROTOCOL` / `LLM_ZHIPU_BASE_URL` / `LLM_ZHIPU_API_KEY` / `LLM_ZHIPU_MODELS` |
+
+### 边界与失败语义
+
+- 通道名拼错（`LLM_CHANNELS` 里写了厂商表里没有的名字）时，该通道不参与，剩余通道继续；不会因为一个通道拼错而整体失败。
+- `_MODELS` 为空时该通道没有可用模型，等同于未配置该通道。
+- 官方协议通道（Gemini / Anthropic）允许 `_BASE_URL` 留空；把第三方代理地址填到官方协议通道上会走错端点，这类误配统一改用 `my_proxy` 一类自定义通道。
+- 能力边界：Hermes 通道只支持普通分析与 JSON 输出，不支持 Agent tools、Stream、Vision；需要这些能力时切回支持它们的通道。
 
 ## 官方来源与兼容性
 

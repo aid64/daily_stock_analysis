@@ -1,8 +1,11 @@
 # 飞书通知与交互配置交接说明
 
+> 定位：飞书三条接入路径的区别、现行生产配置、发送与交互链路、出站台账与排障手册 ｜ 最近修订：2026-11-14
 > 目的：把本仓库**当前实际生效**的飞书配置一次讲清，供接手者在不问原作者的前提下独立排查与迁移。
+> 状态：真源（飞书配置）｜最近修订：2026-10-31（补充 `feishu_dispatch.jsonl` 台账）。
 > 编写时间：2026-09-15。范围：`daily_stock_analysis/` 的通知发送、事件交互（Stream Bot）、渠道路由、每日摘要。
 > 事实来源：`.env`（本机实际值）、`src/notification_sender/feishu_sender.py`、`bot/platforms/feishu_stream.py`、`src/notification_routing.py`、`src/services/notification_digest_service.py`，以及 `python main.py --check-notify` 实测输出。
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
 
 ---
 
@@ -92,6 +95,32 @@ NotificationService.send_with_results(content, route_type=...)
 - 超过 `FEISHU_MAX_BYTES`（约 20KB）自动分批发送。
 - `FEISHU_SEND_AS_FILE=true` 时报告以 `.md` 文件形式发送（需 `im:message` + `im:file` 权限）；仅对 `route_type="report"` 生效。本项目未开启。
 - 消息体是 interactive 卡片；若在飞书"自动化"里消费卡片，需按 `docs/bot/feishu-bot-config.md` 的卡片 JSON 结构映射 `card.elements[0].text.content`。
+
+### 3.1 出站派发台账 `data/feishu_dispatch.jsonl`
+
+U1 漏斗第一步：App Bot 发送成功后，把飞书返回的 `message_id` 与业务 `logical_id` 追加到
+`data/feishu_dispatch.jsonl`，用于把“建议 → 用户回应 → 成交回填”串起来。实现：
+`src/notification_sender/feishu_sender.py::_record_dispatch`。
+
+| 字段 | 含义 |
+|---|---|
+| `at` | 发送成功时间（本机 `YYYY-MM-DDTHH:MM:SS`） |
+| `message_id` | 飞书返回的消息 ID；只来自 App Bot 路径 |
+| `logical_id` | 业务幂等键（`NotificationService.send_with_results` 的 `dedup_key`，即 `NotificationEvent.logical_id`） |
+| `msg_type` | 实际发送类型（如 `interactive`） |
+| `content_sha16` | 消息内容 JSON 的 sha256 前 16 位；无 `logical_id` 时用于与摘要总线/发送记录对账 |
+| `source` | 固定 `app_bot` |
+
+行为边界：
+
+- **Webhook 路径不记录**（响应没有 `message_id`）；本项目当前走 App Bot，不受影响。
+- **旁路写入**：追加式 + 线程锁串行；磁盘/权限失败只 `logger.warning`，绝不影响发送成功与否。
+- **一消息多片**：分片发送时每片各记一条；以 `logical_id` 聚合时需按 `at`/`message_id` 去重。
+- 台账在 `data/`（已被 `.gitignore`），不随仓库/备份外传；默认无轮转，排查后可手工归档。
+- 查询示例：
+  ```bash
+  py -X utf8 -c "import json,pathlib; [print(json.loads(l)) for l in pathlib.Path('data/feishu_dispatch.jsonl').read_text(encoding='utf-8').splitlines()[-5:]]"
+  ```
 
 ---
 
@@ -242,3 +271,25 @@ NOTIFICATION_SYSTEM_ERROR_CHANNELS=feishu
 | 环境变量模板 | `daily_stock_analysis/.env.example` |
 | 飞书群 Webhook 图形化步骤 | `docs/bot/feishu-bot-config.md` |
 | 通知总览（含路由/摘要语义） | `docs/notifications.md` |
+
+## 十一、调度与触发
+
+| 触发源 | 说明 |
+| --- | --- |
+| 每日摘要总线 | 由分析主流程与对比盘收盘链路驱动，按渠道路由聚合后发送 |
+| Stream 长连接 | 常驻进程维持；断线由 keepalive 类任务负责拉起 |
+| 失败告警 | 发送失败只记录尝试，不阻断主流程；台账见 `feishu_dispatch.jsonl` |
+
+## 十二、回滚
+
+- 配置回滚：恢复 `.env` 备份（备份对象见 [单机灾难恢复](disaster-recovery.md)），重启服务后按第七节排障手册逐项确认。
+- 链路回滚：从 App Bot 切回群机器人 Webhook（或反向）时只改路由相关键并重启，不改发送代码。
+- 证据核对：回滚后用 `feishu_dispatch.jsonl` 确认出站记录与预期一致，避免重复推送或静默丢消息。
+
+## 十三、已知局限
+
+- 生产只支持飞书单渠道；其他 IM 渠道缺失不会补发，也不会自动降级到别的平台。
+- `feishu_dispatch.jsonl` 只证明出站「尝试」与 `message_id` 留存，`message_id` 为空不代表未发出，需结合日志判断。
+- `feishu_stream_alive` 只表示 SDK 可用且凭据非空，不代表长连接已入群可达；真实可达性要靠一次实际回复验证。
+- 长连接断线重连依赖 keepalive 类计划任务；换机或重建环境后任务需重新注册，否则断线不会自愈。
+- 权限与可见范围由飞书应用后台配置决定，本文不覆盖后台申请流程的审批时效。

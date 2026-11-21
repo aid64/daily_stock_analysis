@@ -1,5 +1,9 @@
 # Frequently Asked Questions (FAQ)
 
+> Scope: This document compiles common issues encountered by users and their solutions.
+> Status: Reference (参考)
+> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+
 This document compiles common issues encountered by users and their solutions.
 
 ---
@@ -237,7 +241,7 @@ Supported model services:
 
 **Configuration**: Use `OLLAMA_API_BASE` + `LITELLM_MODEL`, or channel mode (`LLM_CHANNELS=ollama` + `LLM_OLLAMA_BASE_URL` + `LLM_OLLAMA_MODELS`).
 
-**Pitfall**: Do not use `OPENAI_BASE_URL` for Ollama, or the system will concatenate URLs incorrectly (e.g. 404, `api/generate/api/show`). See [LLM Config Guide](LLM_CONFIG_GUIDE_EN.md) Example 4 and channel examples.
+**Pitfall**: Do not use `OPENAI_BASE_URL` for Ollama, or the system will concatenate URLs incorrectly (e.g. 404, `/api/generate` 与 `/api/show`). See [LLM Config Guide](LLM_CONFIG_GUIDE_EN.md) Example 4 and channel examples.
 
 ---
 

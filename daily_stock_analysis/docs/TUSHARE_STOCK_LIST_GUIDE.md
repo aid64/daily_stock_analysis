@@ -1,5 +1,9 @@
 # Tushare 股票列表获取工具使用说明
 
+> 定位：从 Tushare Pro 拉取 A 股 / 港股 / 美股列表并落盘 CSV 的配置与使用说明 ｜ 最近修订：2026-11-14
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 ## 功能概述
 
 从 Tushare Pro 获取 A股、港股、美股列表信息，保存为 CSV 文件到本地。

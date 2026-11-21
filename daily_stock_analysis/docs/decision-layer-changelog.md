@@ -1,11 +1,14 @@
 # 在线决策层变更留痕（decision-layer-changelog）
 
+> 定位：在线决策层（结构锚价位 / 破位分档 / 组合器）参数变更留痕与回放基线纪律 ｜ 最近修订：2026-11-14
 > v4.1 计划 P0.9 交付。目的：每天真正对用户输出买卖指令的三层——**结构锚价位、
 > 破位分档、组合器参数**——是未经回测的启发式。本文件给它们与"策略"同级的纪律：
 > **任何参数/算法变更都必须先跑回放对照，把"哪些判决因此改变"记在这里，不得静默调参。**
 >
 > 回放工具：`scripts/replay_decision_layer.py`（只读本地日线，逐评估日回放判决 +
 > 参数扰动敏感性）。阈值已从硬编码提为 `BreachThresholds`（可注入扰动）。
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
 
 ---
 
@@ -16,7 +19,7 @@
 | 结构锚价位 | window / buffer_atr / min_spacing | 20 / 1.5 / 0.02 | `scripts/regen_price_rules.py` | 未回测 |
 | 破位分档 | deep_pct / shallow_pct / persist_days / volume_spike / volume_shrink / fresh_days / wait_max_consecutive | 5.0 / 2.0 / 5 / 1.3 / 0.7 / 1 / 2 | `account_decision_service.BreachThresholds` | 未回测 |
 | 组合器·集中度/择时 | concentration_threshold_pct / E2_DEFENSIVE_THRESHOLD | 35.0 / 0.80 | `account_decision_service` | 未回测 |
-| 组合器·归并（P2） | 优先级链 TIER_PRIORITY / 容忍带（默认=不足一手）/ position_sizer 单票 max_position_pct / 总敞口 max_total_exposure_pct | exit 10<risk 20<cash 30<low 35<sat 40 / 一手 / 25% / 95% | `strategies/types.py` TIER_PRIORITY、`portfolio_compositor.compose`+`apply_budget_gate`、`mandate.yaml` risk | 结构值（社区共识），未回测 |
+| 组合器·归并（P2） | 优先级链 TIER_PRIORITY / 容忍带（默认=不足一手）/ position_sizer 单票 max_position_pct / 总敞口 max_total_exposure_pct | exit 10<risk 20<cash 30<low 35<sat 40 / 一手 / 25% / 95% | `src/services/strategies/types.py` TIER_PRIORITY、`portfolio_compositor.compose`+`apply_budget_gate`、`mandate.yaml` risk | 结构值（社区共识），未回测 |
 
 ---
 
@@ -76,7 +79,7 @@
 - 建立回放工具与上述基线，无判决变更（纯提取参数 + 建纪律）。
 
 ### 2026-09-23 变更：集中度目标算法（组合器层，P1.5 / v4.2 发现#5）
-- **变更**：`strategies/concentration.py` `apply_concentration_targets` 增加账户规模感知路径——阈值内预算不足一手时，旧逻辑"减仓到阈值内"数学上等于清仓（target=0），新逻辑改为：多手持仓 → 保底一手分批降低（target=1 手）并披露"卖出后仍超阈值"；仅持一手 → 持有 + "账户过小需加仓/入金稀释"提示。
+- **变更**：`src/services/strategies/concentration.py` `apply_concentration_targets` 增加账户规模感知路径——阈值内预算不足一手时，旧逻辑"减仓到阈值内"数学上等于清仓（target=0），新逻辑改为：多手持仓 → 保底一手分批降低（target=1 手）并披露"卖出后仍超阈值"；仅持一手 → 持有 + "账户过小需加仓/入金稀释"提示。
 - **动机**：实测 2026-09-23 真实账户，002475 总值 ¥13,461、35% 预算 ¥4,711 < 一手 ¥5,495 → 旧算法连续输出"卖出全部 200 股"（09-15~09-23 操作单连续 9 天 pending/fills=0，不可执行建议很可能是零执行成因，不是用户惰性）。
 - **回放 diff**（真实账户快照，变更前后对照）：
   | 标的 | 场景 | 变更前 | 变更后 |

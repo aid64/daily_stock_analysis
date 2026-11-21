@@ -1,5 +1,9 @@
 # Contributing Guide
 
+> Scope: Thank you for your interest in contributing! All kinds of contributions are welcome.
+> Status: Reference (参考)
+> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+
 Thank you for your interest in contributing! All kinds of contributions are welcome.
 
 ## 🐛 Reporting Bugs

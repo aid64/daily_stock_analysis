@@ -1,5 +1,9 @@
 # 桌面端打包说明 (Electron + React UI)
 
+> 定位：本项目可打包为桌面应用，使用 Electron 作为桌面壳，apps/dsa-web 的 React UI 作为界面。 ｜ 最近修订：2026-09-03
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 本项目可打包为桌面应用，使用 Electron 作为桌面壳，`apps/dsa-web` 的 React UI 作为界面。
 
 ## 架构说明
@@ -358,3 +362,33 @@ Windows 分发现在有两种方式：
 1. 解压文件夹
 2. 编辑 `.env` 配置 API Key 和股票列表
 3. 双击 `Daily Stock Analysis.exe` 启动
+
+## 调度与触发方式
+
+| 触发 | 方式 | 产物 |
+| --- | --- | --- |
+| 手动打包 | 在 Actions 页面手动触发并指定 `release_tag` | Release 附件含 NSIS 安装包、`latest.yml` 与 `*.blockmap` |
+| 本地构建 | 先构建 Web，再执行桌面端构建脚本 | 本机产物目录，用于冒烟验证 |
+| 自动发布 | 走仓库 Release 工作流 | 供安装版后台下载与校验更新的元数据 |
+
+## 配置键参考：WEBUI_ 族
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `WEBUI_ENABLED` | false | 是否默认启动 WebUI（true/false，默认 false） | daily_stock_analysis/src/config.py:2152 |
+| `WEBUI_AUTO_BUILD` | true | 启动 Web 服务前是否自动构建前端（npm install && npm run build，默认 true） | daily_stock_analysis/src/core/config_registry.py:2603 |
+
+
+## 回滚
+
+- 桌面端以 Release 为单位回滚：撤销问题版本并把 `latest.yml` 指回上一个可用 tag，安装版用户下次检查更新时会留在旧版本。
+- 已推送的错误 Release 不要静默删除元数据，先发布修正版本，再处理旧版本下载入口。
+- 本地回滚：切回上一个可用 tag 后重新构建，旧安装目录可直接覆盖安装。
+
+## 已知局限
+
+- 当前桌面 CI 不覆盖 `desktop-release` 打包产物可发布链路的端到端验证，提交前需要人工补验。
+- 非 Windows 环境无法生成 NSIS 安装器，跨平台产物必须在对应平台或 CI 上补齐验证。
+- 更新链路依赖 `latest.yml` 与 `*.blockmap` 元数据；元数据缺失时安装版只能手动下载更新。

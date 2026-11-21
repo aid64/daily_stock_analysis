@@ -1,5 +1,9 @@
 # Dependency Governance and Vulnerability Audit
 
+> 定位：直接依赖清单、Dependabot 升级策略与 pip-audit 周报的依赖治理口径 ｜ 最近修订：2026-11-14
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 ## Direct dependencies
 
 - `daily_stock_analysis/requirements.txt` is the single direct-dependency list for the DSA project.

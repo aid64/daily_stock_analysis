@@ -1,8 +1,11 @@
 # 单机灾难恢复（DR）说明
 
+> 定位：账本与配置的单机备份对象、计划任务注册命令与三类崩溃场景的还原步骤 ｜ 最近修订：2026-11-14
 > v4.1 计划 P0.5 交付。目的：账户真源是单机单 SQLite（`data/stock_analysis.db`，
 > 9 张 `portfolio_*` 表 + append-only 审计），此前零备份——本文档给出**备份怎么建、
 > 崩了怎么还原**，让单机环境有明确还原路径。
+> 状态：真源（备份/恢复）｜最近修订：2026-10-31（PIT 快照恢复与三任务重建）
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
 
 ## 一、备份什么、备在哪
 
@@ -41,7 +44,7 @@ Set-ScheduledTask -TaskName "DSA_Ledger_Backup" -Settings $s
 ```
 （45MB 本地拷贝允许电池态运行；错过 08:30 后唤醒即补跑。）验收=连续 3 日自然触发成功（09-27 条件修复后重新起算）。
 
-**server 自愈（`DSA_Server_Keepalive`）**：每 10 分钟探测 8000；若端口未通但已有 `main.py --serve` 进程（启动中），只等待、不再启动第二个 server（2026-10-29 02:01 手动与计划任务并发实测会留下重复进程）；无进程时才隐藏启动 `py main.py --serve`。端口等待上限 **180s**（原 60s 在 2026-10-28 23:51 实测不足，server 进程 23:51:06 已启动但端口监听被 LiteLLM import 时远程 cost map 拉取拖过 60s）。脚本显式设置 `LITELLM_LOCAL_MODEL_COST_MAP=True`，与 `.env` 默认一致；失败告警的 Python 子进程需在 `$ErrorActionPreference=Continue` 下调用，避免 stderr 被 PowerShell 当作终止错误、失败日志被 LiteLLM 警告污染；健康/失败日志使用实际发生时间而不是启动时刻。
+**server 自愈（`DSA_Server_Keepalive`）**：每 10 分钟探测 8000；若端口未通但已有 `main.py --serve` 进程（启动中），只等待、不再启动第二个 server（2026-10-29 02:01 手动与计划任务并发实测会留下重复进程）；无进程时才隐藏启动 `py main.py --serve`。端口等待上限 **180s**（原 60s 在 2026-10-28 23:51 实测不足，server 进程 23:51:06 已启动但端口监听被 LiteLLM import 时远程 cost map 拉取拖过 60s）。脚本显式设置 `LITELLM_LOCAL_MODEL_COST_MAP=True`，与 `.env` 默认一致；失败告警的 Python 子进程需在 `$ErrorActionPreference=Continue` 下调用，避免 stderr 被 PowerShell 当作终止错误、失败日志被 LiteLLM 警告污染；健康/失败日志使用实际发生时间而不是启动时刻。2026-11-09 增补：keepalive 启动前会剥离 `NO_PROXY` 中的 `[::1]` 形式（Qoder 等 agent shell 会注入，httpx/LiteLLM 将其误解析为非法端口 `:1]`，导致所有模型调用失败），保留 `::1`/`127.0.0.1` 覆盖。
 
 包装脚本 `scripts/backup_ledger.ps1`（2026-09-26 U4 修复引入）调用 py 脚本并把输出落到
 `logs/backup_task.log`、透传退出码给调度器。**该脚本必须保持纯 ASCII**：PowerShell 5.1
@@ -97,6 +100,27 @@ py scripts/backup_offsite.py --destination E:\DSA-Backup --source-root data\back
   最新 H 目标缓存和 `etf_mwu_cb_monthly.yaml` 复制到 `C:\DSA-Backup\quant\<date>\`，逐文件
   sha256 并写 `QUANT_MANIFEST.txt`。恢复后可直接重放 E/H/A/B 信号，无需先重建 PIT；PIT 源 raw
   缓存仍不在副本内，若需重建历史 PIT 仍需原始缓存。
+
+### 2.2 PIT / quant 快照恢复（2026-10-31 增）
+
+PIT 是 E/H 与账户操作单的输入，但不是账户真源；优先级是“先恢复快照/副本，再重建”。
+
+1. **优先从 quant 副本恢复（若 `DSA_Offsite_Copy` 已运行）**：
+   `C:\DSA-Backup\quant\<date>\convertible_pit.parquet` →
+   `quant_research/data/pit/convertible_pit.parquet`；同时核对 `QUANT_MANIFEST.txt` 的 sha256。
+2. **raw 缓存仍在时重建**（`quant_research/` 下）：
+   ```bash
+   py scripts/update_pit_tail.py --active-only --time-budget 2700
+   py scripts/build_pit_snapshot.py --assemble-only --start 2018
+   ```
+3. **raw 也丢失时**：运行 `DSA_PIT_WeeklyFull`（周日 04:00，914 只/9000s），或手工
+   `py scripts/update_pit_tail.py --time-budget 9000` 后再 assemble；首次全量按 5s/券估算约 1~1.5 小时。
+4. **验收**：parquet 末端 = 最近已完成交易日，末端截面 ≥200 只（正常约 292）；
+   `coverage.json.partial_dates` 为空或仅早期稀疏日；随后跑 `morning_check.py` 的 PIT 检查与
+   `compare_deck_audit.py` 的 `PIT 新鲜度`。
+5. **任务恢复**：整机迁移后除 `DSA_PIT_Daily`（07:30 active）/`DSA_PIT_WeeklyFull`（周日 04:00）
+   外，还要注册 `DSA_PIT_Close`（工作日 16:40 active，`WakeToRun=False`，`StartWhenAvailable=True`，
+   上限 1h；命令模板见 [对比盘 §8.4](strategy-compare-deck.md)）。
 - 计划任务：真正离机目标确定后，将 `DSA_Offsite_Copy` 的 `$Destination` 指向外置盘/网盘同步目录；
   本脚本不做自动上传/云 API。
 - 还原：把 `<destination>/daily_stock_analysis/<date>/` 复制回
@@ -135,8 +159,9 @@ py scripts/backup_offsite.py --destination E:\DSA-Backup --source-root data\back
 2. 从备份恢复 `data/stock_analysis.db`、`.env`、`strategies.yaml`、
    `output/decision_snapshot/`、`output/order_sheets/`，以及
    `dsa-strategy-validation/compare_strategies.json` 与
-   `dsa-strategy-validation/archive/cohort-manifest.jsonl`；
-3. `pip install -r requirements.txt` → 重启 server → 重注册 keepalive 与备份计划任务。
+   `dsa-strategy-validation/archive/cohort-manifest.jsonl`；quant 信号输入从
+   `C:\DSA-Backup\quant\<date>/` 恢复（含 PIT parquet，见 §2.2）；
+3. `pip install -r requirements.txt` → 重启 server → 重注册 keepalive、备份、PIT Daily/WeeklyFull/Close 等计划任务。
 
 ## 四、边界与已知限制
 
@@ -145,5 +170,13 @@ py scripts/backup_offsite.py --destination E:\DSA-Backup --source-root data\back
 - **审计检查范围**：`DSA_Deck_Audit` 会检查 08:30 备份新鲜度、当日收盘备份、收盘台账快照（与 live 台账 sha 一致且 15:00 后）和 `DSA_Ledger_Backup` 结果；但**不检查离机目标或审计任务自身**。审计 FAIL 会 best-effort 推飞书；备份失败仍需看 `logs/backup_task.log` / `logs/backup_close.log`。
 - 备份是**只增**的（滚动删旧），恢复是覆盖式，无回滚需求。
 - 跨项目契约 `quant_research/output/paper_tracking/current_plan.json` 是**运行时生成**的
-  （由 `run_paper_tracking.py`），未纳入备份——丢失时重跑管线即可再生，不属账户真源。
-- PIT 数据（`quant_research/data/pit/*.parquet`）是可重建的数据缓存，同样不备份。
+  （由 `run_paper_tracking.py`），未纳入每日账户备份——丢失时重跑管线即可再生；quant 快照副本会另存一份到 `C:\DSA-Backup\quant`。
+- PIT 数据（`quant_research/data/pit/*.parquet`）是可重建的数据缓存：parquet 会随 `DSA_Offsite_Copy` 的 quant 快照另存一份，raw CSV 缓存不在；
+  恢复顺序与验收见 §2.2，不把它当作账户真源，也不要求在每日账户备份里。
+
+## 已知局限
+
+- 只覆盖单机场景：整机损毁期间账本不可用，本文不提供高可用或双机热备。
+- 备份落在本地目录，未覆盖异地容灾；机器连同磁盘一起丢失时只能依赖异地副本。
+- 计划任务注册命令针对 Windows，其他平台的等价调度需自行适配。
+- 还原后需人工确认最近一个交易日的 PIT 截面与 marks 是否补齐，脚本不会自动回填历史缺口。

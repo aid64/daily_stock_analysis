@@ -1,5 +1,9 @@
 # 🚀 部署指南
 
+> 定位：本文档介绍如何将 A股自选股智能分析系统部署到服务器。 ｜ 最近修订：2026-10-25
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 本文档介绍如何将 A股自选股智能分析系统部署到服务器。
 
 ## 📋 部署方案对比
@@ -517,3 +521,20 @@ A: 每次运行约 2-5 分钟，一个月 22 个工作日 = 44-110 分钟，远�
 ---
 
 **祝部署顺利！🎉**
+
+## 🔙 回滚与降级
+
+| 场景 | 操作 | 校验 |
+| --- | --- | --- |
+| Docker 镜像异常 | 把 Compose 中的镜像 tag 切回上一个已验证版本（示例 `ghcr.io/zhulinsen/daily_stock_analysis:v3.12.0`），执行 `docker compose up -d` 重建容器 | `docker compose ps` 全部 healthy，健康检查返回 200 |
+| 直接部署异常 | `git fetch --all --prune` 后切回上一个已验证 tag 或 commit，重装依赖并重启进程 | `python -m py_compile main.py server.py` 通过，端口可访问 |
+| Systemd 服务异常 | 同上切换代码后 `systemctl restart dsa` | `systemctl status dsa` 为 active (running)，日志无 traceback |
+| 配置写坏 | 用 `.env` 备份恢复（备份对象见 [单机灾难恢复](disaster-recovery.md)） | 重启后能读到模型与数据源配置 |
+
+回滚期间先 `docker compose stop` 或 `systemctl stop` 停写，避免新旧进程同时写同一 `data/` 目录。
+
+## ⚠️ 已知局限
+
+- 本文只覆盖「把系统跑起来」与基础排障；调度细节见 [多策略对比盘](strategy-compare-deck.md) 与 [单机灾难恢复](disaster-recovery.md)。
+- 内存、代理、DNS 类取值是常见默认值，不构成对具体平台的容量承诺；OOM 与网络失败强依赖宿主环境。
+- 未覆盖 Kubernetes、多机集群等非单机部署形态。

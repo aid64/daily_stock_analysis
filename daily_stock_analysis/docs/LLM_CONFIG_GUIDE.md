@@ -1,5 +1,9 @@
 # LLM (大模型) 配置指南
 
+> 定位：欢迎！无论你是刚接触 AI 的新手小白，还是精通各种 API 的高玩老手，这份指南都能帮你快速把大模型（LLM）跑起来。 ｜ 最近修订：2026-09-03
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 欢迎！无论你是刚接触 AI 的新手小白，还是精通各种 API 的高玩老手，这份指南都能帮你快速把大模型（LLM）跑起来。
 
 本项目对外提供统一的 AI 模型接入体验，支持主流官方 API、OpenAI 兼容平台以及本地模型。底层由 [LiteLLM](https://docs.litellm.ai/) 驱动，但大多数用户只需要理解“选服务商、填 API Key、选主模型/渠道”这条默认路径。为了照顾不同阶段的用户，我们设计了“三层优先级”配置，按需选择最适合你的方式即可。
@@ -156,7 +160,7 @@ OLLAMA_API_BASE=http://localhost:11434
 LITELLM_MODEL=ollama/qwen3:8b
 ```
 
-> **重要**：Ollama 必须使用 `OLLAMA_API_BASE` 配置，**不要**使用 `OPENAI_BASE_URL`，否则系统会错误拼接 URL（如 404、`api/generate/api/show`）。远程 Ollama 时，将 `OLLAMA_API_BASE` 设为实际地址（如 `http://192.168.1.100:11434`）。当前依赖约束为 `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0`（与 requirements.txt 一致）。
+> **重要**：Ollama 必须使用 `OLLAMA_API_BASE` 配置，**不要**使用 `OPENAI_BASE_URL`，否则系统会错误拼接 URL（如 404、`/api/generate` 与 `/api/show`）。远程 Ollama 时，将 `OLLAMA_API_BASE` 设为实际地址（如 `http://192.168.1.100:11434`）。当前依赖约束为 `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0`（与 requirements.txt 一致）。
 
 > **恭喜！小白读到这里就可以去运行程序了！**
 > 想测测看通没通？在主目录打开命令行输入：`python scripts/check_env.py --llm`
@@ -512,6 +516,26 @@ VISION_PROVIDER_PRIORITY=gemini,anthropic,openai
 | **Kimi K2.6 报 `invalid temperature`（可能提示只允许 `1.0` 或 `0.6`）** | 该模型按 thinking / non-thinking 模式要求不同固定 temperature；旧配置或调用入口可能还在传 `0.7`。 | 升级后系统会对 `kimi-k2.6` 默认 / thinking 请求自动使用 `temperature=1.0`；如果你在 LiteLLM YAML 路由里显式关闭 thinking，则自动改用 `0.6`。模型名建议写成 `openai/kimi-k2.6` 并配合 Moonshot / 聚合平台的 OpenAI 兼容 Base URL 与 API Key。非 Kimi fallback 仍会继续使用你配置的 `LLM_TEMPERATURE`。 |
 | **GPT-5 / o 系列报 `temperature` 不支持或只允许默认值** | 这类模型只接受服务端默认采样参数，但旧调用入口会显式传 `0.7`。 | 升级后请求层会省略 `temperature`，让服务端使用默认值；`.env` / Web 设置中的 `LLM_TEMPERATURE` 不会被改写，切回普通模型后仍按原值发送。 |
 | **转圈转不停，最后报 Timeout / ConnectionRefused 等** | 1. 在国内使用国外原版（像 Google、OpenAI），没开代理被墙了。<br>2. 你买的云服务器压根不能出境。 | 非常推荐使用**国内官方**（如DeepSeek、阿里）或者各种**兼容 OpenAI 的聚合中转接口**。因为中转站把网络问题帮你解决好了。 |
-| **Ollama 报 404、`Could not get model info` 或 `api/generate/api/show`** | 误用 `OPENAI_BASE_URL` 配置 Ollama，系统会错误拼接 URL | 改用 `OLLAMA_API_BASE=http://localhost:11434` 或渠道模式（`LLM_CHANNELS=ollama` + `LLM_OLLAMA_BASE_URL`） |
+| **Ollama 报 404、`Could not get model info` 或 `/api/generate` 与 `/api/show`** | 误用 `OPENAI_BASE_URL` 配置 Ollama，系统会错误拼接 URL | 改用 `OLLAMA_API_BASE=http://localhost:11434` 或渠道模式（`LLM_CHANNELS=ollama` + `LLM_OLLAMA_BASE_URL`） |
 
 *进阶老手的叮嘱：如果你开启了 **Agent (深度思考网络搜索问股) 模式**，这里有个经验之谈，推荐选用如 `deepseek-v4-pro` 这种逻辑推导能力更强的大模型。如果为了省钱用小微模型跑 Agent，它逻辑能力大概率跟不上，不仅达不到预期，还会白跑一堆空流程。*
+
+## 配置键参考：AGENT_ 族（Agent 工具链路）
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `AGENT_SKILLS` | （空） | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:1918 |
+| `AGENT_MODE` | true | 启用 Agent 策略对话（默认 false，内部统一命名为 skill） / Agent 多智能体模式（显式 opt-in，默认 false）：单股分析成本 7-15 倍于 / legacy 单调用链，仅建议 bot 交互时临时开启；例行定时分析请保持关闭。 | daily_stock_analysis/src/agent/__init__.py:8 |
+| `AGENT_SKILL_DIR` | ./strategies | 自定义策略目录（可选，放置自定义 YAML 策略文件；环境变量名沿用内部 skill 命名） | daily_stock_analysis/src/agent/factory.py:58 |
+| `AGENT_ORCHESTRATOR_MODE` | standard | standard: 技术→情报→决策（默认） / full: 技术→情报→风控→决策 / specialist: 技术→情报→风控→策略专家评估→决策 | daily_stock_analysis/src/config.py:1303 |
+| `AGENT_TECHNICAL_AGENT_TIMEOUT_S` | 0 | - 未配置（默认 0）时：无独立上限，仅受 Pipeline 剩余预算约束 | daily_stock_analysis/src/config.py:1930 |
+| `AGENT_INTEL_AGENT_TIMEOUT_S` | 0 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:1934 |
+| `AGENT_RISK_AGENT_TIMEOUT_S` | 0 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:1938 |
+| `AGENT_DECISION_AGENT_TIMEOUT_S` | 0 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:1942 |
+| `AGENT_PORTFOLIO_AGENT_TIMEOUT_S` | 0 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:1946 |
+| `AGENT_SKILL_AGENT_TIMEOUT_S` | 0 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:1950 |
+| `AGENT_MEMORY_ENABLED` | false | 记忆与校准系统（追踪历史准确率，自动调节置信度） | daily_stock_analysis/src/agent/memory.py:18 |
+| `AGENT_SKILL_AUTOWEIGHT` | true | 基于样本充足的真实 Skill Outcome 保守加权策略意见 | daily_stock_analysis/src/config.py:1991 |
+| `AGENT_SKILL_ROUTING` | auto | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:1315 |

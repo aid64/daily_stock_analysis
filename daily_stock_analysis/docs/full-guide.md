@@ -1,5 +1,9 @@
 # 📖 完整配置与部署指南
 
+> 定位：本文档包含 A股智能分析系统的完整配置说明，适合需要高级功能或特殊部署方式的用户。 ｜ 最近修订：2026-10-25
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 本文档包含 A股智能分析系统的完整配置说明，适合需要高级功能或特殊部署方式的用户。
 
 > 💡 快速上手请参考 [README.md](../../README.md)，本文档为进阶配置。
@@ -1228,7 +1232,7 @@ python main.py --debug
 个股报告的操作建议会结合支撑位、压力位、量能/筹码、主力资金流向和风险事件进行校准，避免仅因单日涨跌或评分跨线在“买入/卖出”之间剧烈切换。若价格处在支撑与压力之间且资金流不明确，报告会优先给出“持有、震荡观望、洗盘观察”等中性可执行建议；只有接近支撑确认、有效突破压力且量价/资金配合时才给出买入，跌破关键支撑或主力资金持续流出时才给出卖出/减仓。
 该项调整会影响可操作决策的运行时落盘与提示词约束链路，但不变更 LLM 模型、LiteLLM 路由、Provider/Key 及其兼容边界，不影响配置保存/清理语义。
 兼容性核验结论：除配置和模型侧语义外，该决策稳定性链路覆盖 `src/analyzer.py`、`src/core/pipeline.py`、`src/core/backtest_engine.py`、`src/report_language.py` 及 `src/agent` 决策路径的运行时行为，建议复核报告决策类型映射与回测入口联动。
-核验路径：相关逻辑在上述运行时路径与对应测试（`tests/test_backtest_engine.py`、`tests/test_analyzer_news_prompt.py`、`tests/test_decision_stability.py`、`tests/test_agent_pipeline.py` 等）中生效；未在 `src/config.py`、`src/report.py`、存储/持久化链路新增配置字段或清理逻辑。
+核验路径：相关逻辑在上述运行时路径与对应测试（`tests/test_backtest_engine.py`、`tests/test_analyzer_news_prompt.py`、`tests/test_decision_stability.py`、`tests/test_agent_pipeline.py` 等）中生效；未在 `src/config.py`、`src/services/report_renderer.py`、存储/持久化链路新增配置字段或清理逻辑。
 
 ### 建议动作 Taxonomy（#1390 P0）
 
@@ -1664,3 +1668,115 @@ worker 会把 `triggered`、`skipped`、`degraded`、`failed` 写入 `alert_trig
 - Agent 可通过 `get_portfolio_snapshot` 获取面向账户的紧凑持仓摘要，默认包含精简风险块，适合控制 Token 开销。
 - 可选参数包括 `account_id`、`cost_method`、`as_of`、`include_positions`、`include_risk`。
 - 若风险块生成失败，快照仍会返回；若当前环境未启用持仓模块，工具会返回结构化 `not_supported`。
+
+## 配置键参考：SCREENING_ 族（选股与快照链路）
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `SCREENING_SOURCE_CALL_TIMEOUT_SEC` | （空） | - Hotspot/SNAPSHOT/Daily 专项值优先于全局值；默认分别为 8s / 60s / 20s。 / - 热点默认 provider 会把正数值作为单次板块/成分股/详情 fallback 调用预算，并将剩余时间传入可终止的 / AkShare 子进程和 HTTP socket；0/... | daily_stock_analysis/src/services/screening/source_guard.py:24 |
+| `SCREENING_HOTSPOT_CALL_TIMEOUT_SEC` | 8 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/services/screening/hotspot.py:1614 |
+| `SCREENING_HOTSPOT_SEARCH_TIMEOUT_SEC` | 12 | 用户主动搜索热点消息时的端到端等待上限，覆盖缓存 owner 等待和 provider 执行。 / 该路径必须有可终止子进程硬截止，0/off 会回退到安全默认值 12 秒。 | daily_stock_analysis/src/services/screening_service.py:62 |
+| `SCREENING_SNAPSHOT_CALL_TIMEOUT_SEC` | 60 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/services/screening/snapshot.py:172 |
+| `SCREENING_DAILY_CALL_TIMEOUT_SEC` | 20 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/services/screening/daily.py:343 |
+| `SCREENING_EASTMONEY_MIN_INTERVAL_SEC` | 1.0 | 选股的东财直连请求限速与随机抖动。 | daily_stock_analysis/src/services/screening/snapshot.py:565 |
+| `SCREENING_EASTMONEY_JITTER_SEC` | 0.3 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/services/screening/snapshot.py:569 |
+| `SCREENING_DATA_DIR` | data/screening | 选股支持 last-good 快照、日线历史和行业/概念 provider 缓存，默认目录为 data/screening。 / 如需自定义，可覆盖以下路径；留空不会改写既有 DSA 配置。 | daily_stock_analysis/src/services/screening/config.py:271 |
+| `SCREENING_FALLBACK_SNAPSHOT_PATH` | data/screening/snapshot.last_good.json | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/services/screening/config.py:136 |
+| `SCREENING_SNAPSHOT_CACHE_TTL_SEC` | 300 | 5 分钟内重复选股默认复用最近一次成功的全市场快照；设为 0 可关闭。 | daily_stock_analysis/src/services/screening/config.py:325 |
+| `SCREENING_DAILY_HISTORY_CACHE_DIR` | data/screening/daily_history | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/services/screening/config.py:274 |
+| `SCREENING_INDUSTRY_PROVIDER_CACHE_DIR` | data/screening/industry_provider_cache | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/services/screening/config.py:279 |
+
+## 配置键参考：STRATEGY_ 族
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `STRATEGY_AUTOSTOP_ENABLED` | true | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2275 |
+| `STRATEGY_AUTOSTOP_DRAWDOWN_THRESHOLD_PCT` | 20.0 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2278 |
+| `STRATEGY_AUTOSTOP_UNDERPERFORM_PERIODS` | 5 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2284 |
+| `STRATEGY_AUTOSTOP_UNDERPERFORM_MARGIN_PCT` | 1.0 | 跑输幅度门（P3）：一期跑输基准需超过此百分点才计入连续跑输计数（避免跑输 0.01% 也累计触发降级） | daily_stock_analysis/src/config.py:2290 |
+| `STRATEGY_AUTOSTOP_MANUAL_RESUME_REQUIRED` | true | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2296 |
+| `STRATEGY_AUTOSTOP_DRAWDOWN_RECOVER_PCT` | 10.0 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2299 |
+| `STRATEGY_AUTOSTOP_UNDERPERFORM_RECOVER_PERIODS` | 2 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2305 |
+
+## 配置键参考：PORTFOLIO_ 族
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `PORTFOLIO_RISK_CONCENTRATION_ALERT_PCT` | 35.0 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2226 |
+| `PORTFOLIO_RISK_DRAWDOWN_ALERT_PCT` | 15.0 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2232 |
+| `PORTFOLIO_RISK_STOP_LOSS_ALERT_PCT` | 10.0 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2238 |
+| `PORTFOLIO_RISK_STOP_LOSS_NEAR_RATIO` | 0.8 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2244 |
+| `PORTFOLIO_RISK_LOOKBACK_DAYS` | 180 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2250 |
+
+
+## 配置键参考：NEWS_ 族
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `NEWS_INTEL_RETENTION_DAYS` | 30 | 本地资讯/情报池保留天数；只清理资讯池 intelligence_items，不影响历史报告 | daily_stock_analysis/src/config.py:1846 |
+| `NEWS_INTEL_FETCH_TIMEOUT_SEC` | 8 | 单个 RSS/Atom 资讯源拉取超时（秒） | daily_stock_analysis/src/config.py:1888 |
+| `NEWS_INTEL_MAX_ITEMS_PER_SOURCE` | 50 | 单次每个资讯源最多采集条数 | daily_stock_analysis/src/config.py:1895 |
+| `NEWS_INTEL_AUTO_FETCH_ENABLED` | false | 开启后在个股分析、Agent 分析和大盘复盘读取本地资讯池前，自动初始化内置资讯源并拉取启用源； / 默认关闭，避免未确认的外部请求和分析输入变化 / 注：仓库默认 daily_analysis workflow 未显式透传该变量，Actions 使用请同步补齐 workflow 映射 | daily_stock_analysis/src/config.py:1902 |
+
+
+## 配置键参考：STOCK_ 族
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `STOCK_INDEX_REMOTE_UPDATE_ENABLED` | true | 股票自动补全索引远程更新（默认开启；GitHub 不可访问时自动降级到本地内置索引） / 桌面端弱网环境下可关闭，避免首次启动后 30s 后台 DNS 占用与警告日志 | daily_stock_analysis/src/config.py:1763 |
+| `STOCK_INDEX_REMOTE_TIMEOUT_SECONDS` | 10 | 远程索引拉取超时秒数（默认 10）；弱网环境可降低到 3-5s 加快失败降级 | daily_stock_analysis/src/services/stock_index_remote_service.py:27 |
+| `STOCK_INDEX_REMOTE_MAX_FAILURES` | 3 | 远程索引连续失败多少次后暂停拉取（默认 3） | daily_stock_analysis/src/services/stock_index_remote_service.py:28 |
+
+## 配置键参考：FEISHU_ 族
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `FEISHU_ENCRYPT_KEY` | （空） | 可选：Stream 模式事件加密/校验（企业自建应用开启加密时必填，个人应用可留空；代码读取于 feishu_stream.py，长连接模式下可空） | daily_stock_analysis/src/config.py:2163 |
+| `FEISHU_VERIFICATION_TOKEN` | （空） | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2162 |
+
+
+## 配置键参考：PYTDX_ 族
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `PYTDX_HOST` | 192.168.1.100 | Pytdx custom server (for intranet/deploy): use custom host instead of built-in public servers | daily_stock_analysis/src/core/config_registry.py:1306 |
+| `PYTDX_PORT` | 7709 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/core/config_registry.py:1308 |
+
+
+## 配置键参考：其余单项配置键
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `ANSPIRE_LLM_ENABLED` | true | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:1454 |
+| `SNAPSHOT_SOURCE_PRIORITY` | tushare,sina,efinance,akshare_em,em_datacenter | 全市场快照源优先级；未配置时 DSA 会按是否配置 TUSHARE_TOKEN 自动注入： / - 有 TUSHARE_TOKEN：tushare,sina,efinance,akshare_em,em_datacenter / - 无 TUSHARE_TOKEN：sina,efinance,aks... | daily_stock_analysis/src/services/data_capability_service.py:474 |
+| `INDUSTRY_PROVIDER_MAX_BOARDS` | 80 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/services/screening/config.py:336 |
+| `FINNHUB_API_KEY` | （空） | Finnhub（可选，美股数据源，免费 tier 60 calls/min） / 获取: https://finnhub.io/register | daily_stock_analysis/src/config.py:1756 |
+| `ALPHAVANTAGE_API_KEY` | （空） | AlphaVantage（可选，美股数据源，免费 tier 25 calls/day） / 获取: https://www.alphavantage.co/support/#api-key | daily_stock_analysis/src/config.py:1757 |
+| `LITELLM_LOCAL_MODEL_COST_MAP` | True | - 桌面端：main.js buildBackendEnvironment 自动注入 True，无需手动配置 / - 服务端 / 弱网环境：默认启用 True，跳过远程 fetch（2026-10-28 实测远程 fetch 可把 / server 首次监听端口拖过 60s）；需要追踪最新模型成本时... | daily_stock_analysis/src/core/config_registry.py:83 |
+| `DECISION_SIGNAL_RETENTION_DAYS` | 180 | 决策信号（decision_signals / decision_signal_outcomes / decision_signal_feedbacks）保留天数 | daily_stock_analysis/src/config.py:1860 |
+| `ANALYSIS_HISTORY_RETENTION_DAYS` | 90 | 分析历史（analysis_history 表）保留天数；含 context_snapshot 大 JSON，建议 30-180 天 | daily_stock_analysis/src/config.py:1867 |
+| `REPORT_RETENTION_DAYS` | 30 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:1874 |
+| `DATA_PURGE_INTERVAL_SECONDS` | 86400 | 自动清理任务执行间隔（秒，最小 3600 / 最大 604800，默认 24 小时） | daily_stock_analysis/src/config.py:1881 |
+| `NEWSNOW_BASE_URL` | https://newsnow.busiyi.world | - 本配置仅控制资讯源采集与清理行为，不会改变 LLM / provider / base URL / 兼容回退语义 | daily_stock_analysis/src/config.py:1905 |
+| `EVENT_ARBITRAGE_MONITOR_ENABLED` | false | 事件套利监控：扫描全市场公告中的要约收购/现金选择权/私有化/主动退市事件， / 命中后推送（附巴菲特套利四问核查表）。价差由合约锁定，适合小资金参与。 | daily_stock_analysis/src/config.py:2014 |
+| `BOND_NEW_ISSUE_MONITOR_ENABLED` | false | 转债打新日历：申购日/中签缴款/上市首日三段式提醒 | daily_stock_analysis/src/config.py:2018 |
+| `MARKET_MONITOR_INTERVAL_MINUTES` | 60 | 两个监控共用的轮询间隔（分钟，最小 5） | daily_stock_analysis/src/config.py:2022 |
+| `WEBHOOK_VERIFY_SSL` | true   # 默认校验；飞书 webhook HTTPS 请求使用。设为 false 可支持自签名证书。警告：禁用后存在 MITM 劫持风险，仅限可信内网 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2044 |
+| `ADMIN_SESSION_MAX_AGE_HOURS` | 24  # Session 有效期（小时） | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/auth.py:362 |
+| `EFINANCE_CALL_TIMEOUT` | 30 # Timeout (seconds) for efinance API calls; prevents indefinite hangs | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/data_provider/efinance_fetcher.py:46 |

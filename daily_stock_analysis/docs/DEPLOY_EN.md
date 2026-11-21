@@ -1,5 +1,9 @@
 # Deployment Guide
 
+> Scope: This document explains how to deploy the AI Stock Analysis System to a server.
+> Status: Reference (参考)
+> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+
 This document explains how to deploy the AI Stock Analysis System to a server.
 
 ## Deployment Options Comparison
@@ -464,3 +468,24 @@ A: Each run takes about 2-5 minutes, 22 workdays per month = 44-110 minutes, wel
 ---
 
 **Wishing you a smooth deployment!**
+
+## Rollback and Degradation
+
+| Scenario | Action | Verification |
+| --- | --- | --- |
+| Bad Docker image | Pin the Compose image tag back to the last verified version (for example `ghcr.io/zhulinsen/daily_stock_analysis:v3.12.0`) and run `docker compose up -d --force-recreate` | `docker compose ps` reports healthy and the health endpoint returns 200 |
+| Bad direct (pip) deployment | `git fetch --all --prune`, switch to the last good tag or commit, reinstall dependencies and restart | `python -m py_compile main.py server.py` passes and the port answers |
+| Bad systemd service | Switch the code back, then `systemctl restart dsa` | `systemctl status dsa` shows active (running) with no traceback |
+| Broken configuration | Restore `.env` from the backup described in [Disaster Recovery](disaster-recovery.md) | Model and data-source settings load after restart |
+
+Stop the writers (`docker compose stop` or `systemctl stop`) before switching versions so two processes never write the same `data/` directory.
+
+## Known Limitations
+
+- This guide covers getting the stack running and basic troubleshooting. Scheduling details live in [Compare Deck](strategy-compare-deck.md) and [Disaster Recovery](disaster-recovery.md).
+- Memory and proxy values are common defaults, not a capacity guarantee for a specific host; OOM, DNS and proxy failures depend on the environment.
+- Kubernetes and multi-node cluster deployments are out of scope.
+
+## Accessing the Web UI on a Cloud Server
+
+The Chinese guide ends with a dedicated section for "deployed on a cloud server but cannot open the Web UI". The equivalent content lives in [Cloud WebUI Deployment](deploy-webui-cloud.md): firewall and security-group rules, reverse proxying behind Nginx, and how to confirm a rebuilt container actually took effect.

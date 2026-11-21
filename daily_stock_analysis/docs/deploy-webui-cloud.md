@@ -1,5 +1,9 @@
 # 云服务器 Web 界面访问指南
 
+> 定位：如果你已经把项目部署到云服务器，但不知道在浏览器里输入什么地址才能打开 Web 管理界面，这篇教程就是为你准备的。 ｜ 最近修订：2026-10-25
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 如果你已经把项目部署到云服务器，但不知道在浏览器里输入什么地址才能打开 Web 管理界面，这篇教程就是为你准备的。
 
 > 其实就两步：让服务监听外网，再在浏览器里输入地址。
@@ -344,3 +348,18 @@ ADMIN_AUTH_ENABLED=true
 ---
 
 遇到其他问题？欢迎 [提交 Issue](https://github.com/ZhuLinsen/daily_stock_analysis/issues)。
+
+## 回滚与重建
+
+| 场景 | 操作 | 校验 |
+| --- | --- | --- |
+| 新版镜像导致界面或 API 异常 | 把 Compose 里的镜像 tag 切回上一个已验证版本（如 `ghcr.io/zhulinsen/daily_stock_analysis:v3.12.0`），执行 `docker compose up -d --force-recreate` | 按「如何确认 Docker 重建已生效」逐项通过 |
+| 环境变量改坏 | 恢复 `.env` 备份后重建容器；注意启动期 `docker run -e` 或 Compose `environment:` 里的同名旧值会覆盖 `.env` | 容器内环境变量与期望一致 |
+| Nginx 反向代理改坏 | 恢复上一版站点配置后 `nginx -t && nginx -s reload` | 域名可访问，静态资源返回 200 |
+
+回滚前先停写（`docker compose stop`），并保留 `../data:/app/data` 挂载，避免重建容器后账本数据为空。
+
+## 已知局限
+
+- 只覆盖单机云服务器 + Docker / Nginx 形态，不涉及负载均衡与多实例共享账本。
+- 云厂商安全组、防火墙与 DNS 解析差异较大，文中给的是通用排查顺序，不是逐平台步骤。

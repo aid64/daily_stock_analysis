@@ -1,5 +1,9 @@
 # Bot Integration Guide
 
+> Scope: This document covers the bot module architecture, supported commands, webhook routes…
+> Status: Reference (参考)
+> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+
 This document covers the bot module architecture, supported commands, webhook routes, and how to configure platform integrations.
 
 > **⚠ Status update (2026-10-25): historical guide.** Production bot support is
@@ -294,7 +298,7 @@ TELEGRAM_WEBHOOK_SECRET=      # Webhook secret token
 
 ---
 
-## 7. Extending the Bot
+## 8. Extending the Bot
 
 ### Adding a new platform adapter
 
@@ -307,3 +311,25 @@ TELEGRAM_WEBHOOK_SECRET=      # Webhook secret token
 1. Create a new file in `bot/commands/`.
 2. Subclass `BotCommand` and implement the `execute` method.
 3. Register the command in the dispatcher startup code.
+
+## 9. Known Limitations and Sync Notes
+
+- Feishu Stream is the only production-supported bot path; legacy platform guides are historical.
+- Bot credentials (app id, app secret, webhook URL) belong in `.env` only and must never be committed.
+- Channel routing, permission boundaries and the troubleshooting checklist live in [Feishu Handoff](feishu-handoff.md) sections 5, 9 and 11.
+- Sync gap versus the Chinese guide: the Chinese page carries an extra receiving-path section (收消息机制 P5 后) plus a configuration / extension / security section group that this English page has not translated yet. The Chinese page [bot-command.md](bot-command.md) stays the source of truth until they are synced.
+
+## 10. Scheduling and Rollback
+
+| Aspect | Behaviour |
+| --- | --- |
+| Stream keepalive | The Stream long connection runs inside the API service process; the keepalive task is responsible for bringing the service back after a crash or reboot. |
+| Daily digest | Driven by the analysis pipeline and the compare-deck close chain, then aggregated per channel route before sending. |
+| Command handling | Both @-mentions and 1:1 messages go through the same handler; no cron or scheduled command exists. |
+| Failure isolation | A failed send is recorded as an attempt only; it never aborts the analysis pipeline. |
+
+Rollback:
+
+- Configuration rollback: restore the `.env` backup described in [Disaster Recovery](disaster-recovery.md), restart the service, then walk the troubleshooting list in [Feishu Handoff](feishu-handoff.md) section 7.
+- Route rollback: switching between App Bot and group-webhook mode only changes routing keys in `.env`; no code change and no redeploy of bot logic is required.
+- Evidence check: after a rollback confirm outbound records in `feishu_dispatch.jsonl` match expectations, so messages are neither duplicated nor silently dropped.

@@ -1,9 +1,12 @@
 # 策略目录：从调研到部署的唯一真源
 
+> 定位：策略从调研到部署的状态机与登记真源，配合根 strategies.yaml 与 strategy_intake 消费端 ｜ 最近修订：2026-11-14
 > 编写时间：2026-09-18。来源：知乎/量化社区/学术调研（2026-09-15~17 多轮检索，来源链接见文末）。
 > 用途：登记所有候选/在用策略——规则、实证、风险来源、接入点、验证状态。**策略只有在本目录登记后才能进入部署管道**。
 > 对实现：`src/services/strategy_engine.py`（运行时评估）+ 仓库根 `strategies.yaml`（参数注册表）。
 > 纪律继承：quant 侧预注册纪律（参数取结构值不网格调参、诚实负结果、holdout 隔离）对每一条策略生效。
+> 状态：真源
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
 
 ---
 
@@ -150,7 +153,7 @@ quant 侧把回测裁决报告 JSON（schema=`strategy_intake_verdict_v1`，含
 | `src/services/strategies/` | **运行时决策模块**（user_rules/concentration/e2_timing/breach + types/adapters） | 生效编排：`portfolio_compositor.compose_account_decision` |
 | `daily_stock_analysis/strategies/*.yaml`（14 个） | 旧 agent 技能策略（K 线形态类），属 LLM 分析层 | `src/agent/skills/` 消费，不进账户决策 |
 
-**唯一裁决顺序**（定义于 `strategies/types.py` TIER_PRIORITY）：
+**唯一裁决顺序**（定义于 `src/services/strategies/types.py` TIER_PRIORITY）：
 `exit_rule(10) > risk_control(20) > cash_management(30) > low_risk(35) > satellite(40)`
 
 **当前生效路径**（实盘行为 = 下列顺序，逐票提前 return 保证互斥）：

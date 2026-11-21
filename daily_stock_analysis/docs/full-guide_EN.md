@@ -1,5 +1,9 @@
 # Complete Configuration & Deployment Guide
 
+> Scope: This document contains the complete configuration guide for the AI Stock Analysis Sy…
+> Status: Reference (参考)
+> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+
 This document contains the complete configuration guide for the AI Stock Analysis System, intended for users who need advanced features or special deployment methods.
 
 > Quick start guide available in [README_EN.md](README_EN.md). This document covers advanced configuration.

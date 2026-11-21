@@ -1,5 +1,9 @@
 # Agent Trajectory 评估(最小版,Refs #1956)
 
+> 定位：evals/agent_trajectory/ 离线轨迹评估管线的指标口径、样本与局限 ｜ 最近修订：2026-11-14
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 ## 定位
 
 `evals/agent_trajectory/` 提供一套**离线可运行的最小轨迹评估管线**:用真实 `tool_calls_log + AgentResult` 跑一个 golden 样例,输出结构化 JSON 报告与简短可读文本摘要。评估结果是 **reporter 而非 gate** —— 指标违规只反映在报告里,不会让进程失败,也不进入 CI 门禁。

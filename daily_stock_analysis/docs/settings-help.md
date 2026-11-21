@@ -1,5 +1,9 @@
 # 设置页配置帮助维护说明
 
+> 定位：设置页配置帮助用于把配置项的关键说明放到 WebUI 内部，减少用户在设置页和文档之间反复切换。页面上仍保留短描述，详细说明通过配置项标题旁的 help icon 打开。 ｜ 最近修订：2026-09-03
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 设置页配置帮助用于把配置项的关键说明放到 WebUI 内部，减少用户在设置页和文档之间反复切换。页面上仍保留短描述，详细说明通过配置项标题旁的 help icon 打开。
 
 本文只说明帮助系统的维护规则，不替代完整配置文档。配置语义、默认值、运行时优先级和排障细节仍以 `.env.example`、`docs/full-guide.md` 及对应专题文档为事实源。
@@ -98,3 +102,35 @@ Issue #1512 收口后，Web 设置页只展示后端配置注册表中的正式�
 - `SCHEDULE_TIME`、`SCHEDULE_TIMES`：不是重启必需项。`SCHEDULE_TIMES` 为空时使用 `SCHEDULE_TIME`；已运行的 scheduler 会按新时间重建 daily jobs。
 - `SCHEDULE_RUN_IMMEDIATELY`：schedule 模式启动行为，保存后不会让当前进程立即执行一次分析；手动执行请使用 runtime scheduler 的 run-now API。
 - runtime scheduler 的 run-now API 只会在没有分析任务运行时接受请求；如果已有分析在执行，会返回忙碌状态，Web 设置页会提示稍后重试。
+
+## 配置键参考：ETF_ 族
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `ETF_PREMIUM_MONITOR_ENABLED` | false | ETF 溢价率买点监控：底仓（默认 511380 转债 ETF）溢价率超过阈值时提醒暂缓买入 | daily_stock_analysis/src/config.py:2028 |
+| `ETF_PREMIUM_SYMBOL` | 511380 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2031 |
+| `ETF_PREMIUM_MAX_PCT` | 1.5 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2033 |
+
+
+## 配置键参考：POSITION_ 族
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `POSITION_SIZER_RISK_PER_TRADE_PCT` | 2.0 | 三层仓位管理（risk_per_trade 控制单笔风险敞口，max_position 控制单票上限，max_total_exposure 控制总仓位上限） | daily_stock_analysis/src/config.py:2257 |
+| `POSITION_SIZER_MAX_POSITION_PCT` | 25.0 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2263 |
+| `POSITION_SIZER_MAX_TOTAL_EXPOSURE_PCT` | 95.0 | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2269 |
+
+
+## 配置键参考：MONEYFLOW_ 族
+
+本节由 `.env.example` 的注释块与后端代码读取点实测生成：说明列取自样例文件原文（去掉行内代码标记），样例默认列是样例里的取值、空表示样例留空；代码读取点用「文件:行」给出，静态搜不到字面量的键会如实标注，不做猜测。
+
+| 键 | 样例默认 | 说明（取自 .env.example 注释） | 代码读取点 |
+| --- | --- | --- | --- |
+| `MONEYFLOW_API_ENABLED` | true | + 行业资金流排行 + 个股所属行业实际排名 / + 北向资金（沪股通/深股通合计净买入 + 个股北向持股股数/市值/占比） / 关闭后将完全回退到 AkShare HTML 爬虫接口（仅 3 字段：main_net_inflow/inflow_5d/inflow_10d） | daily_stock_analysis/src/config.py:2180 |
+| `MONEYFLOW_API_TIMEOUT_SECONDS` | 4.0 | 单次子请求超时秒数（共 4 个子请求：个股即时 + 个股 10 日 kline + 行业排行 + 北向资金） / 建议 3-5s；最小 1.0，最大 30.0 | daily_stock_analysis/src/config.py:2182 |
+| `MONEYFLOW_PARALLEL_ENABLED` | false | （样例未给注释，取值以代码默认值为准） | daily_stock_analysis/src/config.py:2189 |

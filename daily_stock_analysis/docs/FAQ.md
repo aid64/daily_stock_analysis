@@ -1,5 +1,9 @@
 # ❓ 常见问题解答 (FAQ)
 
+> 定位：本文档整理了用户在使用过程中遇到的常见问题及解决方案。 ｜ 最近修订：2026-10-25
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 本文档整理了用户在使用过程中遇到的常见问题及解决方案。
 
 ---
@@ -239,7 +243,7 @@ OPENAI_MODEL=deepseek-v4-flash
 
 **配置方法**：使用 `OLLAMA_API_BASE` + `LITELLM_MODEL`，或渠道模式（`LLM_CHANNELS=ollama` + `LLM_OLLAMA_BASE_URL` + `LLM_OLLAMA_MODELS`）。
 
-**避坑**：不要使用 `OPENAI_BASE_URL` 配置 Ollama，否则系统会错误拼接 URL（如 404、`api/generate/api/show`）。详见 [LLM 配置指南](LLM_CONFIG_GUIDE.md) 示例 4 与渠道示例。
+**避坑**：不要使用 `OPENAI_BASE_URL` 配置 Ollama，否则系统会错误拼接 URL（如 404、`/api/generate` 与 `/api/show`）。详见 [LLM 配置指南](LLM_CONFIG_GUIDE.md) 示例 4 与渠道示例。
 
 ---
 

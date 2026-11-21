@@ -1,6 +1,12 @@
 # 文档中心
 
+> 定位：这里是项目文档入口。README 负责项目概览和快速开始；更完整的配置、部署、功能说明和排障内容从这里进入。 ｜ 最近修订：2026-11-01
+> 状态：真源（导航层）
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 这里是项目文档入口。README 负责项目概览和快速开始；更完整的配置、部署、功能说明和排障内容从这里进入。
+
+> 文档状态：**真源 / 参考 / 冻结 / 已交付 / 已取代 / 历史**；英文文档只在 [英文索引](INDEX_EN.md) 注册。分类、状态头注、双语和检查规则见 [文档编写规范](DOCUMENTATION-STANDARD.md)。
 
 ## 按场景选择
 
@@ -39,7 +45,7 @@
 | [LiteLLM YAML 示例](examples/litellm_config.example.yaml) | LiteLLM 多渠道配置示例 |
 | [Grok Bot Skill 示例](examples/grok_bot/README.md) | 给 Grok Bot 粘贴的最小 Skill，调用现有 REST |
 | [通知能力基线](notifications.md) | 已重写（09-27 U5）：飞书单渠道基线 + 机制说明（路由/摘要总线/降噪/失败隔离/message_id 留存）；配置与排障以 [飞书配置交接说明](feishu-handoff.md) 为现行真源 |
-| [飞书配置交接说明](feishu-handoff.md) | 飞书三种接入方式的区别、当前实际配置、发送/交互链路、渠道路由、每日摘要与排障手册（**通知配置现行真源**；缺 09-26 新增的发送侧 `feishu_dispatch.jsonl` 台账说明，待补） |
+| [飞书配置交接说明](feishu-handoff.md) | 飞书三种接入方式的区别、当前实际配置、发送/交互链路、渠道路由、每日摘要、`feishu_dispatch.jsonl` 出站台账与排障手册（**通知配置现行真源**） |
 | [Tushare 股票列表指南](TUSHARE_STOCK_LIST_GUIDE.md) | Tushare 股票列表相关配置和使用说明 |
 
 ## 项目演进与重构（规划真源）
@@ -63,6 +69,7 @@
 | [单机灾难恢复（DR）](disaster-recovery.md) | 账本备份对象（portfolio 8 表+.env+strategies.yaml+快照/操作单）、Windows 计划任务注册命令、三类崩溃场景（账本损坏/配置丢失/整机迁移）还原步骤 |
 | [在线决策层变更留痕](decision-layer-changelog.md) | 结构锚价位/破位分档/组合器三层参数清单、基线回放结论（价位锚 window 才是卖出开关）、变更留痕规范——改这三层参数必附回放 diff |
 | [多策略对比盘（Compare Deck）运维说明](strategy-compare-deck.md) | 18 槽前向纸面跟踪：槽位与资金、调度/撮合窗、三闸（E2 / PE 分位总闸 / 个股熔断）、控制键与审计三态、回归保护网、已知局限（诚实清单） |
+| [对比盘已知问题与结论（一页）](strategy-compare-deck-known-issues.md) | 把台账第 2.49 到 2.73 节的实测结论压成一页，定方向前先读 |
 | [数据源矩阵（Data Source Matrix）](data-source-matrix.md) | 实时链优先级、TickFlow 独有接口、tushare 15000 积分 15 接口实测、限频对策略的影响与纪律（当前单源+保守回落） |
 | [真钱执行手册](real-money-playbook.md) | Y 逆回购券商操作、X 全面要约人工复核清单、主动策略晋升流程、风控红线——纸面→真钱通道 |
 
@@ -72,6 +79,7 @@
 | --- | --- |
 | [Bot 命令与接入](bot-command.md) | 飞书 Stream 接入、Bot 命令、配置与扩展说明 |
 | [Bot 平台配置](bot/) | 飞书、钉钉、Discord 等 Bot 配置截图和补充说明 |
+| [飞书通知图形化配置](bot/feishu-bot-config.md) | 只在讲图形化配置步骤与常见坑；实际生效配置以 [飞书配置交接说明](feishu-handoff.md) 为准 |
 | [实时告警中心](alerts.md) | EventMonitor 基线、Web 规则管理、通知结果、冷却状态和 Phase 边界 |
 | [个股研究聚合 API](stock-profile-api.md) | 单一 stock-profile 契约、分块质量状态、代码归一与后续 Web 边界 |
 | [DecisionSignal 决策信号专题](decision-signals.md) | AI 建议池字段语义、API、Web 展示、告警/通知/组合风险联动、后验评估、脱敏、迁移与回滚 |
@@ -79,7 +87,9 @@
 | [资讯 / 情报源](intelligence-sources.md) | RSS/Atom 合规资讯源配置、测试、拉取、去重、存储、查询与安全边界 |
 | [分析上下文包契约、运行态消费与可见性](analysis-context-pack.md) | AnalysisContextPack 首版范围、字段质量状态、P1/P2 内部契约、P3 Prompt 摘要消费、P4 历史/API/Web 低敏可见性、P5 数据质量评分、P6 迁移回滚与源码锚点；完整指南补充 #1386 阶段感知分析、迁移与回滚入口 |
 | [图片识别 Prompt](image-extract-prompt.md) | 图片识别股票信息的 Prompt 与使用边界 |
-| [OpenClaw Skill 集成](openclaw-skill-integration.md) | OpenClaw / Skill 外部集成说明 |
+| [分享图片模板与数据填充](share-images.md) | 个股/大盘 1080px 分享图的信息结构、数据填充与品牌边界 |
+| [市场支持与边界](market-support.md) | A/H/美/日/韩/台市场支持范围、suffix-only MVP 与限制 |
+| [OpenClaw Skill 集成](openclaw-skill-integration.md) | OpenClaw / Skill 外部集成说明；Grok Bot 示例见 [examples/grok_bot](examples/grok_bot/README.md) |
 
 ## 部署与打包
 
@@ -99,6 +109,13 @@
 | [依赖治理与漏洞审计](dependency-policy.md) | 直接依赖、Dependabot 升级策略、每周 pip-audit 报告与 lockfile 待办 |
 | [半自动交易助手执行蓝图](EXECUTION-BLUEPRINT.md) | 终局形态、五阶段执行顺序（布线/数据地基/账本/砍除/慢线）、验收标准与执行注意事项 |
 | [代码规范](coding-standards.md) | 工具链、目录结构、Python 代码规范、配置项流程、测试与文档规范、AI 协作资产与验证矩阵 |
+| [Agent Stream 进度事件](agent-stream-events.md) | **冻结（内容仍准确）**：stream_events/runner/orchestrator 事件契约 |
+| [Agent Trajectory 评估](agent-trajectory-eval.md) | 最小版轨迹评估口径、样本与局限 |
+| [多策略投资建议契约](multi-strategy-contract.md) | **冻结（内容仍准确）**：Baseline 语义与 Phase 边界 |
+| [选股引擎](screening-engine.md) | **冻结（内容仍准确）**：screening 服务与配置边界；买入侧现由轻量 market_scan 承担 |
+| [设置页帮助维护](settings-help.md) | 配置项 help 文案的维护入口与 WebUI 呈现边界 |
+| [Grok Bot Skill 示例](examples/grok_bot/SKILL.md) | 最小 REST Skill；接入说明见 [README](examples/grok_bot/README.md) |
+| [quant 子项目文档索引](../../quant_research/docs/INDEX.md) | quant 路线图、预注册、交接与一手信源调研导航 |
 
 ## 多语言
 
@@ -106,4 +123,10 @@
 | --- | --- |
 | [英文文档索引](INDEX_EN.md) | English documentation index |
 | [英文 README](README_EN.md) | English project overview and quick start |
+| [Full Guide (EN)](full-guide_EN.md) | Complete configuration and deployment guide |
+| [FAQ (EN)](FAQ_EN.md) | Frequently asked questions |
+| [Deployment Guide (EN)](DEPLOY_EN.md) | Server, Docker, systemd, Supervisor deployment |
+| [LLM Configuration Guide (EN)](LLM_CONFIG_GUIDE_EN.md) | Model providers and configuration |
+| [Contributing Guide (EN)](CONTRIBUTING_EN.md) | Issues, PRs, tests, documentation sync |
+| [Bot Integration Guide (EN)](bot-command_EN.md) | Historical bot guide; Feishu Stream is the supported path |
 | [繁中 README](README_CHT.md) | 繁體中文項目概覽與快速開始 |

@@ -1,5 +1,9 @@
 # 代码规范与项目结构
 
+> 定位：本文档汇总本仓库已有的代码规范、工具链配置与目录结构约定，便于新成员快速对齐。 ｜ 最近修订：2026-08-14
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 本文档汇总本仓库已有的代码规范、工具链配置与目录结构约定，便于新成员快速对齐。
 **本文件是现有约定的总结，不引入新规则**；与 `AGENTS.md` 冲突时以 `AGENTS.md` 为准。
 
@@ -259,6 +263,8 @@ class TestMoneyFlowFetcher(unittest.TestCase):
 - 每个测试用例独立运行，不依赖其他用例的副作用
 - 涉及 `os.environ` 的测试需在 `setUp` / `tearDown` 中保存与恢复
 - 涉及 SQLite 文件锁的测试需在 `tearDown` 中显式清理（参考 `tests/conftest.py` 的 `safe_cleanup_temp_dir`）
+
+- 治理脚本回归测试：`tests/test_check_docs_headers.py`（`--headers` / `--strict-headers` / `--check` 的退出码与豁免口径）与 `tests/test_check_ai_assets.py`（成功输出与 fail-fast 退出码）。
 
 ## 6. 文档规范
 

@@ -1,8 +1,11 @@
 # 通知能力基线（飞书单渠道）
 
+> 定位：通知能力基线：飞书单渠道的路由优先级、摘要总线、降噪机制与失败隔离 ｜ 最近修订：2026-11-14
 > **2026-09-26 P5 起仅保留飞书一个通知渠道**（14 渠道时代结束，多渠道架构史见
 > git 历史与 CHANGELOG）。本文档 = 飞书渠道的机制说明（路由/摘要/降噪/失败隔离）。
 > 配置方法、凭证、Stream 接入与排障手册见 **[飞书配置交接说明](feishu-handoff.md)（现行真源）**。
+> 状态：真源（通知能力基线）
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
 
 ## 发送链路
 
@@ -13,7 +16,8 @@
 - **分片**：超长内容按 `FEISHU_MAX_BYTES` 分片发送（片间 1 秒）。
 - **message_id 留存（U1 漏斗第一步）**：App Bot 发送成功后，message_id + logical_id
   落 `data/feishu_dispatch.jsonl`（追加式旁路台账，留盘失败不影响发送）。
-  webhook 响应无 message_id，不记录。
+  webhook 响应无 message_id，不记录。字段、分片/去重语义与查询命令见
+  [飞书交接 §3.1](feishu-handoff.md)。
 - 实现唯一入口：`src/notification_sender/feishu_sender.py`；通知服务：
   `src/notification.py`（`send_with_results`）。
 
@@ -108,3 +112,9 @@ python main.py --check-notify   # 只读诊断：不发送、不写 .env、不�
 
 - 恢复旧 `.env` 或清空对应 key 后重启进程；渠道键清理以 `.env.example` 为准。
 - 版本回退：已删除渠道的 key 在新版本中被忽略；为避免误导应同步从 `.env` 移除。
+
+## 已知局限
+
+- 生产只支持飞书单渠道；其他渠道缺失或失败不会阻塞主流程，也不会补发。
+- 告警发送失败只记录尝试，不回滚已写入的 trigger 或 DecisionSignal，需要按台账人工复核。
+- GitHub Actions 侧只显式导入固定变量名，新增通知 key 必须同步默认 workflow 映射，否则线上静默失效。

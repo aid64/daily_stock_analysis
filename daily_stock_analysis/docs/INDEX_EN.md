@@ -1,6 +1,10 @@
 <!-- Scope note (2026-09-27, U5): this English index covers USER-FACING docs only. Project evolution / refactoring / operations sections live in the Chinese INDEX.md, which is the single navigation source of truth. -->
 # English Documentation Index
 
+> Scope: This is the entry point for project documentation. The README covers the project ove…
+> Status: Reference (参考)
+> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+
 This is the entry point for project documentation. The README covers the project overview and quick start; detailed setup, configuration, deployment, feature usage, and troubleshooting docs are linked below.
 
 > For Chinese documentation, see [docs/INDEX.md](INDEX.md).
@@ -92,3 +96,8 @@ This is the entry point for project documentation. The README covers the project
 | **WeChat Work** | Tencent enterprise messaging platform with webhook notifications |
 | **Feishu** | ByteDance enterprise collaboration platform with webhook notifications |
 | **PushPlus / ServerChan** | Chinese mobile push notification services |
+
+## Sync Notes
+
+- This English index intentionally omits the Chinese-only sections 项目演进与重构 and 运维与可靠性. Strategy refactor plans, compare-deck operations and disaster recovery are internal operations docs written in Chinese; the Chinese [INDEX.md](INDEX.md) is their navigation source of truth.
+- The section count therefore differs from the Chinese index by design, not by drift. New English docs must still be registered here and keep a Chinese counterpart.

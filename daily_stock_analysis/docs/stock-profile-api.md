@@ -1,5 +1,9 @@
 # 个股研究聚合 API
 
+> 定位：个股研究聚合端点 /stocks/{code}/profile 的字段契约、代码归一与分块质量状态 ｜ 最近修订：2026-11-14
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 本文档说明 Issue #2279 的后端契约阶段。目标是让后续 `/stocks/:code` 工作台通过单一端点消费数据，而不是在浏览器并发拼装行情、历史、报告、资讯、持仓和监控接口。
 
 ## 端点
@@ -25,6 +29,30 @@
 
 任一可选块失败不会让其他块消失。例如 quote 失败时，历史报告、结构化 ResearchArtifact、symbol intelligence 和监控规则仍可返回；最新报告详情失败时，`research.recent_reports` 仍保留，`structured_report` 为 `null` 并标记 `latest_report_detail_unavailable`。
 
+块级响应契约：
+
+| 块 | 数据来源 | 允许状态 | 失败语义 |
+| --- | --- | --- | --- |
+| `quote` | `StockService` 实时行情 | `fresh` / `unavailable` | 失败时其余块照常返回 |
+| `history` | `StockService` 日线 | `fresh` / `partial` / `unavailable` | 回看窗口不足时降级为 `partial` |
+| `research` | `HistoryService` + ResearchArtifact builder | `fresh` / `partial` / `unavailable` | 最新报告详情失败时保留 `research.recent_reports`，`structured_report` 为 null 并标记 `latest_report_detail_unavailable` |
+| `intelligence` | `IntelligenceService`（symbol scope） | `fresh` / `partial` / `unavailable` | 任一别名或市场查询失败即为 `partial` 并带 limitation；查询成功但为空不误报为无资讯 |
+| `portfolio` | `PortfolioRepository.list_cached_position_identities()` | 固定 `partial` | 只读缓存持仓，含 `cached_positions_only`；不触发实时估值、不写 snapshot |
+| `monitors` | `AlertService.list_rules()` | `fresh` / `partial` / `unavailable` | 按 symbol 过滤去重；告警目标无独立 market 字段时，日韩台档案不查裸数字别名，避免跨市场误归属 |
+| `evidence_quality` | 顶层汇总 | — | 汇总各块状态，不改变单块结果 |
+
+请求参数与错误：
+
+| 输入 / 参数 | 处理 | 结果 |
+| --- | --- | --- |
+| `history_days` | 查询参数（示例 60） | 控制 `history` 块回看天数 |
+| A 股裸数字 / 显式交易所 | 归一为 canonical code；已带 `SH` / `SZ` / `BJ` 时持续保留该市场身份 | 200，返回 canonical code 与对应档案 |
+| 日股 / 韩股 / 台股 suffix | 保留 Yahoo suffix（`7203.T` / `005930.KS` / `6488.TWO`） | 200，`market` 取 `jp` / `kr` / `tw` |
+| 港股 | `00700` / `00700.HK` / `HK00700` 收敛为 `HK00700` | 200，`market=hk` |
+| 美股 ticker | `aapl` / `AAPL.US` 统一为裸大写 `AAPL` | 200 |
+| 显式交易所与代码规则冲突（如 `600519.SZ`） | 不剥离交易所、不改查其他标的 | 400 |
+| 无法无提示解析回当前市场的歧义裸码 | 不进入 `global` 查询，不跨市场误归属 | 该块 `partial` 或空分页 |
+
 ## 数据来源与边界
 
 - quote/history：复用 `StockService`，不新增数据获取器。
@@ -39,3 +67,14 @@
 ## 回滚
 
 Revert 本 PR 即可移除 profile schema、service、endpoint、测试和文档。没有数据库迁移、配置变更或数据清理步骤。
+
+## 变更影响面
+
+| 变更面 | 本阶段状态 | 说明 |
+| --- | --- | --- |
+| API 端点 | 新增 `GET /api/v1/stocks/{stock_code}/profile` | 单端点聚合，替代浏览器并发拼装 |
+| Web 路由 / 页面 | 不新增 | 后续 Web PR 必须消费本端点并分块渲染状态 |
+| Home / Watchlist / Screening / Portfolio / Report 入口 | 不接线 | 保持现有多请求链路不变 |
+| 数据库迁移 | 无 | 只读现有仓储与缓存持仓 |
+| 配置项 | 无新增 | 不引入开关，不配置也可运行 |
+| 回滚 | Revert 本 PR | 无数据清理、无配置回退步骤 |

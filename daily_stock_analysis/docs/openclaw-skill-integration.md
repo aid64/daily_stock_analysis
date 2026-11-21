@@ -1,5 +1,9 @@
 # openclaw Skill 集成指南
 
+> 定位：通过 openclaw Skill 调用 DSA REST API 的外部集成方式与适用场景 ｜ 最近修订：2026-11-14
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+
 本文档说明如何通过 [openclaw](https://github.com/openclaw/openclaw) Skill 调用 daily_stock_analysis 的 REST API，实现在 openclaw 对话中触发股票分析的能力。
 
 ## 概述
