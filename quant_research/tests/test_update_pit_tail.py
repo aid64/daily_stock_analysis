@@ -27,7 +27,7 @@ def _seed(root: Path, names: list[str], *, source: str | None = "akshare") -> No
 
 
 def _fake_fetch(calls: list[str]):
-    def _fetch(code: str) -> pd.DataFrame:
+    def _fetch(code: str, since: str = "") -> pd.DataFrame:
         calls.append(code)
         return pd.DataFrame({
             "date": ["2026-10-02", "2026-10-03"],
@@ -149,8 +149,15 @@ def test_fetch_history_uses_named_fields_not_column_positions(monkeypatch):
                  "SWAPOR": 12.9, "NEW_COLUMN": "x"},
             ]}}
 
-    monkeypatch.setattr(requests, "get", lambda *a, **k: _Resp())
-    df = update_pit_tail._fetch_history("113631")
+    seen = {}
+
+    def _get(url, **kwargs):
+        seen.update(kwargs)
+        return _Resp()
+
+    monkeypatch.setattr(requests, "get", _get)
+    df = update_pit_tail._fetch_history("113631", since="2026-10-23")
+    assert 'date>=\'2026-10-23\'' in seen["params"]["filter"]
 
     assert list(df.columns) == ["date", "close", "premium_rate"]
     assert df.to_dict("records") == [
@@ -162,6 +169,12 @@ def test_completed_cutoff_excludes_intraday_until_1530():
     assert update_pit_tail._completed_cutoff(datetime(2026, 10, 30, 9, 0)) == date(2026, 10, 29)
     assert update_pit_tail._completed_cutoff(datetime(2026, 10, 30, 15, 29)) == date(2026, 10, 29)
     assert update_pit_tail._completed_cutoff(datetime(2026, 10, 30, 15, 30)) == date(2026, 10, 30)
+
+
+def test_completed_cutoff_uses_last_session_on_weekend():
+    """周末 15:30 后 cutoff 仍是周五，不能把自然日周六当完成日。"""
+    assert update_pit_tail._completed_cutoff(datetime(2026, 10, 31, 15, 52)) == date(2026, 10, 30)
+    assert update_pit_tail._completed_cutoff(datetime(2026, 11, 1, 10, 0)) == date(2026, 10, 30)
 
 
 def test_clean_partial_rows_removes_unfinished_day(tmp_path):
@@ -181,7 +194,7 @@ def test_tail_excludes_current_intraday_bar(tmp_path, monkeypatch):
     _seed(tmp_path, ["110001.SH"])
     monkeypatch.setattr(
         update_pit_tail, "_fetch_history",
-        lambda code: pd.DataFrame({
+        lambda code, since="": pd.DataFrame({
             "date": ["2026-10-29", "2026-10-30"],
             "close": [101.0, 102.0],
             "premium_rate": [4.0, 3.0],
@@ -194,6 +207,56 @@ def test_tail_excludes_current_intraday_bar(tmp_path, monkeypatch):
     assert rc == 0
     df = pd.read_csv(tmp_path / "110001.SH" / "2026.csv")
     assert df["date"].tolist() == ["2026-10-01", "2026-10-29"]
+
+
+def test_skips_fetch_when_tail_already_current(tmp_path, monkeypatch):
+    """缓存末日已到完成日: 不再发一次 5s 东财请求，直接计入已最新。"""
+    _seed(tmp_path, ["110001.SH"])
+    calls: list[str] = []
+    monkeypatch.setattr(update_pit_tail, "_fetch_history", _fake_fetch(calls))
+    monkeypatch.setattr(update_pit_tail, "_completed_cutoff", lambda: date(2026, 10, 1))
+    rc = update_pit_tail.main([
+        "--raw-dir", str(tmp_path), "--throttle", "0", "--symbols", "999999.SH",
+    ])
+    assert rc == 0
+    assert calls == []
+    df = pd.read_csv(tmp_path / "110001.SH" / "2026.csv")
+    assert df["date"].tolist() == ["2026-10-01"]
+
+
+def test_stale_symbol_failure_does_not_fail_task(tmp_path, monkeypatch):
+    """退市/长期停牌券失败只记录，活跃券成功时任务 rc=0。"""
+    _seed(tmp_path, ["110001.SH"])
+    _seed(tmp_path, ["110002.SH"])
+    stale_dir = tmp_path / "110002.SH"
+    (stale_dir / "2026.csv").unlink()
+    pd.DataFrame({"date": ["2020-01-02"], "close": [100.0],
+                  "premium_rate": [5.0]}).to_csv(stale_dir / "2020.csv", index=False)
+
+    def _fetch(code: str, since: str = ""):
+        if code == "110002":
+            return None
+        return pd.DataFrame({"date": ["2026-10-02"], "close": [101.0],
+                             "premium_rate": [4.0]})
+
+    monkeypatch.setattr(update_pit_tail, "_fetch_history", _fetch)
+    monkeypatch.setattr(update_pit_tail, "_completed_cutoff", lambda: date(2026, 10, 2))
+    rc = update_pit_tail.main([
+        "--raw-dir", str(tmp_path), "--throttle", "0", "--symbols", "999999.SH",
+    ])
+    assert rc == 0
+
+
+def test_active_symbol_failure_fails_task(tmp_path, monkeypatch):
+    """活跃券/当前目标债失败必须 rc=1，触发下一轮重试与告警。"""
+    _seed(tmp_path, ["110001.SH"])
+    monkeypatch.setattr(update_pit_tail, "_fetch_history",
+                        lambda code, since="": None)
+    monkeypatch.setattr(update_pit_tail, "_completed_cutoff", lambda: date(2026, 10, 2))
+    rc = update_pit_tail.main([
+        "--raw-dir", str(tmp_path), "--throttle", "0", "--symbols", "999999.SH",
+    ])
+    assert rc == 1
 
 
 def test_write_csv_atomic_replaces_and_cleans(tmp_path):

@@ -50,11 +50,27 @@ def _write_csv_atomic(df: pd.DataFrame, path: Path) -> None:
 
 
 def _completed_cutoff(now: datetime | None = None) -> date:
-    """PIT 只允许写入已完成交易日：15:30 前排除当天（盘中 bar 不入库）。"""
+    """PIT 只允许写入已完成交易日：15:30 前排除当天（盘中 bar 不入库）。
+
+    按交易日历取最近已收盘 session；周末/节假日返回上一交易日。旧实现直接
+    返回自然日，周六 15:40 的收盘任务会把 cutoff 当成 10-31，导致 334 只
+    全部重新请求（每只约 5s）却无一行可写。
+    """
     current = now or datetime.now()
-    if (current.hour, current.minute) >= (15, 30):
-        return current.date()
-    return current.date() - timedelta(days=1)
+    before_close = (current.hour, current.minute) < (15, 30)
+    try:
+        import exchange_calendars as xcals
+
+        cal = xcals.get_calendar("XSHG")
+        session = cal.date_to_session(pd.Timestamp(current.date()), direction="previous")
+        if session.date() == current.date() and before_close:
+            session = cal.previous_session(session)
+        return session.date()
+    except Exception:  # noqa: BLE001 - 日历不可用时退化为工作日规则
+        day = current.date() - timedelta(days=1) if before_close else current.date()
+        while day.weekday() >= 5:
+            day -= timedelta(days=1)
+        return day
 
 
 def _clean_partial_rows(raw_dir: Path, cutoff: date) -> int:
@@ -125,19 +141,24 @@ _VALUE_API_PARAMS = {
 }
 
 
-def _fetch_history(code: str) -> Optional[pd.DataFrame]:
+def _fetch_history(code: str, since: str = "") -> Optional[pd.DataFrame]:
     import requests
 
     # 不再经 akshare：其 bond_zh_cov_value_analysis 按固定列位重命名
     # （13 列），东财新增 FLOORPRICE_PREMIUM_RATIO_CB / BOND_NAME_ABBR
     # 后直接 ValueError，导致 PIT 增量自 09-18 起全线失败。这里按字段名
     # 取 DATE/FCLOSE/SWAPOR，列顺序变化不再影响解析。
-    params = {**_VALUE_API_PARAMS, "filter": f'(zcode="{code}")',
+    # since=缓存末日时只请求缺失区间：此前每次拉 8000 行全历史，单券约 5s，
+    # 活跃池 330 只无法在 09:00 管线预算内完成（2026-10-30 仅补 95/292）。
+    filter_expr = f'(zcode="{code}")'
+    if since:
+        filter_expr += f"(date>='{since}')"
+    params = {**_VALUE_API_PARAMS, "filter": filter_expr,
               "p": "1", "ps": "8000"}
     for attempt in range(3):
         try:
             resp = requests.get(
-                _VALUE_API, params=params, timeout=30,
+                _VALUE_API, params=params, timeout=(8, 20),
                 headers={"User-Agent": "Mozilla/5.0"})
             resp.raise_for_status()
             rows = (resp.json().get("result") or {}).get("data") or []
@@ -193,6 +214,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if removed:
             logger.info("清理 %d 行未完成交易日数据（cutoff=%s）", removed, cutoff)
         updated, skipped_current, failed = 0, 0, 0
+        failed_active, failed_stale = 0, 0
 
         # 优先队列：当前目标债必须当日有价，否则导出的 t1_close=0，
         # dsa 操作单全线退化为"缺 T-1 收盘价人工处理"。滚动 limit 不保证
@@ -228,6 +250,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         active = [r for r in rest
                   if r[1] == "akshare" and r[2] and r[2] >= active_cutoff]
         stale = [r for r in rest if r not in active]
+        # 活跃券（含当前目标债）失败必须让任务失败；退市/长期停牌券的
+        # 历史缺口只记录，否则周日 full 会因永远无法补齐的陈旧券固定 rc=1。
+        active_names = {r[0].name for r in active} | priority_set
         active.sort(key=lambda r: (r[2], r[0].name))
         stale.sort(key=lambda r: (r[2], r[0].name))
         tail = active if args.active_only else active + stale
@@ -279,11 +304,23 @@ def main(argv: Optional[list[str]] = None) -> int:
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("%s: 读取失败 %s", symbol, exc)
                     failed += 1
+                    if symbol in active_names:
+                        failed_active += 1
+                    else:
+                        failed_stale += 1
                     continue
 
-                hist = _fetch_history(code)
+                if last_date >= cutoff.isoformat():
+                    skipped_current += 1     # 已到完成日: 不再浪费一次 5s 请求
+                    continue
+
+                hist = _fetch_history(code, since=last_date)
                 if hist is None:
                     failed += 1
+                    if symbol in active_names:
+                        failed_active += 1
+                    else:
+                        failed_stale += 1
                     continue
                 hist = hist[hist["date"] <= cutoff.isoformat()]
                 new_rows = hist[hist["date"] > last_date]
@@ -310,8 +347,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                                 last_date, str(new_rows["date"].iloc[-1]))
 
                 if i % 50 == 0:
-                    logger.info("进度 %d/%d（更新 %d, 已最新 %d, 失败 %d）",
-                                i, len(sym_dirs), updated, skipped_current, failed)
+                    logger.info("进度 %d/%d（更新 %d, 已最新 %d, 失败 %d: 活跃 %d/陈旧 %d）",
+                                i, len(sym_dirs), updated, skipped_current, failed,
+                                failed_active, failed_stale)
                 time.sleep(args.throttle)
             finally:
                 if not is_priority:
@@ -322,13 +360,17 @@ def main(argv: Optional[list[str]] = None) -> int:
             _save_cursor(state_path, last_processed, non_priority_processed)
             logger.info("增量游标已推进至 %s（本轮滚动 %d 只）",
                         last_processed, non_priority_processed)
-        logger.info("完成: 更新 %d, 已最新 %d, 失败 %d", updated, skipped_current, failed)
-        # 管线友好：只要有一只成功（或无需更新）就 rc=0；
-        # 全部失败才 rc=1（让 daily_pipeline 判定步骤失败并告警）
+        logger.info("完成: 更新 %d, 已最新 %d, 失败 %d（活跃 %d，陈旧 %d）",
+                    updated, skipped_current, failed, failed_active, failed_stale)
+        # 活跃券（含当前目标债）失败 → 1，触发告警/下一轮重试；
+        # 陈旧/退市券历史缺口只记录，不让周日 full 永久固定失败。
         if run_deadline is not None and time.monotonic() >= run_deadline:
             return 0  # 预算退出 = 部分进度有效，不算失败
-        if updated == 0 and failed > 0:
+        if failed_active > 0:
             return 1
+        if failed_stale > 0:
+            logger.warning("陈旧/退市券 %d 只未能刷新（活跃池不受影响，不判任务失败）",
+                           failed_stale)
         return 0
     finally:
         pit_lock.release(pit_dir)

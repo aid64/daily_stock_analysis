@@ -1,17 +1,27 @@
 # quant_research 交接文档（2026-09-27 追加现状快照——见第 0 节，以此为准）
 
+> 定位：quant 子项目当前状态、冻结纪律、实验登记与交接事项的唯一真源 ｜ 最近修订：2026-11-14
+> 状态：真源（项目交接）｜最近修订：2026-11-07（§0.1a PIT 运行注记，研究冻结不变）
 > 用途：新会话/新环境先读本文件，再按"快速恢复"验证环境。
-> 配套文档：**`docs/CB-RESEARCH-PLAN.md`（下一个研究周期的唯一真源：双低失效诊断 + 三实验接班计划）**、**`docs/ROADMAP-V2.md`（历史执行记录，F1-F8 已闭环）**、
+> 文档导航：`docs/INDEX.md`（quant 全部文档与状态）。配套文档：**`docs/CB-RESEARCH-PLAN.md`（下一个研究周期的唯一真源：双低失效诊断 + 三实验接班计划）**、**`docs/ROADMAP-V2.md`（历史执行记录，F1-F8 已闭环）**、
 > `docs/ROADMAP-V2.2.md`（历史规格，已被 ROADMAP-V2 取代——见 0.2 节）、`docs/ROADMAP.md`（深度审视参考）、
 > 
 > `daily_stock_analysis/docs/CHANGELOG.md`、`PRIMARY_SOURCE_RESEARCH.md`。
+> 关联：[文档索引](docs/INDEX.md)、[文档编写规范](../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
 
 ## 0. 现状快照（2026-09-27 全量阅读对账——与下文旧正文冲突处，以本节为准）
 
 ### 0.1 研究周期状态（09-07 之后旧正文缺失的三件事）
 1. **09-12 E1 评估器修正**：发现前视/口径 bug（premium 窗口末值映射、调仓日误用、年化÷4、转债误收印花税、现金不守恒），E1 旧结论作废重跑——合成因子**仍 fail**（超额 -1.43pp），但 ytm_true 单臂 +13.11% 成为四臂最强（CB-RESEARCH-PLAN.md:155）。
 2. **09-12/13 ytm_true 预注册 → FAIL 关闭**（回撤 43.46% > 允许 36.06%，`docs/ytm-true-preregistration.md:40-48`）。
-3. **09-13 起进入 8 周功能冻结 + 影子期**（至约 2026-11-08）：**零新增研究/工程**，唯一动作 = 双低季频 paper tracking 照常 + 影子执行数据积累 + PIT 尾部增量（当前 pit_end 2026-09-23）。期满按 promotion gate 三选一（CB-RESEARCH-PLAN.md:158）。**跨项目影响**：dsa 侧期待的 strategy_intake 裁决报告在冻结期内不能新增生产（打包现有锁定证据也会因 data_as_of 过期被 dsa 新鲜度门正确拒绝）——首批裁决报告最早在冻结期满后产出，除非用户明确豁免"仅数据刷新与证据打包、不做研究决策"。
+3. **09-13 起进入 8 周功能冻结 + 影子期**（至约 2026-11-08）：**零新增研究/工程**，唯一动作 = 双低季频 paper tracking 照常 + 影子执行数据积累 + PIT 尾部增量（本快照时为 2026-09-23；2026-10-31 已恢复至 2026-10-30，见 §0.1a）。期满按 promotion gate 三选一（CB-RESEARCH-PLAN.md:158）。**跨项目影响**：dsa 侧期待的 strategy_intake 裁决报告在冻结期内不能新增生产（打包现有锁定证据也会因 data_as_of 过期被 dsa 新鲜度门正确拒绝）——首批裁决报告最早在冻结期满后产出，除非用户明确豁免"仅数据刷新与证据打包、不做研究决策"。
+
+### 0.1a PIT 运行注记（2026-11-07 更新，数据运维非研究解冻）
+
+- **状态**：`convertible_pit.parquet` 末端 2026-11-06，截面 **291 只**，`coverage.json.partial_dates` 为空；11-05 手动补跑与 11-06 日更均成功。
+- **修复**：`update_pit_tail.py` 只拉 `date>=last_date` 缺失区间、跳过已最新券、网络超时收紧；cutoff 按交易日历回退上一 session；`build_pit_snapshot.py` 报告内部残缺截面。
+- **任务**：`DSA_PIT_Daily`（07:30 active）、`DSA_PIT_WeeklyFull`（周日 04:00）、`DSA_PIT_Close`（工作日 16:40 active）；`PIT_Close` 已补 `AllowStartIfOnBatteries/DontStopIfGoingOnBatteries`（11-05 实测电池态被排队）；09:00 管线 `--limit 150` 兜底。
+- **边界**：以上仅为数据可用性修复，不改变研究冻结、不新增研究/工程结论；PIT 运维细节见 dsa `docs/data-source-matrix.md` §五。
 
 ### 0.2 策略矩阵（真实三态：代码/配置/验证产物）
 | 策略 | 代码 | 配置 | 验证产物 | 真实状态 |
@@ -54,7 +64,7 @@
 
 **豁免口径（用户 2026-10-09 拍板）**：修复既有契约的变更 + 纯防护性治理控制 ≠ 新研究/新工程。边界三条：(a) 不触碰 holdout（终点 ≥2026-08-09 的研究命令仍被 `assert_holdout_clean` 拒绝，不可豁免）；(b) 不产出新研究结论、不改变 §0.2 策略矩阵三态；(c) 不新增数据依赖或研究管线。
 
-1. **追溯登记**：dsa 对比盘修复计划（`.scratch/dsa-deployment-repair-plan-20261007`）任务 05 改动 quant 执行链 4 文件 + 2 测试文件（2026-10-07/09，属上述口径的执行链契约修复，holdout 零触碰）：`convertible/snapshot.py`（+`pit_prices_to_feed`，PIT 价 → CB feed）、`core/mwu_core.py`（+`unpriced_terms` 审计属性，缺价显式可见）、`scripts/extract_mwu_targets.py`（CB feeds 生成 + 输出 `unpriced_terms`）、`scripts/run_paper_tracking.py`（导出失败显式 return 1 + `Any` 导入修复）；`tests/test_convertible.py` +6、`tests/test_mwu_core.py` +3。quant 323 测试全绿。
+1. **追溯登记**：dsa 对比盘修复计划（`.scratch/dsa-deployment-repair-plan-20261007`）任务 05 改动 quant 执行链 4 文件 + 2 测试文件（2026-10-07/09，属上述口径的执行链契约修复，holdout 零触碰）：`backtest/convertible/snapshot.py`（+`pit_prices_to_feed`，PIT 价 → CB feed）、`core/mwu_core.py`（+`unpriced_terms` 审计属性，缺价显式可见）、`scripts/extract_mwu_targets.py`（CB feeds 生成 + 输出 `unpriced_terms`）、`scripts/run_paper_tracking.py`（导出失败显式 return 1 + `Any` 导入修复）；`tests/test_convertible.py` +6、`tests/test_mwu_core.py` +3。quant 323 测试全绿。
 2. **授权登记**：dsa 修复计划任务 09（研究治理）在本口径下执行，含：run_backtest 链补 holdout 闸（防护性）、CI 收编 quant 离线测试（基础设施）、旧研究结论状态头注（文档）、vendor 复现二选一（依赖管理）。
 3. **冻结本体不变**：8 周冻结至约 2026-11-08 照旧执行；通知收敛计划 P4 的 quant 工程项（PIT 更新后自动 assemble+export、decision snapshot 等）属新工程，**不在豁免范围**，冻结期满后再议。
 4. **任务 09 执行补录（2026-10-13，本口径下落地）**：①`scripts/run_backtest.py` 补 holdout 闸（此前唯一裸露入口：默认终点=今天直达引擎，全链无守卫；现于 `parse_args` 后、配置加载前 fail-fast，并加 3 条回归测试）；②CI 收编 quant 离线测试（`.github/workflows/ci.yml` 新增 `quant-tests` job + 路径过滤 + `.github/requirements-quant-ci.txt` 依赖清单）；③旧结论更正（本节 §0.5 所列三处：测试数 252→321、快速恢复命令的 universe 口径、`etf_mwu_cb_monthly.yaml` 的 +0.18%）；④vendor 复现二选一**取"文档明确不可在干净克隆复现"**（`quant_research/vendor/` 299MB 不入库，补 `.gitignore` 防误提交；N 槽驱动 `vendor/Sequoia-X/n_slot_driver.py` 缺席时 `compare_deck_runner` 的 N 槽按 `sequoia_ready` 条件式跳过）。holdout 零触碰、无新研究结论、无新数据依赖。
@@ -159,13 +169,13 @@ ytm_proxy 2021-26 稳健——分年证据见 `output/factor_diagnostics.json`�
   | 849 只池 无 v2 | -5.09% | 28.05% | 19.79x |
   | **849 只池 + v2（当前基线）** | **-1.44%** | 27.91% | 19.12x |
 - **教训**：v2 规则在 68 只小池上把候选掏空（42/92 个月 <5 只、13 个月归零）→ 空仓/集中致 -29%；在 849 只大池上保护作用充分体现（净改善 3.65pp）。**过滤规则必须在足够大的池上运作**——这是对社区标准隐含前提的实证确认。
-- **性能优化**：全量池 849 只全建 backtrader feed 不可行；`scripts/precompute_cb_union.py` 预计算月频调仓日双低 top15 候选并集（276 只，确定性推导无前视），`run_backtest.py --cb-symbols-file` 消费。选债结果不受影响（并集 ⊇ 过滤后候选）。
+- **性能优化**：全量池 849 只全建 backtrader feed 不可行；`scripts/precompute_cb_union.py` 预计算月频调仓日双低 top15 候选并集（276 只，确定性推导无前视），`run_backtest.py --cb-symbols-file` 消费。选债结果不受影响（并集 ⊇ 过滤后候选）。（核注 2026-11-18：该文件在仓库全树不存在，属规划项）
 - **R1/R2/R3 风险闭环**：issue_size 静态近似无前视（发行时已知），剩余/发行比 0.83-1.00（转股稀释有限）定案可用；到期日"申购+6年"近似在 19 只到期退市券上误差 ≤1 天（精度惊人）；东财断连为环境级持续状态，维持文档化。
 - 附带发现：404002/404003 评级 C 券已入库（评级过滤正确处理）；2022-2024 上市新券经历转债信用危机，是"大池无 v2 恶化 1.6pp"的主要来源。
 
 ### 3.1.3 B2 前置风险闭环与 WF 扩展（2026-08-18 晚间批）
 
-- **R1 候选并集参数化**：`precompute_cb_union.py` 全参数化（--freq/--top-n/--max-premium/--min-rating/v2 三参数/--out），与专家过滤链严格一致（rating→premium→median→新债→v2→top_n）。**网格超集原则**：扫参时并集必须用网格最宽参数生成（top_n 取最大、上限阈值取最宽），否则各组合 feed 池不一致。v2 宽参数并集 = **160 只**（`data/cb_candidate_union_v2.txt`，无 v2 版 276 只保留）。
+- **R1 候选并集参数化**：`precompute_cb_union.py` 全参数化（--freq/--top-n/--max-premium/--min-rating/v2 三参数/--out），与专家过滤链严格一致（rating→premium→median→新债→v2→top_n）。**网格超集原则**：扫参时并集必须用网格最宽参数生成（top_n 取最大、上限阈值取最宽），否则各组合 feed 池不一致。v2 宽参数并集 = **160 只**（`data/cb_candidate_union_v2.txt`，无 v2 版 276 只保留）。（核注 2026-11-18：该文件在仓库全树不存在，属规划项）
 - **R2 数据安全与评级验证**：`.gitignore` 补 `quant_research/data/pit/raw/`（原规则只覆盖 data/raw/，914 目录会被误提交）；raw 缓存实测 23.9MB；PIT 中 223 只 A+ 及以下评级券**零出现在 v2 并集**（含 C 级 113575/404002），评级过滤数据级验证通过。
 - **B2-1 CB feeds 冻结快照**：`scripts/build_cb_feeds_snapshot.py` → `output/cb_feeds_snapshot.pkl`（160/160 零失败，SHA-256 `146d7155c3525c1d...`，tushare cb_daily 链，缓存续传）。
 - **B2-2 WF 扩展**：`run_walk_forward.py` 支持 `--strategy etf_mwu_cb`（--pit/--cb-feeds 必填）。网格键自动路由（lookback/top_k/ma_filter→momentum 专家；top_n/max_premium/max_conv_value 等→CB 专家；eta/loss_scale→MWU 顶层）；warmup 取全专家窗口最大值（425 天）；**测试指标裁剪落地**（equity_curve 日收益序列只统计 [test_start, test_end]，修复复核发现 1 的 warmup 污染——冒烟实证：整跑 +1.92% → 测试窗 +0.07%）；锁定 CSV 附 strategy + 三输入 SHA（snapshot/pit/cb_feeds）。冒烟通过（1 折，ETFMWU + 17 ETF + 143 CB）。

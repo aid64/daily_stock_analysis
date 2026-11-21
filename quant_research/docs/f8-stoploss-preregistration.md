@@ -1,5 +1,9 @@
 # F8 预注册：季频双低止损带（-8% 固定）
 
+> 定位：- 注册日期：2026-09-03（运行前落笔；运行脚本 scripts/runf8stoploss.py，输出 output/f8stoploss.json，N 记入… ｜ 最近修订：2026-09-03
+> 状态：冻结
+> 关联：[文档索引](INDEX.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+
 - 注册日期：2026-09-03（运行前落笔；运行脚本 `scripts/run_f8_stoploss.py`，输出 `output/f8_stoploss.json`，N 记入实验注册）
 - 状态：**预注册，未运行**
 

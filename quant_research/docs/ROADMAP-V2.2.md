@@ -2,8 +2,11 @@
 
 # quant_research 路线图 V2.2（2026-09-02 深化定稿）
 
+> 定位：V2.2 深化定稿对 F7/F8 的定义与执行规格，已被 ROADMAP-V2 与 CB-RESEARCH-PLAN 取代 ｜ 最近修订：2026-11-14
 > 输入：V2.1 F 系列框架 + 本轮多网站调研（akshare 官方文档直读、vectorbt/rqalpha GitHub 生态、知乎 6 组追加：下修数据分布/复权 PIT 偏差/最低佣金规则/YTM 防守口径/2026 拥挤度）。
 > 本文件取代 V2.1 成为**执行真源**。深化方式：每个 F 项细化到"改哪个文件、新增什么函数、验收断言怎么写"，达到可直接开工的粒度。
+> 状态：已取代
+> 关联：[文档索引](INDEX.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
 
 ## 〇、本轮调研的关键修正与确认（对 V2.1 的增量）
 
@@ -46,7 +49,7 @@
 - 验收：一张 4×3 衰减矩阵；回答"最低佣金降到 X 元时策略净收益转正"。
 
 **F7 下修事件 PIT 化**（~1.5 天）
-- 新 `scripts/build_adj_logs.py`：全 universe 逐券 `bond_cb_adj_logs_jsl(symbol=6位代码)` → `data/pit/adj_logs.csv`（6 列官档口径）。
+- 新 `scripts/build_adj_logs.py`：全 universe 逐券 `bond_cb_adj_logs_jsl(symbol=6位代码)` → `data/pit/adj_logs.csv`（6 列官档口径）。（核注 2026-11-18：该文件在仓库全树不存在，属规划项）
 - Panel 增派生列 `days_since_adj`（最近生效日距今）；`pit_snapshot_picks` 增可选 `min_days_since_adj` 过滤（默认关）。
 - 预期规模（调研）：全市场约 1/3 券有下修史、中位幅度 20.5%。
 - 验收：adj_logs 落盘 + 覆盖率报告；派生列在 Panel 单测中验证。
@@ -60,7 +63,7 @@
 
 ### 第 3 周：执行通道与收尾
 
-**F10 promotion gate 代码化**（~1 天）：`core/promotion_gate.py` 四条硬门槛（时长 ≥6 月、|预测-实现| ≤5pp、执行率 ≥90%、回撤比 ≤1.5x），输出 JSON 判定。
+**F10 promotion gate 代码化**（~1 天）：`core/promotion_gate.py` 四条硬门槛（时长 ≥6 月、|预测-实现| ≤5pp、执行率 ≥90%、回撤比 ≤1.5x），输出 JSON 判定。（核注 2026-11-18：该文件在仓库全树不存在，属规划项）
 
 ## 二、执行顺序与依赖
 

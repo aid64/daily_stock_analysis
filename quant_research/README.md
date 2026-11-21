@@ -1,10 +1,14 @@
 # quant_research
 
+> 定位：独立个人量化研究子项目：PIT 数据管线、因子注册、成本感知回测、过拟合审计。 ｜ 最近修订：2026-11-01
+> 状态：参考
+> 关联：[文档索引](docs/INDEX.md)、[文档编写规范](../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+
 独立个人量化研究子项目：PIT 数据管线、因子注册、成本感知回测、过拟合审计。
 
 ## 状态
 
-299 项离线测试 + 2 项网络冒烟全过。当前状态与运行节奏见 [`HANDOFF.md`](HANDOFF.md)；执行记录见 [`docs/ROADMAP-V2.md`](docs/ROADMAP-V2.md)（已闭环），深度审视见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
+299 项离线测试 + 2 项网络冒烟全过。当前状态与运行节奏见 [`HANDOFF.md`](HANDOFF.md)；文档导航见 [`docs/INDEX.md`](docs/INDEX.md)；执行记录见 [`docs/ROADMAP-V2.md`](docs/ROADMAP-V2.md)（已闭环），深度审视见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
 
 ## 快速开始
 
@@ -34,7 +38,7 @@ quant_research/
 ├── scripts/              # CLI 入口（回测 / 数据采集 / 审计 / paper tracking）
 ├── tests/                # 299 项测试（+2 network 冒烟）
 ├── data/                 # PIT 快照 + raw 缓存（gitignore，可重建）
-└── docs/                 # ROADMAP / 预注册文档
+└── docs/                 # INDEX / ROADMAP / 预注册文档
 ```
 
 ## 可复现性

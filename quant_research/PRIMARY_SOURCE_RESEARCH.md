@@ -1,5 +1,9 @@
 # Small-Capital Quant Research: Primary-Source Evidence
 
+> 定位：Date: 2026-08-28 ｜ 最近修订：2026-08-28
+> 状态：参考
+> 关联：[文档索引](docs/INDEX.md)、[文档编写规范](../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+
 Date: 2026-08-28
 
 Scope: evidence collection only. This note does not authorize or implement a

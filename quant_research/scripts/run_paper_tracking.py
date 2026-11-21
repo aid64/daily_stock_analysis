@@ -370,6 +370,23 @@ def _lifecycle_blocks(
 _LIFECYCLE_STALE_DAYS = 7
 
 
+def _quarter_index(date_str: str) -> int:
+    """把 YYYY-MM-DD 映射为连续季度序号（年份 * 4 + 季度零基索引）。"""
+    year = int(date_str[0:4])
+    month = int(date_str[5:7])
+    return year * 4 + (month - 1) // 3
+
+
+def _quarter_gap(latest_key: str, pit_end: str) -> int:
+    """返回调仓日与 PIT 末端相差的季度数；解析失败返回 0（保守：视为新鲜）。"""
+    if not latest_key or not pit_end:
+        return 0
+    try:
+        return _quarter_index(pit_end) - _quarter_index(latest_key)
+    except (TypeError, ValueError):
+        return 0
+
+
 def export_current_plan(
     pit_table: pd.DataFrame,
     latest_picks: Dict[str, float],
@@ -379,13 +396,20 @@ def export_current_plan(
 ) -> Path:
     """导出 current_plan.json 信号契约（①-C）：dsa 侧操作单生成器的唯一数据源。
 
-    契约 schema=cb_current_plan_v1：符号/权重/T-1收盘价/PIT末端/调仓日。
+    契约 schema=cb_current_plan_v2（dsa 侧兼容 v1）：符号/权重/T-1收盘价/PIT末端/调仓日。
     纯本地 PIT 读取，不发网络。跨项目只走此文件，不互相 import。
     导出前做生命周期硬阻断（强赎/到期/行情缺失），命中者剔除并
     记入 blocked；存续目标权重重新归一化（FINAL-SOLUTION 0.2 节）。
     """
     out = (out_dir or (STATE_DIR)) / "current_plan.json"
     pit_latest = _latest_pit_date(pit_table)
+    stale_gap = _quarter_gap(latest_key, str(pit_latest.date()))
+    # 写出边界兜底：过期目标不得下发（第 116 轮）
+    if stale_gap > 1:
+        logger.error(
+            '计划过期：最新调仓 %s 距 PIT 末端 %s 已 %d 个季度——按让位现金处理',
+            latest_key, str(pit_latest.date()), stale_gap)
+        latest_picks = {}
     latest_ts = pd.Timestamp(pit_latest)
 
     blocks = _lifecycle_blocks(sorted(latest_picks), pit_table, pit_latest)
@@ -442,8 +466,10 @@ def export_current_plan(
         "blocked": blocks,
         "manual_review": manual_review,
         "no_action_reason": (
-            "全部目标被生命周期阻断（强赎/到期/退市）——让位现金，等待下期调仓"
-            if not targets and latest_picks else None),
+            f"计划过期：最新调仓 {latest_key} 距 PIT 末端 {str(pit_latest.date())} 已 {stale_gap} 个季度——按让位现金处理，等待新目标"
+            if stale_gap > 1
+            else ("全部目标被生命周期阻断（强赎/到期/退市）——让位现金，等待下期调仓"
+                  if not targets and latest_picks else None)),
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
@@ -467,6 +493,16 @@ def _print_plan(pit_table: pd.DataFrame, capital: float,
         return 1
     latest_key = sorted(weights.keys())[-1]
     latest_picks = weights[latest_key]
+
+    # 计划新鲜度门：调仓日距 PIT 末端超过一个季度即判计划失效。
+    # 契约语义：选债侧「让位现金」不得被导出层译成「沿用上季旧目标」。
+    pit_end_str = pit_latest.strftime("%Y-%m-%d")
+    stale_quarters = _quarter_gap(latest_key, pit_end_str)
+    if stale_quarters > 1:
+        logger.error(
+            "计划失效：最新调仓 %s 距 PIT 末端 %s 已 %d 个季度，按失效处理",
+            latest_key, pit_end_str, stale_quarters)
+        latest_picks = {}
     positive = {s: w for s, w in latest_picks.items() if w > 0}
     queue_zero = [s for s, w in latest_picks.items() if w <= 0]
     logger.info("最新调仓 %s: 目标 %s, buffer 队列 %s",

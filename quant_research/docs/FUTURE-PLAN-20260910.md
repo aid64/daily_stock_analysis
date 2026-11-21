@@ -2,10 +2,13 @@
 
 # 半自动交易助手深入结论与未来计划
 
+> 定位：09-10 对 dsa 与 quant 的深入结论与未来计划，已被 HANDOFF 与 CB-RESEARCH-PLAN 取代，仅作历史依据 ｜ 最近修订：2026-11-14
 > 日期：2026-09-10  
 > 范围：`daily_stock_analysis/` + `quant_research/`  
 > 目标：1 万元级个人账户、人工下单、程序分析与记录、飞书单通道通知。  
 > 原则：先证据、后扩张；先净收益、后策略数量；先可回滚、后自动化。
+> 状态：已取代
+> 关联：[文档索引](INDEX.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
 
 ## 一、执行摘要
 

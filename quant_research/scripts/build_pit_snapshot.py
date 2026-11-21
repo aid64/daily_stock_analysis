@@ -194,6 +194,31 @@ def _collection_audit(
     }
 
 
+def _partial_dates(pit: pd.DataFrame, min_ratio: float = 0.6,
+                   window: int = 11, min_median: float = 20.0) -> dict[str, dict]:
+    """截面显著低于邻域中位数的交易日（增量中断/数据源断供）。
+
+    仅报告不裁剪：尾部部分日由 main 的滚动裁剪处理；内部残缺日若静默删除
+    会改变历史面板，保留并在 coverage/日志中暴露，供人工补数后重建。
+    min_median 过滤早期市场只有少数标的的“均匀小截面”，避免误报。
+    """
+    if pit.empty:
+        return {}
+    counts = pit.groupby("as_of")["symbol"].nunique().sort_index()
+    if len(counts) < 3:
+        return {}
+    rolling = counts.rolling(window, center=True, min_periods=3).median()
+    out: dict[str, dict] = {}
+    for day, n in counts.items():
+        median = float(rolling.loc[day])
+        if median >= min_median and n < median * min_ratio:
+            out[pd.Timestamp(day).strftime("%Y-%m-%d")] = {
+                "symbols": int(n),
+                "neighbor_median": round(median, 1),
+            }
+    return out
+
+
 def _write_coverage(
     report: dict, symbols: list[str], raw_dir: Path, pit: pd.DataFrame, path: Path
 ) -> None:
@@ -385,6 +410,12 @@ def main(argv: list[str] | None = None) -> int:
         end=end,
         requested_symbols=symbols,
     )
+    partial = _partial_dates(pit)
+    report["partial_dates"] = partial
+    if partial:
+        logger.warning(
+            "PIT 存在 %d 个内部残缺截面（<邻域中位数60%%）: %s",
+            len(partial), ", ".join(list(partial)[-10:]))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = out_path.with_name(out_path.name + ".tmp")
     pit.to_parquet(tmp_path, index=False)

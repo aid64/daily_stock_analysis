@@ -1,5 +1,6 @@
 # quant_research 路线图（2026-09）
 
+> 定位：模块成熟度、外部调研与缺口盘点的参考文档 ｜ 最近修订：2026-11-14
 > **深度审视文档（参考）**：模块成熟度评级、外部调研带 URL。缺口盘点与执行记录见 `ROADMAP-V2.md`（已于 2026-09-03 全部执行完毕），执行细节见 `ROADMAP-V2.2.md`。 原 90 天总览计划：全仓两子项目的 90 天总览见根仓库 `.scratch/project-future-plan-20260831.md`（DSA 主项目可靠性/工作台/分支治理在此）。
 
 > 编制日期：2026-09-01　｜　范围：`D:\daily_stock_analysis\quant_research`
@@ -7,6 +8,8 @@
 > 说明：本文所有内部数字均来自实际执行，未采信文档自述；外部结论均标注来源。
 > **生命周期**：本文为 **2026-09-01 快照**，文中数字（如 252 测试用例）反映当日实态、不再更新；
 > 当前实态以 `HANDOFF.md` 第 0 节为准（现 321 tests passed）。
+> 状态：参考
+> 关联：[文档索引](INDEX.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
 
 ---
 
@@ -58,7 +61,7 @@
 | 审计 | `core/overfit_audit.py` | 236 | CSCV/PBO + DSR + HLZ，置换零分布校准 | 🟡 PBO 已降级为诊断 |
 | 实验 | `core/experiments.py` | 123 | run_id 目录 + index.jsonl | 🟡 仅 6 条，混入失败/冒烟 |
 | 编排 | `runner.py` | 254 | 参数网格/折切分/锁参准则/键路由 | 🟢 |
-| 回测 | `backtest/convertible.py` | 722 | `pit_snapshot_picks` 唯一过滤链 | 🟢 |
+| 回测 | `backtest/convertible/` | 722 | `pit_snapshot_picks` 唯一过滤链 | 🟢 |
 | 回测 | `backtest/mwu.py` | 432 | 专家信号 + 目标权重执行 | 🟢 |
 | 回测 | `backtest/engine.py` | 387 | backtrader 封装 | 🔴 依赖停更库 |
 | 回测 | `backtest/two_stage.py` | 213 | 两段式转债回测（R5 新基线） | 🟢 |
@@ -94,7 +97,7 @@
 | 静默缺陷 | `core/factors.py:110`、`two_stage.py:96` 引用未导入的 `Sequence`；`convertible.py:622` 引用未导入的 `Iterable` | `typing.get_type_hints()` 三处 `NameError`。因 `from __future__ import annotations` 运行时不炸，但任何类型内省（pydantic 校验、自动生成 CLI/API schema）都会失败 |
 | 指标失真 | `engine.py:346` `total_trades` 只取 `TradeAnalyzer.total.closed` | WF 分段 CSV 中 16 行全部 `total_trades=0`，而同文件 turnover 2.23–13.14x，两者直接矛盾。**短窗口 WF 上该指标不可信** |
 | 注册表污染 | 6 条记录中 1 条是崩溃运行（-91.57%）、1 条是 n_folds=1 冒烟 | `count_trials()` 是 DSR 的 N 来源，未过滤失败/冒烟 → N 被虚高 |
-| 死代码 | `precompute_cb_union.py`（根+scripts 两份）R5 已废除仍保留；`build/lib/` 陈旧 setuptools 副本；`scripts/_backtest_cb.py` 等临时脚本 | 增加认知负担 |
+| 死代码 | `precompute_cb_union.py`（根+scripts 两份）R5 已废除仍保留；`build/lib/` 陈旧 setuptools 副本；`scripts/_backtest_cb.py` 等临时脚本 | 增加认知负担 |（核注 2026-11-18：该文件在仓库全树不存在，属规划项）
 | 占位实现 | `baostock_client.py:238` 自述"占位函数" | 误导后续维护 |
 
 ### 1.6 文档完备度
