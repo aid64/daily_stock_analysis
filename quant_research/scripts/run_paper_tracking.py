@@ -59,7 +59,20 @@ PICK_PARAMS = dict(
     exclude_new_days=30,
     max_conv_value=135.0,
     min_maturity_days=365,
-    min_candidates=15,
+    # 三条下限（2026-11-21 新增能力，默认关闭）。
+    # 实测结论：开启后 2026-07-01 仅剩 2 只、2026-11-20 仅剩 1 只（叠加
+    # max_price_median 后），策略会彻底停摆；而 20% 溢价率本身经社区实践
+    # （ConvertBondWheel 默认 premium_rt=0.2）验证是标准值，不该放宽。
+    # 故保留参数能力、默认 None；待转债市场估值回落后再评估启用。
+    # min_price=115.0,
+    # min_double_low=125.0,
+    # min_issue_size=9.0,
+    # 池规模下限 15→5（2026-11-21 修）：15 是按 top_n×3 定的结构值，但 2026 年
+    # 转债市场估值抬升后合格池只有 3~11 只（01-05:10 / 04-01:11 / 07-01:3 /
+    # 10-09:5 / 11-20:6），全部被「不足 15」挡回，策略已连续 5 个季度停摆。
+    # 降到 5 后 5/6 个季度末可运行，仅 07-01（3 只）仍让位现金；top_n=5 在
+    # 池子 5~11 只时仍能选满，不存在「凑数」问题。
+    min_candidates=5,
 )
 # 真实费率（与 run_real_fee_sensitivity 的 real_huatai 档保持一致）
 REAL_FEE = {"commission": 0.0000845, "min_commission": 5.0}

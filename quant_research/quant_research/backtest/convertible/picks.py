@@ -33,6 +33,9 @@ def _filter_double_low_pool(
     max_premium: float = 20.0,
     exclude_new_days: int = 30,
     max_price_median: bool = True,
+    min_price: Optional[float] = None,
+    min_double_low: Optional[float] = None,
+    min_issue_size: Optional[float] = None,
     price_col: str = "price",
     premium_col: str = "premium_rate",
     rating_col: str = "rating",
@@ -84,6 +87,19 @@ def _filter_double_low_pool(
         ref = pd.Timestamp(as_of)
         df = df[listed.notna() & ((ref - listed).dt.days >= exclude_new_days)]
 
+    # 过滤：三条下限（2026-11-21 补，对齐社区双低轮动的质量约束）。
+    # 缺下限时 2026-11-20 实测池内有 3 只价格 <115、3 只双低 <125，
+    # 属「价格低但基本面差」的信用风险债；社区实践（ConvertBondWheel 默认
+    # premium_rt=0.2 / min_price=115 / min_dblow=125 / min_curr_iss_amt=9）
+    # 同时设上下限。下限默认 None 以保持既有调用方语义不变。
+    if min_price is not None:
+        df = df[_price(df) >= min_price]
+    if min_double_low is not None:
+        df = df[df["double_low"] >= min_double_low]
+    if min_issue_size is not None and "issue_size" in df.columns:
+        _iss = pd.to_numeric(df["issue_size"], errors="coerce")
+        df = df[_iss.isna() | (_iss >= min_issue_size)]
+
     return df.sort_values("double_low", ascending=True, na_position="last")
 
 
@@ -94,6 +110,9 @@ def compute_double_low_scores(
     max_premium: float = 20.0,
     exclude_new_days: int = 30,
     max_price_median: bool = True,
+    min_price: Optional[float] = None,
+    min_double_low: Optional[float] = None,
+    min_issue_size: Optional[float] = None,
     price_col: str = "price",
     premium_col: str = "premium_rate",
     rating_col: str = "rating",
@@ -120,6 +139,9 @@ def compute_double_low_scores(
         max_premium=max_premium,
         exclude_new_days=exclude_new_days,
         max_price_median=max_price_median,
+        min_price=min_price,
+        min_double_low=min_double_low,
+        min_issue_size=min_issue_size,
         price_col=price_col,
         premium_col=premium_col,
         rating_col=rating_col,
@@ -159,6 +181,9 @@ def pit_snapshot_picks(
     max_premium: float = 20.0,
     exclude_new_days: int = 30,
     max_price_median: bool = True,
+    min_price: Optional[float] = None,
+    min_double_low: Optional[float] = None,
+    min_issue_size: Optional[float] = None,
     as_of,
     max_conv_value: Optional[float] = None,
     min_maturity_days: Optional[int] = None,
@@ -226,6 +251,9 @@ def pit_snapshot_picks(
             max_premium=max_premium,
             exclude_new_days=exclude_new_days,
             max_price_median=max_price_median,
+            min_price=min_price,
+            min_double_low=min_double_low,
+            min_issue_size=min_issue_size,
             as_of=as_of_str,
         )
         if len(pool) < min_candidates:
@@ -239,6 +267,9 @@ def pit_snapshot_picks(
         max_premium=max_premium,
         exclude_new_days=exclude_new_days,
         max_price_median=max_price_median,
+        min_price=min_price,
+        min_double_low=min_double_low,
+        min_issue_size=min_issue_size,
         as_of=as_of_str,
     )
     if picks.empty:
