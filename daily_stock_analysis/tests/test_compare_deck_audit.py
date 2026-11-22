@@ -229,6 +229,9 @@ def test_missing_mark_sessions_detects_trading_day_gap(monkeypatch):
 
 def test_audit_warns_missing_backup_and_snapshot(monkeypatch, tmp_path):
     """备份/收盘快照缺失属于核心证据缺口，不得宣称正常。"""
+    # 固定为交易日：2026-11-22 起审计对非交易日改判 PASS（休市本就不该有快照），
+    # 若测试跑在周末，未打桩会把「休市 PASS」误当回归失败。
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
     led = _ledger([_today()])
     rc, out, rows = _run_audit(monkeypatch, tmp_path, led,
                                f"{_today()}T09:00:00 intraday start\n{_today()}T09:00:01 intraday exit=0\n",

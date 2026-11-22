@@ -438,53 +438,46 @@ def main() -> int:
     except Exception as _exc:  # noqa: BLE001
         check("净值停滞", "WARN", f"判定失败: {_exc!r:.80}")
 
-    # note 过旧: slot["note"] 是展示字段（30 个写入点、0 个读取点、0 个清理点），
-    # 各策略只在自己函数被执行时写自己的 note，熔断清仓等旁路不写。
-    # 2026-11-20 实测: 18 个槽位里 10 个 note 停在 11-02/11-03，已 18 天未更新,
-    # 而它们实际已建仓/已清仓/已换仓多次——看账本的人会被误导。
-    # 判定: note 内嵌的日期距 close_done 超过 _NOTE_STALE_DAYS 即 WARN。
-    _NOTE_STALE_DAYS = 10
+    # note 过期: slot["note"] 是展示字段（30 个写入点、0 个读取点、0 个清理点），
+    # 各策略只在自己函数被执行时写自己的 note，旁路（熔断清仓、外部脚本）不写。
+    # 判据（2026-11-22 修正）：不看「note 有多旧」，只看「note 日期之后该槽位是否还有
+    # 动作记录」。原按天数判定会把 11 个准确的历史 note 误报成过期——例如 E 槽
+    # note=2026-11-02「目标4只」之后再无动作，它本来就该停在那天。
+    # 真正该报的是「有动作但 note 没跟上」，实测只有 F / F2 两例。
     try:
-        _cd = str(ctrl.get("close_done") or "")[:10]
-        _cd_d = datetime.strptime(_cd, "%Y-%m-%d").date() if _cd else None
+        _act_days = led.get("_actions") or {}
+        _act_sorted = sorted(_act_days.keys())
         _stale_notes = []
-        _note_idle = []
-        _NOTE_IDLE_OK = frozenset({
-            "B_轮动", "N_技术形态对照", "X_事件套利", "Y_确定性收益", "L_北向择时",
-        })
-        if _cd_d is not None:
-            for _nm, _s in (led.get("strategies") or {}).items():
-                _note = str((_s or {}).get("note") or "")
-                if not _note:
+        for _nm, _s in (led.get("strategies") or {}).items():
+            if not isinstance(_s, dict):
+                continue
+            _note = str(_s.get("note") or "")
+            # 取 note 里最后一个日期：note 可能写「起始日 2026-10-19 起 23 个交易日」，
+            # 用第一个日期会把「已回写的最新 note」再次误判为落后（2026-11-22 实测）。
+            _all_dates = re.findall(r"(20\d{2}-\d{2}-\d{2})", _note)
+            if not _all_dates:
+                continue
+            _nd = max(_all_dates)
+            _prefix = _nm.split("_")[0]
+            _after = 0
+            for _d in _act_sorted:
+                if _d <= _nd:
                     continue
-                _dates = re.findall(r"(20\d{2}-\d{2}-\d{2})", _note)
-                if not _dates:
-                    continue
-                try:
-                    _nd = datetime.strptime(_dates[0], "%Y-%m-%d").date()
-                except ValueError:
-                    continue
-                _age = (_cd_d - _nd).days
-                if _age < _NOTE_STALE_DAYS:
-                    continue
-                # 白名单: 从未启动/已定性空仓的槽位, note 停在开账日属预期, 不报。
-                # 与「净值停滞」的白名单同源; 这些槽位一旦有持仓或成交, 自然脱离本说明。
-                if _nm in _NOTE_IDLE_OK and not (_s or {}).get("holds"):
-                    _note_idle.append(f"{_nm}({_dates[0]}，{_age} 天前)")
-                    continue
-                _stale_notes.append(f"{_nm}(note {_dates[0]}，{_age} 天前)")
-        _idle_tail = (f"；另有 {len(_note_idle)} 个已定性空仓槽位 note 停在开账日" if _note_idle else "")
+                _txt = json.dumps(_act_days.get(_d), ensure_ascii=False)
+                # 只认全名或「前缀+下划线」；空格匹配会把「BUY SZ301037」里的 Y 
+                # 误当成 Y_确定性收益（2026-11-22 实测），故去掉空格形式。
+                if _nm in _txt or (_prefix + "_") in _txt:
+                    _after += 1
+            if _after > 0:
+                _stale_notes.append(f"{_nm}(note {_nd}，其后仍有 {_after} 天动作未回写)")
         if _stale_notes:
-            check("note 过旧", "WARN",
-                  f"{len(_stale_notes)} 个槽位 note 停在 {_NOTE_STALE_DAYS}+ 天前（实际状态可能已变）: "
-                  + "; ".join(_stale_notes) + _idle_tail)
-        elif _note_idle:
-            check("note 过旧", "PASS",
-                  f"仅 {len(_note_idle)} 个已定性空仓槽位 note 停在开账日: " + "; ".join(_note_idle))
+            check("note 过期", "WARN",
+                  f"{len(_stale_notes)} 个槽位 note 落后于动作记录（实际状态已变，需回写）: "
+                  + "; ".join(_stale_notes))
         else:
-            check("note 过旧", "PASS", f"无槽位 note 停在 {_NOTE_STALE_DAYS}+ 天前")
+            check("note 过期", "PASS", "所有 note 均与最新动作同步")
     except Exception as _exc:  # noqa: BLE001
-        check("note 过旧", "WARN", f"判定失败: {_exc!r:.80}")
+        check("note 过期", "WARN", f"判定失败: {_exc!r:.80}")
 
     # 字段体积: 账本里有几个「只追加不裁剪」的字段, 会随交易日线性增长。
     # 2026-11-20 实测: veto_log 28 条 / 7959 字符（占账本 8.3%, 平均每条 284,
