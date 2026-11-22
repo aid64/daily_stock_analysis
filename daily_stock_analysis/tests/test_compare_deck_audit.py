@@ -377,3 +377,20 @@ def test_wake_task_status_warns_when_disabled_or_missing_sync():
            '<Arguments>run_hidden.vbs</Arguments></Task>')
     status, detail = mod.wake_task_status(xml)
     assert status == "WARN" and "sync=False" in detail
+
+
+def test_audit_treats_terminated_intraday_as_ok_when_last_exit_zero(monkeypatch, tmp_path):
+    """267014(SCHED_S_TASK_TERMINATED) 但最近一轮 exit=0 → 不判 WARN。
+
+    2026-11-22 实测：17:20 那轮启动后脚本连首行 start 都没写就被终止（日志末条
+    是 16:20 exit=0），属 MultipleInstances=IgnoreNew 下的轮次重叠被杀，
+    不是 runner 失败。与 2147946720 同理，以执行日志为准。
+    """
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    led = _ledger([_today()])
+    rc, out, rows = _run_audit(monkeypatch, tmp_path, led,
+                               f"{_today()}T16:20:03 intraday start\n{_today()}T16:20:08 intraday exit=0\n",
+                               last_result={"DSA_Deck_Intraday": "267014"})
+    assert _row(rows, "任务结果")["status"] == "PASS"
+    assert "267014" not in _row(rows, "任务结果")["detail"]
+    assert rc == 0

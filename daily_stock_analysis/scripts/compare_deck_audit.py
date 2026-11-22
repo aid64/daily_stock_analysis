@@ -765,6 +765,20 @@ def main() -> int:
     if (task_results.get("DSA_Deck_Intraday") == 2147946720
             and isinstance(intraday_exit, tuple) and intraday_exit[1] == 0):
         task_results["DSA_Deck_Intraday"] = 0
+    # 267014 = SCHED_S_TASK_TERMINATED。2026-11-22 实测：17:20 那轮启动后
+    # 脚本连首行 start 都没写就被终止（日志末条是 16:20 exit=0），属
+    # MultipleInstances=IgnoreNew 下的轮次重叠被杀，不是 runner 失败。
+    # 与 2147946720 同理：以执行日志为准，最近一轮 exit=0 时不判 WARN。
+    if (task_results.get("DSA_Deck_Intraday") == 267014
+            and isinstance(intraday_exit, tuple) and intraday_exit[1] == 0):
+        task_results["DSA_Deck_Intraday"] = 0
+    # 267014 = SCHED_S_TASK_TERMINATED。2026-11-22 实测：17:20 那轮启动后
+    # 脚本连首行 start 都没写就被终止（日志末条是 16:20 exit=0），属
+    # MultipleInstances=IgnoreNew 下的轮次重叠被杀，不是 runner 失败。
+    # 与 2147946720 同理：以执行日志为准，最近一轮 exit=0 时不判 WARN。
+    if (task_results.get("DSA_Deck_Intraday") == 267014
+            and isinstance(intraday_exit, tuple) and intraday_exit[1] == 0):
+        task_results["DSA_Deck_Intraday"] = 0
     missing_results = [n for n, v in task_results.items() if v is None]
     missing_results = [n for n, v in task_results.items() if v is None]
     # 码语义表（与文档 2.7 一致）：状态码与设计性退出不计入失败，只有未登记码才提醒。
