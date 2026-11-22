@@ -570,7 +570,12 @@ def _print_plan(pit_table: pd.DataFrame, capital: float,
 def _build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="季频转债双低 paper tracking")
     p.add_argument("--pit", default=str(_PROJECT_ROOT / "data" / "pit" / "convertible_pit.parquet"))
-    p.add_argument("--capital", type=float, default=10000.0)
+    # 默认值必须与对比盘账本的 capital_each 一致（2026-11-22 修：原 10000 与账本
+    # 12411 差 24.11%，导致按计划口径下单只花 60% 本金、E 槽现金长期占 61%）。
+    # 账本口径：.scratch/dsa-strategy-validation/compare_strategies.json 的
+    # capital_each（2026-10-14 开账冻结为 12411，14 天备份实测未变）。
+    # 若账本开新 cohort 改了本金，此处需同步。
+    p.add_argument("--capital", type=float, default=12411.0)
     p.add_argument("--once", action="store_true", help="单次调仓检查（默认）")
     p.add_argument("--show-status", action="store_true", help="只显示当前持仓与计划进度")
     p.add_argument("--record", action="store_true",
