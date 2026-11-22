@@ -12,6 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [修复] 对比盘可转债策略停摆 5 个季度：`min_candidates` 由 15 降到 5。2026 年合格池实测只剩 3~11 只（01-05 十只、04-01 十一只、07-01 三只、10-09 五只、11-20 六只），15 会把每一季都挡回让位现金；降到 5 后六个季度末有五个能选出 5 只，仅 2026-07-01（池 3 只）仍按纪律让位。20% 溢价率经社区实践（ConvertBondWheel 默认 `premium_rt=0.2`）确认为标准值，不放宽。
+- [修复] 计划与账本资金口径错位：`run_paper_tracking.py` 的 `--capital` 默认 10000，而对比盘账本 `capital_each=12411`（2026-10-14 开账冻结，14 天备份实测未变），差 24.11% 使每份计划只投出六成本金；默认改为 12411 后资金使用率由 60.16% 升到 86.66%，闲置由 51.53% 降到 13.34%。
+- [修复] 债券 ETF 申报单位：runner 的 `_lot_size` 对 511010.SH / 511260.SH 返回 10 份（原硬编码 100），并新增 `_deck_asset_policies()` 按调用传入放宽的 ETF 策略、不动全局默认。修复前 `10 % 100 != 0` 被拒、改按 100 算一手 14141 元又超过单槽本金 12411 元，防御腿永远买不进；四层验证（单元测试 132/0、目标生成 80 份、执行层 qty=10 与 80 成交且 15 被拒、真实账本 dry-run 不崩）。
+- [修复] 熔断分支补 `note` 写入：`risk_round` 执行熔断一级减仓、二级清仓、E 信用告警减半共三处 `apply_orders`，原先一处都不写 `slot["note"]`，导致 11-19 清仓后 F/F2 的 note 仍停在 11-03/11-02。
+- [改进] 审计「note 过期」判据从按天数改为按动作记录：取 note 内最后一个日期，数该槽位之后还有多少天动作，>0 才算落后。原按天数会把 8~13 个准确的历史 note 误报为过期（E/I/J/K/M/O 最后动作就是 11-02，之后本无新动作）。
+- [改进] 审计非交易日判定：注册表、主动槽覆盖、收盘快照、备份、收盘备份、时间健康六项在休市日改判 PASS 并写明原因（「休市无需收盘」「休市无快照属正常」等），消除 5 条周末假告警，告警数由 12 降到 7。
+- [改进] 审计新增「字段体积」检查：单字段序列化后超过 4000 字符即 WARN，实测抓出 `X_事件套利.veto_log`（28 项 / 8462 字符，只追加不裁剪）。
+- [改进] 审计「净值停滞」改为双档判定：连续 10 档 WARN、20 档 FAIL，并对已定性空仓的五个槽位设白名单。原单档 5 会把正常换手间隙也报出来，一次报 16 个槽位。
+- [chore] 台账 note 回写：`F_小市值20`、`F2_小市值5只神帖对照`、`L_北向择时` 三个落后于动作记录的 note 更新为最新状态；`equity` / `cash` / `holds` / `marks` / `capital_each` 逐字节核对未变，JSON 保持 indent=2 + CRLF。
+- [测试] `test_audit_warns_missing_backup_and_snapshot` 固定为交易日：非交易日改动后该检查在周末合法返回 PASS，测试不应依赖真实日历，补 `_is_exchange_trading_day` 打桩。
+- [chore] 治理资产补入库：`scripts/check_docs.py` 及其三个回归测试此前从未被 `git add`，而 CI 的 `--check` / `--strict-headers` / `--strict-config-keys` 三步都依赖它，干净克隆会直接失败；同时补入 `power_daytime.ps1`、`test_deck_runner_calendar.py`。
+- [chore] `.gitignore` 补 `.dsh-probe/` 与本机一次性抓取残留 JSON（13 个，共 1.7 MB），避免误入库。
 - [文档] strategy-compare-deck-known-issues.md 同步到 2.102：把两处台账规模由 3594 行 / 101 小节 更新为 3647 行 / 102 小节，把末节编号由 2.101 改为 2.102；全文只这三处变化，行数仍 70、七个标题与三要素三行、零反引号、零行尾空格保持，台账与代码零改动。
 - [测试] 把那份 .trae 文档残余 28 处逐处判定落定：不改 28 处、换锚 0 处；落在 runner 的 5 处各有单独理由（空行 1、注释分隔行 1、函数体内 3），其余 23 处的行号本就属于别的文件；与上一轮明细 28 / 28 条逐字段一致。
 - [文档] strategy-compare-deck.md 新增 2.102「那份 .trae 文档残余 28 处逐处判定：全部登记不改」：给出七项汇总事实与 28 行逐处判定表（文档行、runner 区间、引用桶、判定、理由），并结论「决定不改的不是行号对不对，而是这份文档在 .gitignore 第 58 条、未入版本库，改它无法回滚也无法在评审里复核」。
