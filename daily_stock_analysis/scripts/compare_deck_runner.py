@@ -2124,6 +2124,37 @@ def e2_gate(led: dict, px: dict, dry: bool) -> list[str]:
     减半/恢复均按 apply_orders 实际结果转状态与报消息，卖买被拒时保持原状态待下轮重试。"""
     ctrl = led.setdefault("_control", {})
     msgs: list[str] = []
+    # 先补执行上一轮挂起的减半/恢复（2026-11-23）：E2 信号在收盘算出但撮合窗
+    # 已关，挂起后由撮合窗内的轮次执行。执行成功即清标记，失败保留待下轮重试。
+    pending = ctrl.get("e2_pending")
+    if isinstance(pending, dict) and not dry:
+        _pnow = exchange_now()
+        if bool(_pnow) and _fills_open(_pnow):
+            _pact = pending.get("action")
+            _pslot = led["strategies"]["E_可转债双低"]
+            if _pact == "enter_defensive" and ctrl.get("e2_state", "normal") == "normal":
+                _ptotal = sum(h["qty"] for h in _pslot.get("holds", []))
+                _psells = [{"symbol": h["symbol"], "qty": h["qty"] // 2,
+                            "price": (px or {}).get(h["symbol"], {}).get("price") or h.get("price", 0)}
+                           for h in _pslot.get("holds", []) if h["qty"] // 2 > 0]
+                if _psells:
+                    apply_orders(_pslot, _psells, [], px)
+                _pred = _ptotal <= 0 or sum(h["qty"] for h in _pslot.get("holds", [])) < _ptotal
+                if _pred:
+                    ctrl["e2_state"] = "defensive"
+                    ctrl["e2_pre_defensive_qty"] = _ptotal
+                    ctrl.pop("e2_pending", None)
+                    msgs.append(f"【E2择时】挂起减半已执行（中位数 {pending.get('median')}）")
+                else:
+                    msgs.append("【E2择时】挂起减半卖单未成交, 保持挂起待下轮重试")
+            elif _pact == "exit_defensive" and ctrl.get("e2_state") == "defensive":
+                _pcur = sum(h["qty"] for h in _pslot.get("holds", []))
+                _ptgt = int(ctrl.get("e2_pre_defensive_qty") or _pcur * 2)
+                if _pcur <= 0 or _ptgt <= _pcur:
+                    ctrl["e2_state"] = "normal"
+                    ctrl.pop("e2_pre_defensive_qty", None)
+                    ctrl.pop("e2_pending", None)
+                    msgs.append(f"【E2择时】挂起恢复已了结（当前 {_pcur} 张, 目标 {_ptgt} 张）")
     try:
         df = ts_client().call("cb_daily", start_date=(EX_DATE - timedelta(days=7)).strftime("%Y%m%d"),
                               end_date=EX_DATE.strftime("%Y%m%d"), fields="trade_date,close")
@@ -2165,8 +2196,15 @@ def e2_gate(led: dict, px: dict, dry: bool) -> list[str]:
     tradable = bool(now) and _fills_open(now)
     if action == "enter_defensive" and not dry:
         if not tradable:
-            log.warning("非交易时段, E2 减半抑制为只记录")
-            msgs.append(f"【E2择时】中位数 {median} 自峰值回撤 {dd_from_peak*100:.1f}% → 待交易时段减半")
+            # 2026-11-23 修死锁：E2 依赖收盘中位数，收盘轮恒在 15:00 之后，
+            # 而 _fills_open 卡 <=15:00，所以减半永远等不到撮合窗（11-17~11-23
+            # 连续 5 个交易日只打印「待交易时段减半」）。改为记挂起标记，由
+            # 下一个交易日的盘中轮在撮合窗内补执行。
+            log.warning("非交易时段, E2 减半挂起待下一交易日撮合窗执行")
+            ctrl["e2_pending"] = {"action": "enter_defensive", "median": median,
+                                  "dd_from_peak": round(dd_from_peak * 100, 1),
+                                  "since": EX_DATE.isoformat()}
+            msgs.append(f"【E2择时】中位数 {median} 自峰值回撤 {dd_from_peak*100:.1f}% → 已挂起, 下一交易日撮合窗减半")
         else:
             slot = led["strategies"]["E_可转债双低"]
             total = sum(h["qty"] for h in slot.get("holds", []))
@@ -2185,8 +2223,11 @@ def e2_gate(led: dict, px: dict, dry: bool) -> list[str]:
                 msgs.append(f"【E2择时】中位数 {median} 自峰值回撤 {dd_from_peak*100:.1f}% → E 减半卖单未成交, 保持正常待下轮重试")
     elif action == "exit_defensive" and not dry:
         if not tradable:
-            log.warning("非交易时段, E2 恢复买回抑制为只记录")
-            msgs.append(f"【E2择时】中位数 {median} 回撤收窄至 {dd_from_peak*100:.1f}% → 待交易时段恢复满仓")
+            log.warning("非交易时段, E2 恢复买回挂起待下一交易日撮合窗执行")
+            ctrl["e2_pending"] = {"action": "exit_defensive", "median": median,
+                                  "dd_from_peak": round(dd_from_peak * 100, 1),
+                                  "since": EX_DATE.isoformat()}
+            msgs.append(f"【E2择时】中位数 {median} 回撤收窄至 {dd_from_peak*100:.1f}% → 已挂起, 下一交易日撮合窗恢复满仓")
         else:
             slot = led["strategies"]["E_可转债双低"]
             cur = sum(h["qty"] for h in slot.get("holds", []))

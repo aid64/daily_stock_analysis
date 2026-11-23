@@ -2521,3 +2521,42 @@ def test_intraday_does_not_mark_close_done_on_close_failure(tmp_path, monkeypatc
     mod.run_intraday(False)
     saved = _json.loads(p.read_text(encoding="utf-8"))
     assert saved["_control"]["close_done"] == "2026-10-22"
+
+
+def test_e2_enter_defensive_outside_window_is_parked_not_dropped(monkeypatch):
+    """非撮合窗触发的 E2 减半必须挂起到 _control，不得只打印后丢弃。
+
+    2026-11-23 修死锁：E2 依赖收盘中位数，收盘轮恒在 15:00 之后，而
+    _fills_open 卡 <=15:00，所以减半永远等不到窗口（11-17~11-23 连续 5 个
+    交易日只打印「待交易时段减半」）。改为记 e2_pending，下一交易日补执行。
+    """
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "deck_runner_e2",
+        Path(__file__).resolve().parents[1] / "scripts" / "compare_deck_runner.py",
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 预置历史峰值 130，本轮截面中位数 110 → 回撤 -15.4%，触发 enter_defensive
+    led = {"_control": {}, "strategies": {"E_可转债双低": {
+        "holds": [{"symbol": "113062.SH", "qty": 10, "price": 126.34}],
+        "cash": 1000.0, "equity": 2263.4,
+        "credit_watch": {"median_history": [
+            {"date": "2026-11-01", "median": 130.0},
+        ]},
+    }}}
+    # 收盘后：exchange_now 返回 15:05，_fills_open 必为 False
+    monkeypatch.setattr(mod, "exchange_now", lambda: mod.datetime(2026, 11, 23, 15, 5))
+    monkeypatch.setattr(mod, "ts_client", lambda: type("C", (), {
+        "call": lambda self, *a, **k: mod.pd.DataFrame({
+            "trade_date": ["20260101"] * 20,
+            "close": [120.0] * 10 + [100.0] * 10,
+        }),
+    })())
+    msgs = mod.e2_gate(led, {}, dry=False)
+    pending = led["_control"].get("e2_pending")
+    assert isinstance(pending, dict), "非窗口减半必须挂起而不是丢弃"
+    assert pending["action"] == "enter_defensive"
+    assert any("已挂起" in m for m in msgs)
