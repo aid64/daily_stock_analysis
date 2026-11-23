@@ -189,3 +189,62 @@ class TestTushareFetcherFollowUps(unittest.TestCase):
         self.assertEqual(quote.code, "000001")
         self.assertEqual(quote.name, "平安银行")
         tushare_module.get_realtime_quotes.assert_called_once_with("000001")
+
+
+class TestTushareFallbackTokens:
+    """备用 token 轮换（2026-11-23）：主 token 撞分钟限流时按序接管。"""
+
+    def _fetcher(self, monkeypatch, tokens: str):
+        from data_provider import tushare_fetcher as mod
+        monkeypatch.setattr(
+            mod, "get_config",
+            lambda: type("C", (), {
+                "tushare_token": "main-token",
+                "tushare_fallback_tokens": tokens,
+                "tushare_rate_limit_per_minute": 2,
+            })(),
+        )
+        monkeypatch.setattr(
+            mod.TushareFetcher, "_build_api_client",
+            lambda self, tok: type("Cli", (), {
+                "__getattr__": lambda s, name: (lambda **kw: f"called:{tok}:{name}"),
+            })(),
+        )
+        return mod.TushareFetcher()
+
+    def test_fallback_tokens_parsed(self, monkeypatch):
+        f = self._fetcher(monkeypatch, "fb-a, fb-b ,fb-a")
+        # 去重后应只剩两个不同 token
+        assert len(f._fallback_apis) == 2
+        labels = [lb for lb, _ in f._fallback_apis]
+        assert labels == ["fallback#1", "fallback#2"]
+
+    def test_primary_used_below_limit(self, monkeypatch):
+        f = self._fetcher(monkeypatch, "fb-a")
+        assert f._active_api_index == 0
+        out = f._call_api_with_rate_limit("daily", ts_code="000001.SZ")
+        assert out == "called:main-token:daily"
+
+    def test_switches_to_fallback_at_limit(self, monkeypatch):
+        f = self._fetcher(monkeypatch, "fb-a")
+        f._call_count = f.rate_limit_per_minute  # 主 token 已满
+        out = f._call_api_with_rate_limit("daily", ts_code="000001.SZ")
+        assert out == "called:fb-a:daily"
+        assert f._active_api_index == 1
+
+    def test_no_fallback_keeps_waiting(self, monkeypatch):
+        f = self._fetcher(monkeypatch, "")
+        assert f._fallback_apis == []
+        f._call_count = f.rate_limit_per_minute
+        # 没有备用时必须走原有等待分支，不得抛错
+        monkeypatch.setattr(f, "_check_rate_limit", lambda: None)
+        out = f._call_api_with_rate_limit("daily", ts_code="000001.SZ")
+        assert out == "called:main-token:daily"
+
+    def test_exhausted_fallbacks_reset_to_primary(self, monkeypatch):
+        f = self._fetcher(monkeypatch, "fb-a")
+        f._active_api_index = 1
+        f._fallback_counts[0] = f.rate_limit_per_minute  # 备用也满了
+        monkeypatch.setattr(f, "_check_rate_limit", lambda: None)
+        f._check_fallback_rate_limit(0)
+        assert f._active_api_index == 0

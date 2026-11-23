@@ -175,7 +175,13 @@ class TushareFetcher(BaseFetcher):
         self.rate_limit_per_minute = rate_limit_per_minute
         self._call_count = 0  # 当前分钟内的调用次数
         self._minute_start: Optional[float] = None  # 当前计数周期开始时间
-        self._api: Optional[object] = None  # Tushare API 实例
+        self._api: Optional[object] = None  # Tushare API 实例（主 token）
+        # 备用 token 客户端：主 token 撞限或权限不足时按序接管（2026-11-23）。
+        # 每个元素是 (label, client)；label 只用于日志，不含 token 明文。
+        self._fallback_apis: List[Tuple[str, object]] = []
+        self._active_api_index: int = 0  # 0=主，1..n=备用
+        self._fallback_counts: dict = {}  # 备用 token 各自的分钟计数
+        self._fallback_minute_start: Optional[float] = None
         self.date_list: Optional[List[str]] = None  # 交易日列表缓存（倒序，最新日期在前）
         self._date_list_end: Optional[str] = None  # 缓存对应的截止日期，用于跨日刷新
 
@@ -205,6 +211,32 @@ class TushareFetcher(BaseFetcher):
         except Exception as e:
             logger.error(f"Tushare API 初始化失败: {e}")
             self._api = None
+
+        # 备用 token：主 token 撞分钟限流时按序接管，额度线性叠加。
+        # 只做基础接口兜底——低档 token 往往缺 cyq_chips / moneyflow_ind_* /
+        # limit_list_d / stk_factor，那些接口失败会照常抛错由上层降级。
+        self._fallback_apis = []
+        raw_fallbacks = getattr(config, "tushare_fallback_tokens", "") or ""
+        if isinstance(raw_fallbacks, str):
+            candidates = [x.strip() for x in raw_fallbacks.split(",") if x.strip()]
+        else:
+            candidates = [str(x).strip() for x in raw_fallbacks if str(x).strip()]
+        primary = (config.tushare_token or "").strip()
+        seen = {primary} if primary else set()
+        for idx, tok in enumerate(candidates, start=1):
+            if tok in seen:
+                continue
+            seen.add(tok)
+            try:
+                client = self._build_api_client(tok)
+                self._fallback_apis.append((f"fallback#{idx}", client))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Tushare 备用 token #%d 初始化失败: %s", idx, exc)
+        if self._fallback_apis:
+            logger.info(
+                "Tushare 备用 token 已加载 %d 个（主 token 撞限时按序接管）",
+                len(self._fallback_apis),
+            )
 
     def _build_api_client(self, token: str) -> _TushareHttpClient:
         """
@@ -299,13 +331,67 @@ class TushareFetcher(BaseFetcher):
         logger.debug(f"Tushare 当前分钟调用次数: {self._call_count}/{self.rate_limit_per_minute}")
 
     def _call_api_with_rate_limit(self, method_name: str, **kwargs) -> pd.DataFrame:
-        """统一通过速率限制包装 Tushare API 调用。"""
+        """统一通过速率限制包装 Tushare API 调用。
+
+        2026-11-23：主 token 撞分钟限流时按序切到备用 token，额度线性叠加。
+        实测同一接口在不同积分档的权限并不一致（低档缺 cyq_chips /
+        moneyflow_ind_* / limit_list_d / stk_factor），所以轮换只解决「次数」；
+        「权限」不足仍会照常抛错，由上层多源降级处理。
+        """
         if self._api is None:
             raise DataFetchError("Tushare API 未初始化，请检查 Token 配置")
+
+        # 备用 token 独立计数，不占主 token 的配额。
+        if self._fallback_apis and self._active_api_index > 0:
+            self._check_fallback_rate_limit(self._active_api_index - 1)
+            label, client = self._fallback_apis[self._active_api_index - 1]
+            logger.debug("Tushare 使用备用 token %s 调用 %s", label, method_name)
+            return getattr(client, method_name)(**kwargs)
+
+        # 主 token 已达本分钟上限 → 有备用就切，没有就等
+        if self._fallback_apis and self._call_count >= self.rate_limit_per_minute:
+            if self._switch_to_next_fallback():
+                self._check_fallback_rate_limit(self._active_api_index - 1)
+                label, client = self._fallback_apis[self._active_api_index - 1]
+                logger.info(
+                    "Tushare 主 token 达到 %d 次/分钟，切换到 %s",
+                    self.rate_limit_per_minute,
+                    label,
+                )
+                return getattr(client, method_name)(**kwargs)
 
         self._check_rate_limit()
         method = getattr(self._api, method_name)
         return method(**kwargs)
+
+    def _switch_to_next_fallback(self) -> bool:
+        """切到下一个可用备用 token；全部耗尽返回 False（调用方回退到等待）。"""
+        next_index = self._active_api_index + 1
+        if next_index <= len(self._fallback_apis):
+            self._active_api_index = next_index
+            return True
+        return False
+
+    def _check_fallback_rate_limit(self, index: int) -> None:
+        """备用 token 的分钟限流：每个 token 独立计数，超额后归零主 token 重来。
+
+        注意首次调用只设起点、不清计数：早期写法把「起点为 None」和「跨分钟」
+        合并成一条分支并顺手清空 counts，导致首次进入时把调用方刚设的计数
+        抹掉（2026-11-23 由回归测试发现）。
+        """
+        now = time.time()
+        if self._fallback_minute_start is None:
+            self._fallback_minute_start = now
+        elif now - self._fallback_minute_start >= 60:
+            self._fallback_minute_start = now
+            self._fallback_counts = {}
+        used = self._fallback_counts.get(index, 0)
+        if used >= self.rate_limit_per_minute:
+            # 该备用也满了：回到主 token，让主路径按原有逻辑等待
+            self._active_api_index = 0
+            self._check_rate_limit()
+            return
+        self._fallback_counts[index] = used + 1
 
     def _get_china_now(self) -> datetime:
         """返回上海时区当前时间，方便测试覆盖跨日刷新逻辑。"""

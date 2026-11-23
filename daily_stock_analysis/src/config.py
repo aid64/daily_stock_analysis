@@ -1238,6 +1238,12 @@ class Config:
     tushare_rate_limit_per_minute: int = int(
         os.getenv("TUSHARE_RATE_LIMIT_PER_MINUTE", "80") or 80
     )
+
+    # 备用 Tushare token（逗号分隔）：主 token 撞分钟限流时按序接管。
+    # 每个 token 独立计数，额度线性叠加；只兜底「次数」，不解决「权限」——
+    # 低积分档常缺 cyq_chips / moneyflow_ind_* / limit_list_d / stk_factor，
+    # 那些接口失败仍由上层多源降级处理。
+    tushare_fallback_tokens: str = os.getenv("TUSHARE_FALLBACK_TOKENS", "") or ""
     
     # 重试配置
     max_retries: int = 3
