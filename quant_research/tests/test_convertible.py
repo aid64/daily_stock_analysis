@@ -125,6 +125,67 @@ class TestDoubleLowScores:
         with pytest.raises(ValueError, match="缺必要列"):
             compute_double_low_scores(pd.DataFrame({"symbol": ["1"], "price": [1.0]}))
 
+
+    def test_min_price_lower_bound(self):
+        """min_price 下限：低于该价的不选（挡低价信用风险债）。
+
+        2026-11-21 实测 2026-11-20 池内有 3 只价格 <115，属「价格低但基本面差」；
+        社区双低轮动（ConvertBondWheel 默认 min_price=115）同设下限。
+        """
+        # 123457 原评级 A+（会被评级过滤掉），先升到 AA 让它只剩价格这一个维度
+        df2 = _make_bond_df()
+        df2.loc[2, "rating"] = "AA"
+        without = compute_double_low_scores(df2, top_n=10, min_rating="AA-", max_premium=20.0,
+                                           max_price_median=False)
+        assert "123457.SZ" in without["symbol"].values
+        with_bound = compute_double_low_scores(df2, top_n=10, min_rating="AA-", max_premium=20.0,
+                                              max_price_median=False, min_price=115.0)
+        assert "123457.SZ" not in with_bound["symbol"].values
+
+    def test_min_double_low_lower_bound(self):
+        """min_double_low 下限：双低值（价格+溢价）过低的不选。
+
+        挡「低价高溢价」的伪双低标的；默认 None 保持既有语义不变。
+        """
+        df = _make_bond_df()
+        # 123456: 100+5=105；128000: 108-2=106 → 都低于 125
+        without = compute_double_low_scores(df, top_n=10, min_rating="AA-", max_premium=20.0,
+                                           max_price_median=False)
+        assert "123456.SZ" in without["symbol"].values
+        with_bound = compute_double_low_scores(df, top_n=10, min_rating="AA-", max_premium=20.0,
+                                              max_price_median=False, min_double_low=125.0)
+        assert "123456.SZ" not in with_bound["symbol"].values
+        assert "128000.SZ" not in with_bound["symbol"].values
+
+    def test_min_issue_size_lower_bound(self):
+        """min_issue_size 下限：剩余规模不足的不选；缺列时该条自动跳过。
+
+        社区实践 min_curr_iss_amt=9（亿元），小盘债流动性差、易被操纵。
+        """
+        df = _make_bond_df()
+        df["issue_size"] = [20.0, 20.0, 20.0, 20.0, 3.0]  # 128000 仅 3 亿
+        without = compute_double_low_scores(df, top_n=10, min_rating="AA-", max_premium=20.0,
+                                           max_price_median=False)
+        assert "128000.SZ" in without["symbol"].values
+        with_bound = compute_double_low_scores(df, top_n=10, min_rating="AA-", max_premium=20.0,
+                                              max_price_median=False, min_issue_size=9.0)
+        assert "128000.SZ" not in with_bound["symbol"].values
+        # 缺 issue_size 列时不报错、该条自动跳过
+        df_no_col = _make_bond_df()
+        ok = compute_double_low_scores(df_no_col, top_n=10, min_rating="AA-", max_premium=20.0,
+                                      max_price_median=False, min_issue_size=9.0)
+        assert "128000.SZ" in ok["symbol"].values
+
+    def test_lower_bounds_default_off(self):
+        """三条下限默认 None：不传时结果与引入前完全一致（向后兼容）。"""
+        df = _make_bond_df()
+        a = compute_double_low_scores(df, top_n=10, min_rating="AA-", max_premium=20.0,
+                                     max_price_median=False)
+        b = compute_double_low_scores(df, top_n=10, min_rating="AA-", max_premium=20.0,
+                                     max_price_median=False, min_price=None,
+                                     min_double_low=None, min_issue_size=None)
+        assert list(a["symbol"]) == list(b["symbol"])
+
     def test_snapshot_picks_returns_list(self):
         picks = snapshot_picks(_make_bond_df(), top_n=2, min_rating="AA-", max_premium=20.0)
         assert isinstance(picks, list)

@@ -394,3 +394,72 @@ def test_audit_treats_terminated_intraday_as_ok_when_last_exit_zero(monkeypatch,
     assert _row(rows, "任务结果")["status"] == "PASS"
     assert "267014" not in _row(rows, "任务结果")["detail"]
     assert rc == 0
+
+
+def test_audit_flags_note_lagging_behind_actions(monkeypatch, tmp_path):
+    """note 判据按动作记录：note 日期之后仍有该槽位动作 → WARN。
+
+    2026-11-22 修正：原判据按「note 有多旧」，把 8~13 个准确的历史 note 误报
+    （E/I/J/K/M/O 最后动作就是 11-02，之后本无新动作）。真正该报的是
+    「有动作但 note 没跟上」，实测只有 F / F2 / L 三例。
+    """
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    strategies = {
+        "F_小市值20": {"cash": 12411.0, "holds": [], "equity": 12411.0,
+                       "note": "2026-11-03 调仓未成交"},
+    }
+    led = _ledger([_today()], strategies=strategies)
+    led["_actions"] = {"2026-11-04": ["F_小市值20 月度再平衡→[SZ301037]"]}
+    rc, out, rows = _run_audit(monkeypatch, tmp_path, led,
+                               f"{_today()}T09:00:00 intraday start\n{_today()}T09:00:01 intraday exit=0\n")
+    assert _row(rows, "note 过期")["status"] == "WARN"
+    assert "F_小市值20" in _row(rows, "note 过期")["detail"]
+    assert rc == 0
+
+
+def test_audit_accepts_note_that_matches_last_action(monkeypatch, tmp_path):
+    """note 日期之后该槽位无动作 → PASS（note 停在那天是正确的）。"""
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    strategies = {
+        "E_可转债双低": {"cash": 7069.28, "holds": [], "equity": 11601.97,
+                        "note": "月度调仓 2026-11-02 目标4只 executable"},
+    }
+    led = _ledger([_today()], strategies=strategies)
+    led["_actions"] = {"2026-11-02": ["E_可转债双低 月度调仓 目标4只"]}
+    rc, out, rows = _run_audit(monkeypatch, tmp_path, led,
+                               f"{_today()}T09:00:00 intraday start\n{_today()}T09:00:01 intraday exit=0\n")
+    assert _row(rows, "note 过期")["status"] == "PASS"
+    assert rc == 0
+
+
+def test_audit_note_judge_uses_last_date_in_note(monkeypatch, tmp_path):
+    """note 内含多个日期时取最后一个：写「2026-10-19 起 23 个交易日」不应被
+
+    判为落后于 11-20 的动作。首日期判定会把已回写的最新 note 再次误报。
+    """
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    strategies = {
+        "L_北向择时": {"cash": 12411.0, "holds": [], "equity": 12411.0,
+                       "note": "观察态持续至 2026-11-20：2026-10-19 起 23 个交易日不交易"},
+    }
+    led = _ledger([_today()], strategies=strategies)
+    led["_actions"] = {"2026-11-20": ["L_北向择时[观察态] cash"]}
+    rc, out, rows = _run_audit(monkeypatch, tmp_path, led,
+                               f"{_today()}T09:00:00 intraday start\n{f"{_today()}T09:00:01 intraday exit=0"}\n")
+    assert _row(rows, "note 过期")["status"] == "PASS"
+    assert rc == 0
+
+
+def test_audit_note_judge_ignores_bare_space_match(monkeypatch, tmp_path):
+    """只用全名或「前缀+下划线」匹配：BUY 里的 Y 不得被当成 Y_确定性收益。"""
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    strategies = {
+        "Y_确定性收益": {"cash": 12411.0, "holds": [], "equity": 12411.0,
+                        "note": "新 cohort 开账 2026-10-14"},
+    }
+    led = _ledger([_today()], strategies=strategies)
+    led["_actions"] = {"2026-11-03": ["【部分】F_小市值20 BUY SZ301037 x100 拒绝"]}
+    rc, out, rows = _run_audit(monkeypatch, tmp_path, led,
+                               f"{_today()}T09:00:00 intraday start\n{_today()}T09:00:01 intraday exit=0\n")
+    assert _row(rows, "note 过期")["status"] == "PASS"
+    assert rc == 0
