@@ -142,24 +142,36 @@ class TushareFetcher(BaseFetcher):
     
     关键策略：
     - 每分钟调用计数器，防止超出配额
-    - 超过 80 次/分钟时强制等待
+    - 达到 rate_limit_per_minute（默认 80）时强制等待
     - 失败后指数退避重试
-    
-    配额说明（Tushare 免费用户）：
-    - 每分钟最多 80 次请求
-    - 每天最多 500 次请求
+
+    配额说明：
+    - 免费账号 80 次/分钟、500 次/天
+    - 15000 积分账号 500 次/分钟，通过 config.tushare_rate_limit_per_minute 调整
     """
     
     name = "TushareFetcher"
     priority = int(os.getenv("TUSHARE_PRIORITY", "2"))  # 默认优先级，会在 __init__ 中根据配置动态调整
 
-    def __init__(self, rate_limit_per_minute: int = 80):
+    def __init__(self, rate_limit_per_minute: Optional[int] = None):
         """
         初始化 TushareFetcher
 
         Args:
-            rate_limit_per_minute: 每分钟最大请求数（默认80，Tushare免费配额）
+            rate_limit_per_minute: 每分钟最大请求数；None 时读 config
+                （config.tushare_rate_limit_per_minute，默认 80 = 免费配额）。
+                15000 积分账号官方给 500 次/分钟；此前该配置项只有定义、无人读取，
+                实例化走 TushareFetcher() 永远拿 80（2026-11-23 修）。
         """
+        if rate_limit_per_minute is None:
+            try:
+                rate_limit_per_minute = int(
+                    getattr(get_config(), "tushare_rate_limit_per_minute", 80) or 80
+                )
+            except Exception:
+                rate_limit_per_minute = 80
+        if rate_limit_per_minute <= 0:
+            rate_limit_per_minute = 80
         self.rate_limit_per_minute = rate_limit_per_minute
         self._call_count = 0  # 当前分钟内的调用次数
         self._minute_start: Optional[float] = None  # 当前计数周期开始时间

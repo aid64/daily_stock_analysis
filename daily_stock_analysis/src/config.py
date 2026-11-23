@@ -1233,8 +1233,11 @@ class Config:
     akshare_sleep_min: float = 2.0
     akshare_sleep_max: float = 5.0
     
-    # Tushare 每分钟最大请求数（免费配额）
-    tushare_rate_limit_per_minute: int = 80
+    # Tushare 每分钟最大请求数：免费账号 80，15000 积分账号 500。
+    # 可用 TUSHARE_RATE_LIMIT_PER_MINUTE 覆盖（2026-11-23 起 TushareFetcher 会读取）。
+    tushare_rate_limit_per_minute: int = int(
+        os.getenv("TUSHARE_RATE_LIMIT_PER_MINUTE", "80") or 80
+    )
     
     # 重试配置
     max_retries: int = 3
