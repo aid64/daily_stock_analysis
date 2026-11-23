@@ -871,7 +871,11 @@ class EfinanceFetcher(BaseFetcher):
                 _etf_realtime_cache['timestamp'] = current_time
 
             if df is None or df.empty:
-                logger.info(f"[实时行情] ETF实时行情数据为空(efinance)，跳过 {stock_code}")
+                # 2026-11-23 同 akshare：多源链里主源已成功时本方法只用于补字段，
+                # 「跳过」易被误读为这只票没取到价。本方法是 ETF 专用，保留 ETF 字样。
+                logger.info(
+                    f"[实时行情] efinance ETF 行情不可用（本数据源无数据），{stock_code} 改由其他源提供"
+                )
                 return None
 
             code_col = '股票代码' if '股票代码' in df.columns else 'code'

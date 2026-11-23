@@ -1284,7 +1284,12 @@ class AkshareFetcher(BaseFetcher):
                 logger.info(f"[缓存更新] A股实时行情(东财) 缓存已刷新，TTL={_realtime_cache['ttl']}s")
 
             if df is None or df.empty:
-                logger.info(f"[实时行情] A股实时行情数据为空，跳过 {stock_code}")
+                # 2026-11-23 改文案：多源链里主源（如 tickflow）已成功、本方法只是
+                # 「补字段」时才被调用；此时打印「跳过」会让人以为这只票没取到价。
+                # 全量行情表为空说明本数据源（东财 spot）不可用，与主源成败无关。
+                logger.info(
+                    f"[实时行情] 东财全量行情不可用（本数据源无数据），{stock_code} 改由其他源提供"
+                )
                 return None
             
             # 查找指定股票
