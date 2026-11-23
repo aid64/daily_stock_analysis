@@ -2128,8 +2128,7 @@ def e2_gate(led: dict, px: dict, dry: bool) -> list[str]:
     # 已关，挂起后由撮合窗内的轮次执行。执行成功即清标记，失败保留待下轮重试。
     pending = ctrl.get("e2_pending")
     if isinstance(pending, dict) and not dry:
-        _pnow = exchange_now()
-        if bool(_pnow) and _fills_open(_pnow):
+        if _session_fills_ok():
             _pact = pending.get("action")
             _pslot = led["strategies"]["E_可转债双低"]
             if _pact == "enter_defensive" and ctrl.get("e2_state", "normal") == "normal":
@@ -2192,8 +2191,7 @@ def e2_gate(led: dict, px: dict, dry: bool) -> list[str]:
         action = "hold_normal"
     ew["e2"] = {"median": median, "peak": round(peak, 2), "dd_from_peak": round(dd_from_peak*100, 1),
                 "state": state, "action": action}
-    now = exchange_now()
-    tradable = bool(now) and _fills_open(now)
+    tradable = _session_fills_ok()
     if action == "enter_defensive" and not dry:
         if not tradable:
             # 2026-11-23 修死锁：E2 依赖收盘中位数，收盘轮恒在 15:00 之后，
@@ -2618,11 +2616,34 @@ def e_take_profit_pass(led: dict, px: dict, dry: bool) -> list[str]:
             sells.append({"symbol": h["symbol"], "qty": h["qty"], "price": p})
     if not sells:
         return []
+    # 2026-11-23 修：本函数原先完全不过撮合闸，收盘轮(15:00:32)算出卖单后
+    # 直接 apply_orders → _TRADING_OK=False 全拒，但 rejects 被丢弃、tuning 照写、
+    # 消息照报「止盈」，产生假成交记录（实测：QTY 10→10 未卖，tuning 却新增一条）。
+    # 与 e2_gate 同构：窗口外挂起到 _control，窗口内执行且据实报结果。
+    # 统一走 _session_fills_ok：它同时看 _TRADING_OK 与启动时捕获的会话时间，
+    # 避免收盘轮里二次 exchange_now() 失败回退墙钟导致误判（见该函数 docstring）。
+    tradable = _session_fills_ok()
+    if not dry and not tradable:
+        ctrl = led.setdefault("_control", {})
+        ctrl["e_tp_pending"] = {"symbols": [s["symbol"] for s in sells],
+                                "since": EX_DATE.isoformat()}
+        log.warning("非交易时段, E 单券止盈挂起待撮合窗执行: %s", [s["symbol"] for s in sells])
+        return [f"E单券止盈: {' '.join(s['symbol'] for s in sells)} @≥130 → 已挂起, 待撮合窗卖出"]
     if not dry:
-        apply_orders(slot, sells, [], px)
+        rejects = apply_orders(slot, sells, [], px)
+        sold = [s for s in sells if s["symbol"] not in str(rejects)]
+        if rejects:
+            # 被拒不得记 tuning、不得报「止盈」；保留挂起待下轮重试
+            ctrl = led.setdefault("_control", {})
+            ctrl["e_tp_pending"] = {"symbols": [s["symbol"] for s in sells],
+                                    "since": EX_DATE.isoformat()}
+            save_ledger(led)
+            return [f"【异常】E单券止盈未成交: {rejects[0][:80]}, 已挂起待下轮"]
+        ctrl = led.setdefault("_control", {})
+        ctrl.pop("e_tp_pending", None)
         save_ledger(led)
         slot.setdefault("tuning", []).append(
-            {"date": EX_DATE.isoformat(), "change": f"单券止盈 {[s['symbol'] for s in sells]}",
+            {"date": EX_DATE.isoformat(), "change": f"单券止盈 {[s['symbol'] for s in sold]}",
              "why": "≥130元强赎博弈区(社区共识口径)"})
     return [f"E单券止盈: {' '.join(s['symbol'] for s in sells)} @≥130"]
 

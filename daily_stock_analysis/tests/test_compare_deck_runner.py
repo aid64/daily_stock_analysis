@@ -1274,6 +1274,9 @@ def test_e_take_profit_sells_at_130(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "LEDGER", test_led)
     monkeypatch.setattr(mod, "EX_DATE", _date(2026, 10, 8))
     monkeypatch.setattr(mod, "notify", lambda *a, **k: False)
+    # 2026-11-23：e_take_profit_pass 起走 _session_fills_ok，须显式给撮合窗
+    monkeypatch.setattr(mod, "_TRADING_OK", True)
+    monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 8, 10, 0), raising=False)
     px = {"113062.SH": {"price": 126.0, "pct": 0.0}, "113691.SH": {"price": 134.0, "pct": 0.0}}
     mod.e_take_profit_pass(mod.load_ledger(), px, dry=False)
     new_led = mod.load_ledger()
@@ -1291,6 +1294,8 @@ def test_e_take_profit_noop_below_threshold(tmp_path, monkeypatch):
     test_led.write_text(_json.dumps(led, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(mod, "LEDGER", test_led)
     monkeypatch.setattr(mod, "EX_DATE", _date(2026, 10, 8))
+    monkeypatch.setattr(mod, "_TRADING_OK", True)
+    monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 8, 10, 0), raising=False)
     px = {"113062.SH": {"price": 126.0, "pct": 0.0}}
     mod.e_take_profit_pass(mod.load_ledger(), px, dry=False)
     new_led = mod.load_ledger()
@@ -1633,7 +1638,11 @@ def test_e2_pre_defensive_qty_persists_across_calls(tmp_path, monkeypatch):
     test_led = tmp_path / "ledger.json"
     test_led.write_text(_json.dumps(led, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(mod, "LEDGER", test_led)
-    monkeypatch.setattr(mod, "exchange_now", lambda: datetime(2026, 10, 8, 10, 0))  # 撮合窗内
+    monkeypatch.setattr(mod, "exchange_now", lambda: datetime(2026, 10, 8, 10, 0))
+    # 2026-11-23：e2_gate 起走 _session_fills_ok，显式钉住会话时间以消除测试顺序依赖
+    monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 8, 10, 0), raising=False)  # 撮合窗内
+    # 2026-11-23：e2_gate 起走 _session_fills_ok，显式钉住会话时间以消除测试顺序依赖
+    monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 8, 10, 0), raising=False)
 
     seq = [130.0, 130.0, 138.0]           # 减半 → 保持防御 → 回撤收窄恢复
     calls = {"n": 0}
@@ -1704,6 +1713,8 @@ def test_e2_exit_buyback_lot_aligned_no_deadlock(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "LEDGER", test_led)
     monkeypatch.setattr(mod, "EX_DATE", date(2026, 10, 8))
     monkeypatch.setattr(mod, "exchange_now", lambda: datetime(2026, 10, 8, 10, 0))
+    # 2026-11-23：e2_gate 起走 _session_fills_ok，显式钉住会话时间以消除测试顺序依赖
+    monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 8, 10, 0), raising=False)
     monkeypatch.setattr(mod, "ts_client", lambda: SimpleNamespace(
         call=lambda *a, **k: pd.DataFrame({"trade_date": ["20261008"], "close": [138.0]})))
     px = {"113062.SH": {"price": 120.0, "pct": 0.0},
@@ -1766,7 +1777,9 @@ def test_risk_round_same_day_noise_not_escalated(monkeypatch):
         "F2_小市值5只神帖对照": {"cash": 0.0, "holds": []},
         "E_可转债双低": {"cash": 0.0, "holds": []}}}
     monkeypatch.setattr(mod, "EX_DATE", date(2026, 10, 8))
-    monkeypatch.setattr(mod, "exchange_now", lambda: datetime(2026, 10, 8, 10, 0))   # 盘中
+    monkeypatch.setattr(mod, "exchange_now", lambda: datetime(2026, 10, 8, 10, 0))
+    # 2026-11-23：e2_gate 起走 _session_fills_ok，显式钉住会话时间以消除测试顺序依赖
+    monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 8, 10, 0), raising=False)   # 盘中
     monkeypatch.setattr(mod, "_TRADING_OK", True)
     monkeypatch.setattr(mod, "ts_client", lambda: SimpleNamespace(call=lambda *a, **k: None))
     monkeypatch.setattr(mod, "tencent_quotes",
@@ -1807,7 +1820,11 @@ def test_e2_exit_buy_rejected_keeps_defensive_state(tmp_path, monkeypatch):
     test_led.write_text(_json.dumps(led, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(mod, "LEDGER", test_led)
     monkeypatch.setattr(mod, "EX_DATE", date(2026, 10, 8))
-    monkeypatch.setattr(mod, "exchange_now", lambda: datetime(2026, 10, 8, 10, 0))  # 撮合窗内
+    monkeypatch.setattr(mod, "exchange_now", lambda: datetime(2026, 10, 8, 10, 0))
+    # 2026-11-23：e2_gate 起走 _session_fills_ok，显式钉住会话时间以消除测试顺序依赖
+    monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 8, 10, 0), raising=False)  # 撮合窗内
+    # 2026-11-23：e2_gate 起走 _session_fills_ok，显式钉住会话时间以消除测试顺序依赖
+    monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 8, 10, 0), raising=False)
     monkeypatch.setattr(mod, "ts_client", lambda: SimpleNamespace(
         call=lambda *a, **k: pd.DataFrame({"trade_date": ["20261008"], "close": [138.0]})))
 
