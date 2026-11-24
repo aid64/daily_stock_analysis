@@ -1719,10 +1719,18 @@ def event_round(led: dict, dry: bool) -> list[dict]:
             elif offer and spot and spot < offer * (0.98 if "ST" not in ev["name"] else 0.95):
                 qty = int(min(1241.0, slot.get("cash", 0)) // (spot * 100)) * 100
                 if qty and not dry:
-                    apply_orders(slot, [], [{"symbol": ev["code"], "name": ev["name"], "qty": qty,
-                                             "price": spot, "is_stock": True}], px)
-                    msgs.append(f"X事件套利 买入 {ev['name']}({ev['code']}) {qty}股@{spot} 要约价{offer}")
-                record["decision"] = "BUY"
+                    # 2026-11-24 修：原丢弃 apply_orders 返回值，被拒（session_closed/
+                    # 无报价/现金不足）也照报「买入成功」，与 E 止盈同型假记录。
+                    _rej = apply_orders(slot, [], [{"symbol": ev["code"], "name": ev["name"], "qty": qty,
+                                                   "price": spot, "is_stock": True}], px)
+                    if _rej:
+                        msgs.append(f"【异常】X事件套利 买入 {ev['name']}({ev['code']}) 未成交: {_rej[0][:60]}")
+                        record["decision"] = "BUY_FAILED"
+                    else:
+                        msgs.append(f"X事件套利 买入 {ev['name']}({ev['code']}) {qty}股@{spot} 要约价{offer}")
+                        record["decision"] = "BUY"
+                else:
+                    record["decision"] = "BUY"
             else:
                 record["decision"] = "VETO" + ("" if not offer else f"(溢价{spot/offer-1:+.1%})")
                 msgs.append(f"X事件否决 {ev['name']}: 要约价{offer} 现价{spot} {record['decision']}")
@@ -1771,10 +1779,16 @@ def watchlist_round(led: dict, dry: bool) -> list[dict]:
                 elif price and spot and spot < price * (0.95 if is_st else 0.98):
                     qty = int(min(1241.0, slot.get("cash", 0)) // (spot * 100)) * 100
                     if qty and not dry:
-                        apply_orders(slot, [], [{"symbol": code, "name": name, "qty": qty,
-                                                 "price": spot, "is_stock": True}], {})
-                        msgs.append(f"X事件套利 买入 {name}({code}) {qty}股@{spot} 对价{price} ({title[:24]})")
-                    record["decision"] = "BUY"
+                        _rej2 = apply_orders(slot, [], [{"symbol": code, "name": name, "qty": qty,
+                                                       "price": spot, "is_stock": True}], {})
+                        if _rej2:
+                            msgs.append(f"【异常】X事件套利 买入 {name}({code}) 未成交: {_rej2[0][:60]}")
+                            record["decision"] = "BUY_FAILED"
+                        else:
+                            msgs.append(f"X事件套利 买入 {name}({code}) {qty}股@{spot} 对价{price} ({title[:24]})")
+                            record["decision"] = "BUY"
+                    else:
+                        record["decision"] = "BUY"
                 else:
                     record["decision"] = "HOLD" + (f"(对价{price}/现价{spot})" if price else "(对价未披露)")
                     if not dry:
