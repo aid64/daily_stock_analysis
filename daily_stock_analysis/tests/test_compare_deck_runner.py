@@ -1641,8 +1641,6 @@ def test_e2_pre_defensive_qty_persists_across_calls(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "exchange_now", lambda: datetime(2026, 10, 8, 10, 0))
     # 2026-11-23：e2_gate 起走 _session_fills_ok，显式钉住会话时间以消除测试顺序依赖
     monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 8, 10, 0), raising=False)  # 撮合窗内
-    # 2026-11-23：e2_gate 起走 _session_fills_ok，显式钉住会话时间以消除测试顺序依赖
-    monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 8, 10, 0), raising=False)
 
     seq = [130.0, 130.0, 138.0]           # 减半 → 保持防御 → 回撤收窄恢复
     calls = {"n": 0}
@@ -1823,8 +1821,6 @@ def test_e2_exit_buy_rejected_keeps_defensive_state(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "exchange_now", lambda: datetime(2026, 10, 8, 10, 0))
     # 2026-11-23：e2_gate 起走 _session_fills_ok，显式钉住会话时间以消除测试顺序依赖
     monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 8, 10, 0), raising=False)  # 撮合窗内
-    # 2026-11-23：e2_gate 起走 _session_fills_ok，显式钉住会话时间以消除测试顺序依赖
-    monkeypatch.setattr(mod, "_session_now", datetime(2026, 10, 8, 10, 0), raising=False)
     monkeypatch.setattr(mod, "ts_client", lambda: SimpleNamespace(
         call=lambda *a, **k: pd.DataFrame({"trade_date": ["20261008"], "close": [138.0]})))
 
