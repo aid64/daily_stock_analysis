@@ -463,3 +463,45 @@ def test_audit_note_judge_ignores_bare_space_match(monkeypatch, tmp_path):
                                f"{_today()}T09:00:00 intraday start\n{_today()}T09:00:01 intraday exit=0\n")
     assert _row(rows, "note 过期")["status"] == "PASS"
     assert rc == 0
+
+
+def test_audit_flags_fees_below_minimum_commission(monkeypatch, tmp_path):
+    """费用一致性：fees_paid 低于成交笔数×¥5 → WARN（抓假成交/费用丢失）。
+
+    2026-11-24 新增：执行内核每次成交都收最低佣金 5 元，所以 fees_paid 必然
+    >= 成交笔数×5。违反说明要么消息声称成交而内核没收钱（假成交），要么
+    fees_paid 被覆盖写丢。实测 13 个有成交槽位全部满足。
+    """
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    strategies = {
+        "E_可转债双低": {
+            "cash": 1000.0, "equity": 11646.2, "holds": [],
+            "_executed_keys": {"2026-11-24": ["a", "b", "c", "d", "e", "f"]},
+            "fees_paid": 5.0,   # 6 笔应 >= 30
+            "note": "test",
+        },
+    }
+    led = _ledger([_today()], strategies=strategies)
+    rc, out, rows = _run_audit(monkeypatch, tmp_path, led,
+                               f"{_today()}T09:00:00 intraday start\n{_today()}T09:00:01 intraday exit=0\n")
+    assert _row(rows, "费用一致性")["status"] == "WARN"
+    assert "E_可转债双低" in _row(rows, "费用一致性")["detail"]
+    assert rc == 0
+
+
+def test_audit_passes_fee_check_when_consistent(monkeypatch, tmp_path):
+    """费用充足时 PASS。"""
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    strategies = {
+        "E_可转债双低": {
+            "cash": 1000.0, "equity": 11646.2, "holds": [],
+            "_executed_keys": {"2026-11-24": ["a", "b", "c"]},
+            "fees_paid": 15.0,   # 3 笔 × 5 = 15，刚好满足
+            "note": "test",
+        },
+    }
+    led = _ledger([_today()], strategies=strategies)
+    rc, out, rows = _run_audit(monkeypatch, tmp_path, led,
+                               f"{_today()}T09:00:00 intraday start\n{_today()}T09:00:01 intraday exit=0\n")
+    assert _row(rows, "费用一致性")["status"] == "PASS"
+    assert rc == 0

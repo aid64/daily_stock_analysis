@@ -508,6 +508,44 @@ def main() -> int:
     except Exception as _exc:  # noqa: BLE001
         check("字段体积", "WARN", f"判定失败: {_exc!r:.80}")
 
+    # 费用一致性：执行内核每次成交都收最低佣金（券商 5 元），所以
+    # fees_paid 必然 >= 成交笔数 × 5。这条不变量能抓到两类问题：
+    #   ① 消息/记录声称成交但内核没收钱（假成交，如 e_take_profit 丢弃 rejects）；
+    #   ② fees_paid 被覆盖写丢（保存顺序错误）。
+    # 2026-11-24 实测 13 个有成交的槽位全部满足，违反即异常。
+    try:
+        _fee_bad = []
+        _fee_n = 0
+        for _nm, _s in (led.get("strategies") or {}).items():
+            if not isinstance(_s, dict):
+                continue
+            _ek = _s.get("_executed_keys") or {}
+            _keys = 0
+            if isinstance(_ek, dict):
+                for _d, _arr in _ek.items():
+                    if isinstance(_arr, list):
+                        _keys += len(_arr)
+            if _keys <= 0:
+                continue
+            _fee_n += 1
+            try:
+                _fees = float(_s.get("fees_paid") or 0)
+            except (TypeError, ValueError):
+                _fees = 0.0
+            _floor = _keys * 5.0
+            if _fees < _floor - 0.01:
+                _fee_bad.append(f"{_nm}(成交{_keys}笔应≥¥{_floor:.0f} 实¥{_fees:.2f})")
+        if _fee_bad:
+            check("费用一致性", "WARN",
+                  f"{len(_fee_bad)} 个槽位费用低于最低佣金合计（疑假成交或费用丢失）: "
+                  + "; ".join(_fee_bad))
+        elif _fee_n:
+            check("费用一致性", "PASS", f"{_fee_n} 个有成交槽位的 fees_paid 均 ≥ 成交笔数×¥5")
+        else:
+            check("费用一致性", "PASS", "暂无成交记录，跳过")
+    except Exception as _exc:  # noqa: BLE001
+        check("费用一致性", "WARN", f"判定失败: {_exc!r:.80}")
+
     # 2. 执行日志: 配对 start/exit；最后一轮无 exit 显式 WARN
     # （旧实现取最后一条事件, 遇 start 会 IndexError, 或拿更早的 exit 误判）。
     recent = {"intraday": {"start": None, "exit": None},
