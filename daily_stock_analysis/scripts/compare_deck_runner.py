@@ -159,6 +159,24 @@ def save_ledger(led: dict) -> None:
     主文件损坏（load_ledger 刚从 .bak 恢复过的场景）时不回滚备份：
     现有 .bak 是唯一好副本，不能被坏主文件覆盖。"""
     led.setdefault("_meta", {})["schema_version"] = LEDGER_SCHEMA_VERSION
+    # 2026-11-24 加固：槽位数骤减视为损坏写，拒绝落盘。
+    # 当日实测事故：账本从 18 槽位 / 24 marks 变成 1 槽位 / 0 marks，
+    # 备份脚本随即报「缺 strategies/marks/_control」，整轮 open 因 KeyError 失败。
+    # 正常路径只会增删个别槽位，绝不会一次少掉一半以上；出现即说明调用方
+    # 传了残缺 dict（典型是拿测试夹具/局部快照当整账本）。此时保留现场供排查。
+    try:
+        _new_n = len(led.get("strategies") or {})
+        if LEDGER.exists():
+            _old = json.loads(LEDGER.read_text(encoding="utf-8"))
+            _old_n = len(_old.get("strategies") or {})
+            if _old_n >= 4 and _new_n * 2 < _old_n:
+                log.error(
+                    "台账写入被拒: 槽位 %d -> %d (骤减超过一半), 保留原文件",
+                    _old_n, _new_n,
+                )
+                return
+    except Exception as exc:  # noqa: BLE001
+        log.warning("台账写入前完整性检查失败(放行): %r", exc)
     if not LEDGER.parent.exists():
         LEDGER.parent.mkdir(parents=True, exist_ok=True)
     if LEDGER.exists():
