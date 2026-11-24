@@ -2294,12 +2294,28 @@ def e2_gate(led: dict, px: dict, dry: bool) -> list[str]:
                 remaining_lots = deficit // lot
                 holds = slot.get("holds", [])
                 buys: list[dict] = []
-                for i, h in enumerate(holds):
-                    if i == len(holds) - 1:
-                        lots = remaining_lots               # 末位吸收剩余整手
-                    else:
-                        lots = min(remaining_lots,
-                                   max(1, round(deficit * h["qty"] / cur) // lot))
+                # 2026-11-25 修：旧式 max(1, round(deficit*qty/cur)//lot) 强制每只
+                # 至少买 1 手，前面的标的吃光额度、后面的零手。实测今日 E 槽
+                # （4 只各 5 张, target 40, deficit 20 → 2 手）恢复后变成 15/15/5/5：
+                # 总张数达标但结构完全错。
+                # 新策略：先算每只「原始目标额」，把额度优先给欠额最多的整手；
+                # 若所有只的欠额都不足一手（减半零股卖出的固有差额），则按欠额
+                # 从大到小各买 1 手，把总张数拉回 target——零股无法精确恢复，
+                # 只能就近整手，据实报「按整手就近恢复」而不是谎称「恢复满仓」。
+                _want_each = (ctrl.get("e2_pre_defensive_qty") or 0) / max(len(holds), 1)
+                _need_list = [(i, max(0.0, _want_each - holds[i]["qty"])) for i in range(len(holds))]
+                _need_list.sort(key=lambda x: -x[1])       # 欠额多的优先
+                _exact = all(n < lot for _, n in _need_list if n > 0)
+                for _idx, _need in _need_list:
+                    if remaining_lots <= 0:
+                        break
+                    h = holds[_idx]
+                    if _need <= 0:
+                        continue
+                    lots = 1 if _exact else min(remaining_lots, int(_need // lot) or 1)
+                    lots = min(lots, remaining_lots)
+                    if lots <= 0:
+                        continue
                     share = lots * lot
                     price = (px or {}).get(h["symbol"], {}).get("price") or h.get("price", 0)
                     if share <= 0 or price <= 0:
@@ -2312,8 +2328,19 @@ def e2_gate(led: dict, px: dict, dry: bool) -> list[str]:
                     ctrl["e2_state"] = "normal"
                     ew["e2"]["state"] = "normal"
                     ctrl.pop("e2_pre_defensive_qty", None)
-                    msgs.append(f"【E2择时】中位数 {median} 回撤收窄至 {dd_from_peak*100:.1f}% → E 恢复满仓"
-                                + (f"(买回{filled - cur}张)" if filled > cur else ""))
+                    # 2026-11-25：总张数达标不等于结构复原——减半把每只切成 5 张
+                    # 零股，而买入必须整手(10 张)，缺口 20 张只能给 2 只各 1 手，
+                    # 另 2 只永远补不回。实测会得到 15/15/5/5。消息必须据实说明
+                    # 结构偏离，不能笼统报「恢复满仓」。
+                    # 判据用「与均值的偏离」而非「偏离>=一手」：减半后各只 5 张、
+                    # 恢复后 15/15/5/5，偏离均值(10)达 5 张却不足一手，旧判据漏报。
+                    _skew = [(h["symbol"], h["qty"]) for h in slot.get("holds", [])
+                             if abs(h["qty"] - _want_each) > 0.5]
+                    _skew_note = (f"；{len(_skew)} 只结构偏离整手就近: "
+                                  + ", ".join(f"{s_}={q_}" for s_, q_ in _skew)) if _skew else ""
+                    msgs.append(f"【E2择时】中位数 {median} 回撤收窄至 {dd_from_peak*100:.1f}% → E 恢复至 {filled} 张"
+                                + (f"(买回{filled - cur}张)" if filled > cur else "")
+                                + _skew_note)
                 elif filled > cur:
                     # 部分成交: 保持防御, 下轮按差额补足(登记保留)
                     msgs.append(f"【E2择时】中位数 {median} 回撤收窄至 {dd_from_peak*100:.1f}% → E 部分恢复"

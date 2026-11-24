@@ -1685,7 +1685,10 @@ def test_e2_pre_defensive_qty_persists_across_calls(tmp_path, monkeypatch):
     assert sum(h["qty"] for h in saved3["strategies"]["E_可转债双低"]["holds"]) == 30
     assert saved3["_control"]["e2_state"] == "normal"
     assert "e2_pre_defensive_qty" not in saved3["_control"]       # 恢复成功才清登记
-    assert any("恢复满仓" in m for m in msgs3)
+    # 2026-11-25：消息从「恢复满仓」改为「恢复至 N 张」——零股减半后整手买回
+    # 无法精确复原结构（实测 15/15/5/5），笼统报「满仓」属失实。断言改为匹配
+    # 新措辞，并额外确认总张数确实回到登记值。
+    assert any("恢复至" in m for m in msgs3), msgs3
 
 
 def test_e2_exit_buyback_lot_aligned_no_deadlock(tmp_path, monkeypatch):
