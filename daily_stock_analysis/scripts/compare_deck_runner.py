@@ -1850,8 +1850,12 @@ def risk_round(led: dict, px: dict, dry: bool) -> list[dict]:
     triggered = (micro and med <= -4.0) or idx_pct <= -3.0 or limit_dn >= 50
     # 熔断动作/状态迁移只在可交易时段生效（仿 e2_gate）：15:10 后 catch-up 窗口 _TRADING_OK=False，
     # 卖单会被内核拒绝；若状态照迁移将出现"已减仓/已清仓"假记录与失实消息。非交易时段只记录。
+    # 2026-11-24 修：原用 exchange_now()+_fills_open()，但收盘后行情戳停在 15:00:00，
+    # _fills_open(15:00:00) 返回 True 而 _TRADING_OK 已是 False（15:10 后 catch-up 窗），
+    # 两者不一致 → 熔断走「执行」分支、apply_orders 全拒，却仍记「已减仓」假记录。
+    # 统一走 _session_fills_ok()：它同时看 _TRADING_OK 与启动时捕获的会话时间。
     now = exchange_now()
-    tradable = bool(now) and _fills_open(now)
+    tradable = _session_fills_ok()
     if triggered:
         cause = ("跌停家数 " + str(limit_dn)) if limit_dn >= 50 else (f"微盘中位数 {med}%" if med <= -4.0 else f"国证2000 {idx_pct}%")
         trigger_key = EX_DATE.isoformat()  # 观察期"再触"按日判定: 同日行情微变（med/idx 抖动）不构成新事件
