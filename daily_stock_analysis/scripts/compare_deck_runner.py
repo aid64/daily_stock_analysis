@@ -1367,29 +1367,30 @@ def _is_month_first_trading_day() -> bool:
 
 
 def _lot_size(symbol: str) -> int:
-    """申报单位：转债 10 张/手；债券 ETF 10 份/手；股票与股票 ETF 100 股/手。
+    """申报单位：转债 10 张/手；其余（含债券 ETF）100 份/手。
 
-    债券 ETF 的 10 份申报单位来自 quant 引擎配置（etf_mwu.yaml / etf_mwu_cb_monthly.yaml
-    的 defensive_lot_size: 10）——引擎按 10 份生成防御目标，执行侧必须同口径，否则
-    引擎说「进防御」而执行侧算出一手 1.4 万元 > 单槽本金，防御腿会永久空仓。
-    paper_execution 的 ETF 默认 lot=100 只适合股票 ETF；债券 ETF 的放宽在
-    _deck_asset_policies() 里按调用传入，不改全局默认。
+    2026-11-26 回滚：11-22 曾把 511010.SH / 511260.SH 放宽到 10 份，理由是
+    quant 的 defensive_lot_size: 10。但交易所规则是 ETF 最小 100 份/手，
+    文档 §2.3 在 2026-10-22 已把 runner 从 10 改回 100 并明确记载：
+    「511010 约 ¥14,000/手，G/H 的防御腿可能只能留在现金，这是现实约束，
+    不是缺陷」。11-22 的改动推翻了这个结论，会让执行侧按 10 份下单，
+    与真实交易所申报单位不符。已回滚为统一 100，恢复 10-22 的口径。
     """
     try:
         from src.core.paper_execution import AssetClass
         from src.services import deck_registry
         if deck_registry.classify_symbol(symbol) == AssetClass.CB:
             return 10
-        if symbol in _BOND_ETF_SYMBOLS:
-            return _BOND_ETF_LOT
     except Exception:
         pass
     return 100
 
 
-# 债券 ETF：交易所申报单位 10 份，与 quant 引擎 defensive_lot_size 一致。
-_BOND_ETF_LOT = 10
-_BOND_ETF_SYMBOLS = frozenset({"511010.SH", "511260.SH"})
+# 2026-11-26：_BOND_ETF_LOT / _BOND_ETF_SYMBOLS 已废弃。
+# 债券 ETF 与股票 ETF 同为 100 份/手（文档 §2.3），不再需要按标的放宽。
+# 保留 _deck_asset_policies 函数本身（execution 接口需要），但它现在返回默认策略。
+_BOND_ETF_LOT = 100
+_BOND_ETF_SYMBOLS = frozenset()  # 空集：不再对任何标的放宽
 
 
 def _deck_asset_policies():

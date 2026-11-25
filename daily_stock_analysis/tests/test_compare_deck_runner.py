@@ -389,23 +389,25 @@ def test_build_close_summary_flat_when_no_actions(monkeypatch):
 
 # ---------------------------------------------------------------- mwu_target_orders
 def test_mwu_target_orders_lot_sizes_and_diff():
-    # 511010 债券 ETF 按交易所 10 份/手（与 quant 引擎 defensive_lot_size 同口径），其余 100 股
+    # 511010 债券 ETF 与股票 ETF 同为 100 份/手（交易所规则，文档 §2.3）；转债 10 张/手
     target = {"511010.SH": 0.66, "512480.SH": 0.34}
     prices = {"511010.SH": 140.0, "512480.SH": 1.0}
     sells, buys = mod.mwu_target_orders(target, {}, prices, capital=50000)
-    # 0.66*50000=33000 / (140*10) → 23手=230份; 0.34*50000=17000 / 100 → 17000股
-    assert {"symbol": "511010.SH", "qty": 230, "price": 140.0} in buys
+    # 0.66*50000=33000 / (140*100) → 2手=200份（余 5000 不够一手）; 0.34*50000=17000 / 100 → 17000股
+    assert {"symbol": "511010.SH", "qty": 200, "price": 140.0} in buys
     assert {"symbol": "512480.SH", "qty": 17000, "price": 1.0} in buys
     assert sells == []
 
 
 def test_mwu_target_orders_partial_trim_and_exit():
-    # 部分加仓按整手向下取整（债券 ETF 10 份/手）；目标剔除全卖（卖出允许零股）
+    # 部分加仓按整手向下取整（债券 ETF 100 份/手）；目标剔除全卖（卖出允许零股）
     target = {"511010.SH": 0.66}
     prices = {"511010.SH": 140.0, "512480.SH": 1.0}
     sells, buys = mod.mwu_target_orders(target, {"511010.SH": 80, "512480.SH": 1000},
                                         prices, capital=50000)
-    assert {"symbol": "511010.SH", "qty": 150, "price": 140.0} in buys  # 80→230（整手）
+    # 目标 0.66*50000/14000 = 2 手 = 200 份；现有 80 份，差额 120 份按整手向下取整
+    # → 买 100 份（文档 §2.3：mwu_target_orders 的买入差额按整手向下取整）
+    assert {"symbol": "511010.SH", "qty": 100, "price": 140.0} in buys
     assert {"symbol": "512480.SH", "qty": 1000, "price": 1.0} in sells  # 剔除
     assert not any(o["symbol"] == "511010.SH" for o in sells)
 
@@ -1959,8 +1961,12 @@ def test_mwu_rebalance_prefetches_target_quotes_and_sizes_on_equity(monkeypatch)
     assert "调仓→" in msgs[0]
 
 
-def test_mwu_rebalance_bond_etf_affordable_at_ten_lot(monkeypatch):
-    """债券 ETF 按 10 份/手后，权重 90% 能买进整手，不再被判「不足一手」。"""
+def test_mwu_rebalance_bond_etf_reports_unaffordable_at_hundred_lot(monkeypatch):
+    """债券 ETF 按 100 份/手（交易所规则），权重 90% 仍买不起一手 → 据实报「不足一手」。
+
+    2026-11-26 回滚：11-22 曾把 511010 放宽到 10 份并改本测试为「能买进 70 份」，
+    但交易所规则是 100 份/手，文档 §2.3 在 10-22 已记载「¥12,411 买不起一手是
+    现实约束」。本测试恢复为断言「如实报告不可执行」。"""
     from types import SimpleNamespace
 
     slot = {"holds": [], "cash": 12411.0, "equity": 12411.0}
@@ -1977,10 +1983,10 @@ def test_mwu_rebalance_bond_etf_affordable_at_ten_lot(monkeypatch):
 
     msgs = mod.mwu_rebalance(led, {}, dry=False, fills_ok=True)
 
-    assert "不足一手" not in msgs[0]
-    assert [h["symbol"] for h in slot["holds"]] == ["511010.SH", "512010.SH"]
-    qty = [h["qty"] for h in slot["holds"] if h["symbol"] == "511010.SH"][0]
-    assert qty == 70
+    assert "不足一手" in msgs[0], msgs[0]
+    # 512010（0.1*12411=1241 元，单价 0.5，一手 50 元）仍能买，511010 买不起
+    syms = [h["symbol"] for h in slot["holds"]]
+    assert "511010.SH" not in syms, syms
 
 
 def test_mwu_rebalance_reports_unaffordable_target_as_cash(monkeypatch):
