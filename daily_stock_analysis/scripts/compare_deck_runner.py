@@ -1590,6 +1590,23 @@ def cb_rebalance(led: dict, px: dict, dry: bool) -> list[dict]:
         # 盈亏后仍按初始本金配比会系统性偏离目标权重
         want = cb_target_lots(targets, px, e2_defensive=(ctrl.get("e2_state") == "defensive"),
                               capital=max(slot_equity(slot, px), 1.0))
+        # 2026-11-25 修：目标被整手过滤后只剩零星几只时，下面的 diff 会把其余
+        # 持仓全部卖出——那是清仓而非调仓。实测 12-01 预演：E2 防御态下每只只
+        # 分到 1179.56 元，而转债一手 1140~1280 元，5 只目标里只有 113058
+        # (114.394) 够一手，于是 4 只各 5 张全被卖出、只买回 1 只。
+        # 保护：目标只数不足原计划一半（且原计划 ≥3 只）时，不执行调仓，
+        # 保持现仓并显式说明原因——让位现金是「没有目标」，不是「买不起」。
+        _n_tgt = len(targets)
+        _n_want = len(want)
+        if _n_tgt >= 3 and _n_want * 2 < _n_tgt:
+            log.error(
+                "E 月度调仓: 目标 %d 只中仅 %d 只够整手（capital=%.2f, e2_defensive=%s），"
+                "本轮不调仓以免清仓大半；请评估 min_candidates 或单只预算",
+                _n_tgt, _n_want, slot_equity(slot, px), ctrl.get("e2_state") == "defensive",
+            )
+            slot["note"] = (f"月度调仓 {EX_DATE} 跳过: 目标{_n_tgt}只仅{_n_want}只够整手"
+                            f"（{slot_equity(slot, px):.0f}元/{_n_tgt}只 买不起一手）")
+            return [f"【顺延】E_可转债双低 目标{_n_tgt}只仅{_n_want}只够整手, 本轮不调仓(避免清仓大半)"]
         price_of = {sym: px.get(sym, {}).get("price") for sym in want}
         sells = [{"symbol": h["symbol"], "qty": h["qty"] - want.get(h["symbol"], 0),
                   "price": px.get(h["symbol"], {}).get("price") or h.get("price", 0)}
