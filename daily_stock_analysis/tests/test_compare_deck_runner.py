@@ -2630,3 +2630,38 @@ def test_cb_rebalance_guard_triggers_when_few_affordable():
     assert _guard(5, 3) is False    # 多数够 → 放行
     assert _guard(3, 1) is True     # 3 只仅 1 只 → 保护
     assert _guard(2, 1) is False    # 2 只豁免
+
+
+def test_cb_target_lots_defensive_never_exceeds_normal():
+    """防御态敞口必须 <= 正常态：正常态买不起时防御态也不得硬买。
+
+    2026-11-26 实测反例：旧式 max(1, normal//2) 在 capital=1000 时给出
+    正常态 0 张、防御态 50 张，敞口 604.8%——防御反而放大敞口。
+    正确语义是 min(normal, max(1, normal//2))，且 normal==0 时给 0。
+    """
+    targets = {
+        "113056.SH": {"weight": 0.2, "t1_close": 119.071},
+        "113058.SH": {"weight": 0.2, "t1_close": 114.394},
+        "113062.SH": {"weight": 0.2, "t1_close": 121.965},
+        "113631.SH": {"weight": 0.2, "t1_close": 121.357},
+        "113681.SH": {"weight": 0.2, "t1_close": 127.989},
+    }
+    px = {s: {"price": v["t1_close"]} for s, v in targets.items()}
+    for cap in [1000, 2000, 3000, 5000, 8000, 12000, 20000, 40000]:
+        n = mod.cb_target_lots(targets, px, e2_defensive=False, capital=cap)
+        d = mod.cb_target_lots(targets, px, e2_defensive=True, capital=cap)
+        n_exp = sum(n[s] * px[s]["price"] for s in n)
+        d_exp = sum(d[s] * px[s]["price"] for s in d)
+        assert d_exp <= n_exp + 0.01, f"cap={cap}: 防御 {d_exp:.0f} > 正常 {n_exp:.0f}"
+        assert d_exp <= cap * 1.01, f"cap={cap}: 防御敞口 {d_exp:.0f} 超过本金"
+
+
+def test_cb_target_lots_defensive_zero_when_normal_zero():
+    """正常态一手都买不起时，防御态必须也是 0（不得硬买 1 手）。"""
+    targets = {"113056.SH": {"weight": 0.2, "t1_close": 119.071}}
+    px = {"113056.SH": {"price": 119.071}}
+    # capital=1000, 权重 0.2 → 200 元，一手 1190.71 元，买不起
+    n = mod.cb_target_lots(targets, px, e2_defensive=False, capital=1000)
+    d = mod.cb_target_lots(targets, px, e2_defensive=True, capital=1000)
+    assert n == {}, n
+    assert d == {}, d

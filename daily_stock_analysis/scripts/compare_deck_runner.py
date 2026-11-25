@@ -1524,7 +1524,11 @@ def cb_target_lots(targets: dict, px: dict, e2_defensive: bool, capital: float =
         one_lot_cost = price * 10
         if e2_defensive:
             normal_lots = int(weight * capital // one_lot_cost)
-            lots = max(1, normal_lots // 2) * 10
+            # 2026-11-26 修：max(1, ...) 会让「正常态买不起」的标的在防御态硬买 1 手。
+            # 实测 capital=1000 时正常态 0 张、防御态 50 张，敞口 604.8%——防御反而
+            # 放大敞口。正确语义：防御态只能「不超过正常态的一半」，且绝不超过
+            # 正常态本身；正常态为 0 时防御态也必须是 0。
+            lots = min(normal_lots, max(1, normal_lots // 2)) * 10 if normal_lots > 0 else 0
         else:
             lots = int(weight * capital // one_lot_cost) * 10
         if lots > 0:
