@@ -546,6 +546,46 @@ def main() -> int:
     except Exception as _exc:  # noqa: BLE001
         check("费用一致性", "WARN", f"判定失败: {_exc!r:.80}")
 
+    # 数据源健康：今天多源链是否还有冗余。2026-11-25 实测 akshare_tencent /
+    # akshare_sina / efinance 三个源全天熔断（跳过 145 次），只剩 tickflow +
+    # tushare；29 项检查里此前没有一项会注意到这件事。三项判据：
+    #   ① 成功取价 0 次 → 完全断供（收盘必然顺延，marks 断档）；
+    #   ② 成功来源只有 1 个 → 单点依赖，再挂一个就断供；
+    #   ③ 熔断跳过 > 成功次数×3 → 多数源不可用，只是被剩下的一两个扛住。
+    try:
+        _today = datetime.now().strftime("%Y-%m-%d")
+        _ok_n = 0
+        _cb_n = 0
+        _srcs: dict[str, int] = {}
+        _lines = TASK_LOG.read_text(encoding="utf-8", errors="replace").splitlines()
+        for _ln in _lines:
+            if _today not in _ln:
+                continue
+            _m = re.search(r"成功获取 \(来源: ([a-z_]+)\)", _ln)
+            if _m:
+                _ok_n += 1
+                _srcs[_m.group(1)] = _srcs.get(_m.group(1), 0) + 1
+                continue
+            if "处于熔断状态，跳过" in _ln:
+                _cb_n += 1
+        _src_desc = ", ".join(f"{k}:{v}" for k, v in sorted(_srcs.items(), key=lambda x: -x[1]))
+        if _ok_n == 0 and _cb_n == 0:
+            check("数据源健康", "PASS", "今日无取价记录（可能休市或未开轮）")
+        elif _ok_n == 0:
+            check("数据源健康", "WARN",
+                  f"今日取价 0 次、熔断跳过 {_cb_n} 次：所有行情源均不可用，收盘会整轮顺延")
+        elif len(_srcs) <= 1:
+            check("数据源健康", "WARN",
+                  f"今日取价全部来自单一源（{_src_desc}），熔断跳过 {_cb_n} 次：再挂一个即断供")
+        elif _cb_n > _ok_n * 3:
+            check("数据源健康", "WARN",
+                  f"熔断跳过 {_cb_n} 次远超成功 {_ok_n} 次，实际只有 {_src_desc} 在支撑")
+        else:
+            check("数据源健康", "PASS",
+                  f"取价 {_ok_n} 次来自 {len(_srcs)} 个源（{_src_desc}），熔断跳过 {_cb_n} 次")
+    except Exception as _exc:  # noqa: BLE001
+        check("数据源健康", "WARN", f"判定失败: {_exc!r:.80}")
+
     # 2. 执行日志: 配对 start/exit；最后一轮无 exit 显式 WARN
     # （旧实现取最后一条事件, 遇 start 会 IndexError, 或拿更早的 exit 误判）。
     recent = {"intraday": {"start": None, "exit": None},

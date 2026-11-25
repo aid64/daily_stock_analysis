@@ -505,3 +505,38 @@ def test_audit_passes_fee_check_when_consistent(monkeypatch, tmp_path):
                                f"{_today()}T09:00:00 intraday start\n{_today()}T09:00:01 intraday exit=0\n")
     assert _row(rows, "费用一致性")["status"] == "PASS"
     assert rc == 0
+
+
+def test_audit_warns_single_source_dependency(monkeypatch, tmp_path):
+    """数据源健康：今日取价全部来自单一源 → WARN。
+
+    2026-11-25 实测 akshare_tencent / akshare_sina / efinance 三源全天熔断，
+    只剩 tickflow + tushare；29 项检查里此前没有一项会注意到。
+    """
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    led = _ledger([_today()])
+    log_text = (
+        f"{_today()}T09:00:00 intraday start\n"
+        f"{_today()}T09:00:01 intraday exit=0\n"
+        f"{_today()} 09:00:02 INFO [实时行情] 113062 成功获取 (来源: tickflow)\n"
+        f"{_today()} 09:00:03 INFO [实时行情] 113631 成功获取 (来源: tickflow)\n"
+    )
+    rc, out, rows = _run_audit(monkeypatch, tmp_path, led, log_text)
+    row = _row(rows, "数据源健康")
+    assert row["status"] == "WARN"
+    assert "单一源" in row["detail"] or "tickflow" in row["detail"]
+    assert rc == 0
+
+
+def test_audit_passes_when_sources_healthy(monkeypatch, tmp_path):
+    """多源均衡时不告警。"""
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    led = _ledger([_today()])
+    lines = [f"{_today()}T09:00:00 intraday start", f"{_today()}T09:00:01 intraday exit=0"]
+    for i, src in enumerate(["tickflow"] * 20 + ["tushare"] * 10 + ["efinance"] * 10):
+        lines.append(f"{_today()} 09:00:{i:02d} INFO [实时行情] x 成功获取 (来源: {src})")
+    lines.append(f"{_today()} 09:01:00 INFO [熔断] 数据源 akshare_sina 处于熔断状态，跳过")
+    rc, out, rows = _run_audit(monkeypatch, tmp_path, led, "\n".join(lines) + "\n")
+    row = _row(rows, "数据源健康")
+    assert row["status"] == "PASS", row
+    assert rc == 0
