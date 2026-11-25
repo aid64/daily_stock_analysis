@@ -2578,13 +2578,13 @@ def test_e2_enter_defensive_outside_window_is_parked_not_dropped(monkeypatch):
     assert any("已挂起" in m for m in msgs)
 
 
-def test_cb_rebalance_skips_when_few_targets_affordable():
-    """目标只数因整手过滤大幅缩水时不得调仓——否则等于清仓大半。
+def test_cb_target_lots_defensive_keeps_one_lot_each():
+    """防御态下每只至少保 1 手，而不是被整手取整全部归零。
 
-    2026-11-25 实测：E2 防御态下每只分到 1179.56 元，而转债一手 1140~1280 元，
-    5 只目标里只有 113058(114.394) 够一手。若无保护，diff 会把其余 4 只各 5 张
-    全部卖出、只买回 1 只。本测试直接验证保护判据与 cb_target_lots 的交互，
-    不依赖文件系统（cb_rebalance 的计划读取路径难以在 tmp_path 下重建）。
+    2026-11-25 实测：E 槽 equity 11795.61、每只分 1179.56 元，而一手 1140~1280
+    元。旧式直接 int(w*capital*0.5 // (p*10))*10 会让 5 只里 4 只归零（只剩
+    113058），diff 随即把它们全部卖出，敞口从满仓掉到 9.7%。改为 max(1,
+    normal//2) 后 5 只各 1 手，敞口 51.3%。
     """
     targets = {
         "113056.SH": {"weight": 0.2, "t1_close": 119.071},
@@ -2594,16 +2594,42 @@ def test_cb_rebalance_skips_when_few_targets_affordable():
         "113681.SH": {"weight": 0.2, "t1_close": 127.989},
     }
     px = {s: {"price": v["t1_close"]} for s, v in targets.items()}
-    # 防御态、真实 E 槽 equity → 只有 1 只够整手
-    want_def = mod.cb_target_lots(targets, px, e2_defensive=True, capital=11795.61)
-    assert len(want_def) == 1 and "113058.SH" in want_def, want_def
-    # 正常态全部够
-    want_norm = mod.cb_target_lots(targets, px, e2_defensive=False, capital=11795.61)
-    assert len(want_norm) == 5, want_norm
-    # 保护判据：targets>=3 且 want*2 < targets 时跳过
+    cap = 11795.61
+    want = mod.cb_target_lots(targets, px, e2_defensive=True, capital=cap)
+    # 5 只全部保 1 手（而不是只剩单价最低那只）
+    assert len(want) == 5, want
+    assert all(q == 10 for q in want.values()), want
+    exposure = sum(want[s] * px[s]["price"] for s in want)
+    pct = exposure / cap * 100
+    # 敞口应在半仓附近（不是 9.7% 的过度削减）
+    assert 45 <= pct <= 60, f"敞口 {pct:.1f}% 不在 45~60% 区间"
+
+
+def test_cb_target_lots_normal_state_uses_full_weight():
+    """正常态不受「至少 1 手」影响，仍按权重整手取整。"""
+    targets = {
+        "113056.SH": {"weight": 0.2, "t1_close": 119.071},
+        "113058.SH": {"weight": 0.2, "t1_close": 114.394},
+    }
+    px = {s: {"price": v["t1_close"]} for s, v in targets.items()}
+    cap = 11795.61
+    want = mod.cb_target_lots(targets, px, e2_defensive=False, capital=cap)
+    assert len(want) == 2, want
+    # 0.2*11795.61 = 2359.12; 113056 一手 1190.71 → 1 手; 113058 一手 1143.94 → 2 手
+    assert want["113056.SH"] == 10, want
+    assert want["113058.SH"] == 20, want
+
+
+def test_cb_rebalance_guard_triggers_when_few_affordable():
+    """保护判据：targets>=3 且 want*2 < targets 时跳过调仓。
+
+    本测试只验证判据本身（cb_rebalance 的计划读取路径难以在 tmp_path 下重建），
+    端到端行为由 runner 的日志与 note 覆盖。
+    """
     def _guard(n_tgt, n_want):
         return n_tgt >= 3 and n_want * 2 < n_tgt
-    assert _guard(len(targets), len(want_def)) is True      # 5 只仅 1 只 → 保护
-    assert _guard(len(targets), len(want_norm)) is False    # 5 只全够 → 放行
-    assert _guard(3, 1) is True                             # 3 只仅 1 只 → 保护
-    assert _guard(2, 1) is False                            # 2 只豁免（不足 3 只）
+    assert _guard(5, 1) is True     # 5 只仅 1 只够 → 保护
+    assert _guard(5, 2) is True     # 半数 → 保护
+    assert _guard(5, 3) is False    # 多数够 → 放行
+    assert _guard(3, 1) is True     # 3 只仅 1 只 → 保护
+    assert _guard(2, 1) is False    # 2 只豁免

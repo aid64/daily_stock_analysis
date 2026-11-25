@@ -1521,14 +1521,28 @@ def mwu_rebalance(led: dict, px: dict, dry: bool, slot_name: str = "G_MWU融合"
 
 
 def cb_target_lots(targets: dict, px: dict, e2_defensive: bool, capital: float = CAPITAL) -> dict[str, int]:
-    """纯函数: 引擎权重目标 → 整手张数(转债10张/手); e2_defensive 时目标×0.5(择时穿透月度调仓)。可测。"""
+    """纯函数: 引擎权重目标 → 整手张数(转债10张/手); e2_defensive 时目标×0.5(择时穿透月度调仓)。可测。
+
+    2026-11-25 修「防御态买不起一手」：旧式直接 int(w*capital*0.5 // (p*10))*10，
+    当 capital 小、单价高时每只都向下取整到 0。实测 E 槽 equity 11795.61、
+    每只分 1179.56 元，而一手 1140~1280 元 → 5 只里只有 113058 够一手，
+    其余 4 只归零，diff 会把它们全卖掉（敞口从满仓掉到 9.7%）。
+    E2 防御的意图是「降低敞口」，不是「放弃策略」；故防御态下每只至少保 1 手，
+    上限为正常态的一半（不足 1 手时取 1）。实测 5 只各 1 手 → 敞口 51.3%，
+    既保留了分散度，也确实把敞口从满仓压到半仓附近。
+    """
     want = {}
-    factor = 0.5 if e2_defensive else 1.0
     for sym, meta in targets.items():
         price = (px.get(sym, {}) or {}).get("price") or float(meta.get("t1_close") or 0)
         if not price:
             continue
-        lots = int(float(meta.get("weight", 0)) * capital * factor // (price * 10)) * 10
+        weight = float(meta.get("weight", 0))
+        one_lot_cost = price * 10
+        if e2_defensive:
+            normal_lots = int(weight * capital // one_lot_cost)
+            lots = max(1, normal_lots // 2) * 10
+        else:
+            lots = int(weight * capital // one_lot_cost) * 10
         if lots > 0:
             want[sym] = lots
     return want
