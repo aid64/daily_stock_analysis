@@ -16,18 +16,9 @@ sys.modules.setdefault("compare_deck_runner", mod)
 spec.loader.exec_module(mod)
 
 
-# ---------------------------------------------------------------- trade_fee
-def test_trade_fee_commission_floor():
-    # 350 元成交, 万0.845=0.03元 → 触发最低 5 元
-    assert mod.trade_fee(350, "BUY", is_stock=False) == 5.0
-    # 10 万元成交, 万0.845=8.45 元 > 5
-    assert mod.trade_fee(100000, "BUY", is_stock=False) == 8.45
-
-
-def test_trade_fee_stock_sell_adds_stamp():
-    base = mod.trade_fee(100000, "SELL", is_stock=True)
-    assert base == 8.45 + 50.0  # 佣金 + 0.05% 印花
-    assert mod.trade_fee(100000, "BUY", is_stock=True) == 8.45  # 买入无印花
+# 2026-11-25：runner 的 trade_fee 已删（生产路径 0 调用，费用统一由
+# src/core/paper_execution.trade_fee 按 AssetClass 计算，那边有完整测试）。
+# 原先针对它的两个测试一并移除，避免测一个不存在的函数。
 
 
 # ---------------------------------------------------------------- apply_orders

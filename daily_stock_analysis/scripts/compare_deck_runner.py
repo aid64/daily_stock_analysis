@@ -529,13 +529,6 @@ def slot_prices(led: dict, extra: list[str] | None = None) -> dict[str, dict]:
 
 
 # ---------------------------------------------------------------- 交易原语
-def trade_fee(notional: float, side: str, is_stock: bool) -> float:
-    fee = max(notional * COMM_RATE, COMM_MIN)
-    if side == "SELL" and is_stock:
-        fee += notional * STAMP_SELL
-    return round(fee, 2)
-
-
 _OLD_LOT_DAY = date(2000, 1, 1)  # 未知购入日的旧仓批次：视为非当日买入（可卖）
 
 
@@ -924,22 +917,12 @@ def pd_median(vals: list) -> float:
     return vals[mid] if n % 2 else (vals[mid - 1] + vals[mid]) / 2
 
 
-def e2_gate_decision(median: float, state: str) -> str:
-    """纯函数: 转债中位数+E2状态 → 动作。锚点插值阈值: ≥127(≈80%分位)减半, <118(≈65%)恢复。
-
-    锚点(120.87→68.3% 的实测族): 122.87@68.3%, 130.05@~85%(2026-09-30), 133.77@92.4%。
-    阈值属先验插值, 未回测校准——已知局限清单第 6 条。"""
-    if not median:
-        return "no_data"
-    if state != "defensive" and median >= 127.0:
-        return "enter_defensive"
-    if state == "defensive" and median < 118.0:
-        return "exit_defensive"
-    return "hold"
-
-
 def select_with_buffer(holds_syms: list, ranked_syms: list, buffer: int, slots: int):
-    """纯函数: 缓冲带选股——持仓排名未跌出 buffer 位则保留, 空位按排名补新。返回 (keep, new)。"""
+    """纯函数: 缓冲带选股——持仓排名未跌出 buffer 位则保留, 空位按排名补新。返回 (keep, new)。
+
+    2026-11-25 注：当前生产路径 0 调用（F 槽缓冲带在 2026-10-13 对账时已移除，见台账），
+    仅 2 个单元测试在用。保留而非删除，是因为「缓冲带」是后续可能恢复的策略语义，
+    删掉会让那段判据失去可执行的参照实现。若确认不再使用，连同 2 个测试一并删除。"""
     rank = {s: i + 1 for i, s in enumerate(ranked_syms)}
     keep = [s for s in holds_syms if rank.get(s, 10 ** 9) <= buffer][:slots]
     new = [s for s in ranked_syms if s not in keep][:max(slots - len(keep), 0)]
