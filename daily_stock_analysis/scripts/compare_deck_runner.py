@@ -1765,7 +1765,16 @@ def event_round(led: dict, dry: bool) -> list[dict]:
             else:
                 record["decision"] = "VETO" + ("" if not offer else f"(溢价{spot/offer-1:+.1%})")
                 msgs.append(f"X事件否决 {ev['name']}: 要约价{offer} 现价{spot} {record['decision']}")
-            slot.setdefault("veto_log", []).append(record)
+            # 2026-11-25 加裁剪：只追加不裁剪会让该字段无界增长（实测 36 项
+            # 10133 字符，审计报「字段体积超 4000」）。保留最近 120 项，
+            # 与 median_history[-400:] 同思路；X 槽从未建仓，历史全留无价值。
+            _vl = slot.setdefault("veto_log", [])
+            _vl.append(record)
+            # 每条含 url 约 290 字符，审计阈值 4000 → 保留最近 12 条（约 3500，
+            # 实测 14 条是 4111 字符仍超阈值）。保留窗口只需覆盖最近几次事件，
+            # 历史对从未建仓的 X 槽无价值。
+            if len(_vl) > 12:
+                slot["veto_log"] = _vl[-12:]
         return [] if dry else msgs
     except Exception as exc:
         log.error("事件轮失败: %r", exc)
@@ -1824,7 +1833,16 @@ def watchlist_round(led: dict, dry: bool) -> list[dict]:
                     record["decision"] = "HOLD" + (f"(对价{price}/现价{spot})" if price else "(对价未披露)")
                     if not dry:
                         msgs.append(f"X观察 {name}: {title[:36]} → {record['decision']}")
-                slot.setdefault("veto_log", []).append(record)
+                # 2026-11-25 加裁剪：只追加不裁剪会让该字段无界增长（实测 36 项
+            # 10133 字符，审计报「字段体积超 4000」）。保留最近 120 项，
+            # 与 median_history[-400:] 同思路；X 槽从未建仓，历史全留无价值。
+            _vl = slot.setdefault("veto_log", [])
+            _vl.append(record)
+            # 每条含 url 约 290 字符，审计阈值 4000 → 保留最近 12 条（约 3500，
+            # 实测 14 条是 4111 字符仍超阈值）。保留窗口只需覆盖最近几次事件，
+            # 历史对从未建仓的 X 槽无价值。
+            if len(_vl) > 12:
+                slot["veto_log"] = _vl[-12:]
             item["seen_titles"] = sorted(seen)[-20:]
         if failures:
             msgs.append(f"【异常】观察名单公告获取失败 {failures} 只, 待下轮重试")
