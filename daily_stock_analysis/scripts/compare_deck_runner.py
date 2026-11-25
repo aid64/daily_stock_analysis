@@ -1411,15 +1411,23 @@ def _deck_asset_policies():
 
 def mwu_target_orders(target: dict[str, float], cur: dict[str, int], prices: dict[str, float],
                       capital: float = CAPITAL) -> tuple[list[dict], list[dict]]:
-    """纯函数：MWU 权重目标 → 整手 sells/buys（转债 10 张/手，ETF/股票 100 份/手）。可测。"""
+    """纯函数：MWU 权重目标 → 整手 sells/buys（转债 10 张/手，ETF/股票 100 份/手）。可测。
+
+    2026-11-26 加防御性校验：权重之和 > 1 意味着目标敞口超过本金，正常路径不会
+    出现（MWUCore 的专家权重恒等于 1，三个专家的内部权重也都归一化到 1，已实测
+    50 轮极端更新后 sum 仍精确为 1.000000000000），但执行侧不该信任上游。
+    超 1 时按比例缩放，避免「上游某专家改动破坏归一化 → 静默超买」。
+    """
     sells: list[dict] = []
     buys: list[dict] = []
+    _w_sum = sum(max(float(v or 0), 0.0) for v in target.values())
+    _scale = (1.0 / _w_sum) if _w_sum > 1.0 else 1.0
     for sym, w in target.items():
         lot = _lot_size(sym)
         p = prices.get(sym) or 0
         if not p:
             continue
-        want = int(float(w) * capital // (p * lot)) * lot
+        want = int(float(w) * _scale * capital // (p * lot)) * lot
         have = cur.get(sym, 0)
         if want > have:
             qty = (want - have) // lot * lot   # 买入必须是整手；奇数旧仓向下取整
