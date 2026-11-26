@@ -248,8 +248,14 @@ def save_ledger(led: dict) -> None:
             json.dump(led, f, ensure_ascii=False, indent=2)
         os.replace(tmp, LEDGER)
     except BaseException:
-        if os.path.exists(tmp):
-            os.remove(tmp)
+        # 2026-11-26：清理临时文件本身可能抛 OSError（Windows 上文件仍被占用），
+        # 那会覆盖原始异常，把「写盘失败的真实原因」换成「清理失败的次要原因」。
+        # 清理失败不影响正确性：残留 .tmp 由后续 mkstemp 用新名字，不会混淆。
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError as _exc:
+            log.warning("临时文件清理失败(不影响原始异常): %r", _exc)
         raise
 
 

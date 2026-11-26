@@ -2895,3 +2895,30 @@ def test_main_returns_inner_code_even_if_lock_release_fails(tmp_path, monkeypatc
     monkeypatch.setattr("sys.argv", ["runner", "--mode", "intraday"])
 
     assert mod.main() == 0
+
+
+def test_save_ledger_does_not_mask_original_exception(tmp_path, monkeypatch):
+    """写盘失败时，临时文件清理失败不得覆盖原始异常。
+
+    原实现在 except BaseException 里直接 os.remove(tmp)；Windows 上文件仍被
+    占用时 remove 抛 OSError，会替换掉 json.dump 的真实失败原因，让排查失去线索。
+    """
+    import os as _os
+    led_path = tmp_path / "led.json"
+    monkeypatch.setattr(mod, "LEDGER", led_path)
+
+    class _Unserializable:
+        pass
+
+    def _deny(p):
+        raise PermissionError(5, "denied")
+    monkeypatch.setattr(_os, "remove", _deny)
+
+    led = {"_control": {}, "marks": [],
+           "strategies": {"A": {"equity": 1.0}, "B": {"equity": 1.0},
+                          "C": {"equity": 1.0}, "D": {"equity": 1.0}},
+           "bad": _Unserializable()}
+
+    # 原始异常是 TypeError（不可序列化），不是 PermissionError
+    with pytest.raises(TypeError):
+        mod.save_ledger(led)
