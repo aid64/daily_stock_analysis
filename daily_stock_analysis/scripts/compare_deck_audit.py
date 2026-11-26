@@ -631,6 +631,10 @@ def main() -> int:
         _now_min = int(_now_hm[0:2]) * 60 + int(_now_hm[3:5])
         _limit_intra = 25  # 盘中链执行上限实测
         _limit_close = 120  # 收盘链执行上限实测：任务 XML ExecutionTimeLimit=120 分钟
+        # 2026-11-26 加 open 链：原先只查 intraday/close，而当日卡死 10.5 小时的
+        # 正是 open 轮（09:31 start 到 20:02 才被下一轮顶掉），审计因此全程 PASS。
+        # DSA_Deck_Open 的 ExecutionTimeLimit=PT1H，留 10 分钟余量取 70。
+        _limit_open = 70
 
         def _chain(_kind):
             _ss = []
@@ -665,21 +669,25 @@ def main() -> int:
 
         _iss, _iee = _chain('intraday')
         _css, _cee = _chain('close')
+        _oss, _oee = _chain('open')
         _io, _ip = _pair(_iss, _iee, _limit_intra)
         _co, _cp = _pair(_css, _cee, _limit_close)
+        _oo, _op = _pair(_oss, _oee, _limit_open)
         _bad = ([('盘中 ' + _x) for _x in _io]
-                + [('收盘 ' + _x) for _x in _co])
+                + [('收盘 ' + _x) for _x in _co]
+                + [('开盘 ' + _x) for _x in _oo])
         _wait = ([('盘中 ' + _x) for _x in _ip]
-                 + [('收盘 ' + _x) for _x in _cp])
+                 + [('收盘 ' + _x) for _x in _cp]
+                 + [('开盘 ' + _x) for _x in _op])
         _tail = ''
         if _wait:
             _tail = '；执行上限内未结束: ' + ', '.join(_wait)
         if _bad:
             check('轮次完整性', 'WARN',
-                  '今日 盘中 %d 轮 / 收盘 %d 轮；其中 %d 轮无 exit 记录（疑似超时被强杀）: %s%s' % (len(_iss), len(_css), len(_bad), ', '.join(_bad), _tail))
+                  '今日 盘中 %d 轮 / 收盘 %d 轮 / 开盘 %d 轮；其中 %d 轮无 exit 记录（疑似超时被强杀）: %s%s' % (len(_iss), len(_css), len(_oss), len(_bad), ', '.join(_bad), _tail))
         else:
             check('轮次完整性', 'PASS',
-                  '今日 盘中 %d 轮 / 收盘 %d 轮均配对或在上限内%s' % (len(_iss), len(_css), _tail))
+                  '今日 盘中 %d 轮 / 收盘 %d 轮 / 开盘 %d 轮均配对或在上限内%s' % (len(_iss), len(_css), len(_oss), _tail))
     except Exception as exc:
         check('轮次完整性', 'WARN', '读取失败: ' + repr(exc)[:80])
 
