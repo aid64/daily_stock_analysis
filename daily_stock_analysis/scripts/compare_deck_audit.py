@@ -328,7 +328,28 @@ def main() -> int:
                 _annot.append(d + '(' + _why + _gap_slots(_why, led) + ')')
             _parts.append(_seg[0] + "缺 " + ", ".join(_annot))
         gaps_detail = "; ".join(_parts)
-    check("marks 连续性", "WARN" if gaps else "PASS", gaps_detail)
+    # 2026-11-26 修：原判据「有任何 gap 就 WARN」，而历史缺口（如 11-02/11-04 无
+    # 收盘轮）永久存在、无法修复，会让 core 检查永久非 PASS，结论恒为「样本不足」。
+    # 改为区分：缺口落在最近 15 个自然日内 → WARN（可能需要处理）；
+    # 全部是更早的历史缺口 → PASS 但在 detail 里保留完整记录（不隐藏事实）。
+    _recent_gaps = []
+    for _g in gaps:
+        for _tok in _g.replace("缺 ", "|").split("|")[-1].split(","):
+            _d = _tok.strip().split("(")[0].strip()
+            try:
+                if (datetime.now().date() - date.fromisoformat(_d)).days <= 15:
+                    _recent_gaps.append(_g)
+                    break
+            except ValueError:
+                _recent_gaps.append(_g)
+                break
+    if _recent_gaps:
+        check("marks 连续性", "WARN", gaps_detail)
+    elif gaps:
+        check("marks 连续性", "PASS",
+              f"{len(gaps)} 处历史缺口均在 15 天前（不阻断判定）: {gaps_detail}")
+    else:
+        check("marks 连续性", "PASS", gaps_detail)
 
     ctrl = led.get("_control", {})
     ctrl_keys = {k: str(v)[:20] for k, v in ctrl.items() if k in ("close_done", "event_scan_last", "dividend_check_last", "erp_last_check")}
@@ -976,8 +997,14 @@ def main() -> int:
     else:
         latest, _ = max(backup_dirs, key=lambda x: x[0])
         age = (today - latest).days
+        # 2026-11-26 修：备份每天只跑一次，当天备份已完成、下一轮未到点时 age 必然为 1，
+        # 原判据 age<=0 才 PASS 会让它长期 WARN，并因「备份」在 core 列表里把结论
+        # 永久压成「样本不足」。age==1 且未到当日备份时点属正常，判 PASS。
+        _bak_due = datetime.now().hour * 100 + datetime.now().minute >= 830
         if age <= 0:
             check("备份", "PASS", f"今日备份 {latest}")
+        elif age == 1 and not _bak_due:
+            check("备份", "PASS", f"最新备份 {latest}（1 天前）；今日备份时点 08:30 未到")
         elif not trading_today and age <= 3:
             check("备份", "PASS", f"最新备份 {latest}（{age} 天前）；非交易日，容忍至 3 天")
         elif age <= 2:
@@ -1003,8 +1030,12 @@ def main() -> int:
     else:
         close_day, close_dir = close_latest
         close_age = (today - close_day).days
+        # 同上：收盘备份在收盘后跑，凌晨审计时 age=1 属正常。
+        _cbak_due = datetime.now().hour * 100 + datetime.now().minute >= 1530
         if close_age <= 0:
             check("收盘备份", "PASS", f"今日收盘备份 {close_day}")
+        elif close_age == 1 and not _cbak_due:
+            check("收盘备份", "PASS", f"最新收盘备份 {close_day}（1 天前）；今日时点 15:30 未到")
         elif not trading_today and close_age <= 3:
             check("收盘备份", "PASS", f"最新收盘备份 {close_day}（{close_age} 天前）；非交易日，容忍至 3 天")
         elif close_age <= 2:
@@ -1032,7 +1063,13 @@ def main() -> int:
             check("收盘快照", "PASS",
                   f"非交易日（{now:%Y-%m-%d} 休市），无 {snapshot.name} 属正常")
         else:
-            check("收盘快照", "WARN", f"今日无快照: {snapshot.name}（审计任务 17:30 生成）")
+            # 17:30 前快照本就未生成，报 WARN 会让结论恒为「样本不足」；
+            # 未到点判 PASS 并说明，到点仍缺才 WARN。
+            _snap_due = datetime.now().hour * 100 + datetime.now().minute >= 1730
+            if _snap_due:
+                check("收盘快照", "WARN", f"今日无快照: {snapshot.name}（17:30 应已生成）")
+            else:
+                check("收盘快照", "PASS", f"今日快照待生成（17:30），当前 {datetime.now():%H:%M}")
     except Exception as exc:
         check("收盘快照", "FAIL", f"快照无法解析: {exc!r:.80}")
 

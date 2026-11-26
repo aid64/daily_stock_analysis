@@ -238,7 +238,12 @@ def test_audit_warns_missing_backup_and_snapshot(monkeypatch, tmp_path):
                                backup=False, snapshot=False, close_backup=False)
     assert _row(rows, "备份")["status"] == "WARN"
     assert _row(rows, "收盘备份")["status"] == "WARN"
-    assert _row(rows, "收盘快照")["status"] == "WARN"
+    # 2026-11-26：收盘快照在 17:30 才由审计任务生成，未到点属「时间未到」而非
+    # 「证据缺失」，审计改为 PASS 并说明；到点仍缺才 WARN。测试按当前时刻断言，
+    # 保留「到点缺失必须 WARN」这一核心意图。
+    from datetime import datetime as _dt
+    _snap_due = _dt.now().hour * 100 + _dt.now().minute >= 1730
+    assert _row(rows, "收盘快照")["status"] == ("WARN" if _snap_due else "PASS")
     assert "样本不足" in out
     assert "结论: 正常" not in out
     assert rc == 0
