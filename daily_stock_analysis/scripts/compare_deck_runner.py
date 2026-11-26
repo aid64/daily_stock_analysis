@@ -30,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import pandas as pd
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -127,11 +128,22 @@ def acquire_lock() -> bool:
             log.warning("锁龄超过 6h 且属主 pid=%s 仍存活, 视为残留清除", pid)
         else:
             log.warning("锁属主 pid=%s 已退出, 视为残留清除", pid)
+        # 2026-11-26 修：原只捕获 FileNotFoundError，而 Windows 上锁文件被其他进程
+        # 短暂持有时 unlink 抛 PermissionError[WinError 5]，异常穿透 acquire_lock
+        # 直接让整轮崩溃（实测 20:02 的 open/close 双双 exit=1，当日未写 marks）。
+        # 删不掉就说明锁仍被占用，应保守返回 False（跳过本轮），而不是崩。
         try:
             _LOCK_PATH.unlink()
         except FileNotFoundError:
             pass
-        return acquire_lock()
+        except OSError as exc:
+            log.warning("残留锁清除失败(%s), 保守跳过本轮: %s", exc, _LOCK_PATH)
+            return False
+        try:
+            return acquire_lock()
+        except RecursionError:
+            log.warning("锁重试递归过深, 保守跳过本轮: %s", _LOCK_PATH)
+            return False
 
 
 def release_lock() -> None:
@@ -301,19 +313,34 @@ def ensure_prices(px: dict, symbols: list[str]) -> dict:
     missing = [s for s in symbols if not px.get(s, {}).get("price")]
     if not missing:
         return px
+    # 2026-11-26 加总时长预算：行情源全挂时，六源链对每只标的逐源重试会乘性放大。
+    # 实测 11-26 的 open 轮从 09:31 卡到 20:02（10.5 小时）才被下一轮顶掉，
+    # 当日没写 marks。Windows 计划任务的 ExecTimeLimit=PT1H 在网络 I/O 阻塞时
+    # 不生效，所以必须在代码里自己设上限。
+    # 预算取 min(90s, 5s×标的数)：单标的 5 秒足够六源链跑完一轮，90 秒封顶避免
+    # 大面积缺价时拖死整轮。超时后按「已取到的价」继续，缺价的标的照常被跳过。
+    _budget = min(90.0, 5.0 * max(len(missing), 1))
+    _t0 = time.time()
     cb = [s for s in missing if _is_cb_symbol(s)]
     other = [s for s in missing if s not in cb]
     if other:
-        for code, info in realtime_quotes(other).items():
-            if info.get("price"):
-                px[code] = info
+        if time.time() - _t0 > _budget:
+            log.warning("取价预算 %.0fs 已耗尽, 跳过六源链(%d 只缺价)", _budget, len(other))
+        else:
+            for code, info in realtime_quotes(other).items():
+                if info.get("price"):
+                    px[code] = info
         # 六源链仍缺价的标的统一走腾讯直连兜底（ETF/股票均适用）；
         # 原实现只补 ETF，股票在新槽首建仓时缺价会直接拒绝。
         still_missing = [s for s in other if not px.get(s, {}).get("price")]
-        if still_missing:
+        if still_missing and time.time() - _t0 <= _budget:
             _fill_tencent_prices(px, still_missing, source="tencent_direct")
-    if cb:
+        elif still_missing:
+            log.warning("取价预算耗尽, 跳过腾讯兜底(%d 只)", len(still_missing))
+    if cb and time.time() - _t0 <= _budget:
         _fill_cb_prices(px, cb)
+    elif cb:
+        log.warning("取价预算耗尽, 跳过转债直连(%d 只)", len(cb))
     return px
 
 
