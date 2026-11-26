@@ -409,15 +409,41 @@ def ensure_prices(px: dict, symbols: list[str]) -> dict:
     return px
 
 
+def _safe_float(v, default: float = 0.0) -> float:
+    """畸形值（None/空串/非数字）回退默认值，不抛异常。
+
+    2026-11-26：账本可能因手工编辑、旧版本字段或半途写入而出现 None/字符串。
+    实测 slot_equity/revalue 遇到 cash=None、holds=None、hold 缺 symbol、
+    qty=None 会分别抛 TypeError/AttributeError/KeyError，直接让整轮 exit=1。
+    2026-11-24 的 KeyError('C_沪深300持有') 事故就是同类（账本被写坏）。
+    估值函数应尽力算出一个数并标记异常，而不是崩掉整轮。
+    """
+    try:
+        if v is None:
+            return default
+        f = float(v)
+        return f if f == f else default   # NaN 过滤
+    except (TypeError, ValueError):
+        return default
+
+
 def slot_equity(slot: dict, px: dict) -> float:
     """调仓时点的当前权益（现金+持仓市值，缺价回退成本价）——定仓基数统一口径。"""
-    eq = float(slot.get("cash", 0.0))
-    for h in slot.get("holds", []):
-        if h.get("fixed_value"):
-            eq += float(h.get("notional", 0.0))
+    eq = _safe_float(slot.get("cash"), 0.0)
+    holds = slot.get("holds")
+    if not isinstance(holds, (list, tuple)):
+        holds = []
+    for h in holds:
+        if not isinstance(h, dict):
             continue
-        price = (px.get(h["symbol"]) or {}).get("price") or h.get("price", 0)
-        eq += float(h.get("qty", 0)) * float(price or 0)
+        if h.get("fixed_value"):
+            eq += _safe_float(h.get("notional"), 0.0)
+            continue
+        sym = h.get("symbol")
+        if not sym:
+            continue
+        price = (px.get(sym) or {}).get("price") or h.get("price", 0)
+        eq += _safe_float(h.get("qty"), 0.0) * _safe_float(price, 0.0)
     return eq
 
 
@@ -918,18 +944,26 @@ def revalue(slot: dict, px: dict) -> float:
     ``unvalued``；核心基准缺价时 ``run_close`` 会整轮顺延，不写 marks。
 
     fixed_value 行（逆回购等面值计价）按名义额计入，与执行内核口径一致。"""
-    eq = float(slot.get("cash", 0.0))
+    eq = _safe_float(slot.get("cash"), 0.0)
     unvalued: dict[str, str] = {}
-    for h in slot.get("holds", []):
-        if h.get("fixed_value"):
-            eq += h.get("notional", 0.0)
+    _holds = slot.get("holds")
+    if not isinstance(_holds, (list, tuple)):
+        _holds = []
+    for h in _holds:
+        if not isinstance(h, dict):
             continue
-        p = (px.get(h["symbol"]) or {}).get("price")
+        if h.get("fixed_value"):
+            eq += _safe_float(h.get("notional"), 0.0)
+            continue
+        sym = h.get("symbol")
+        if not sym:
+            continue
+        p = (px.get(sym) or {}).get("price")
         if not p:
-            unvalued[h["symbol"]] = "missing"
+            unvalued[sym] = "missing"
             p = h.get("price")
         if p:
-            eq += h["qty"] * float(p)
+            eq += _safe_float(h.get("qty"), 0.0) * _safe_float(p, 0.0)
     slot["equity"] = round(eq, 2)
     slot["valuation_status"] = {"fully_valued": not unvalued, "unvalued": unvalued}
     return slot["equity"]

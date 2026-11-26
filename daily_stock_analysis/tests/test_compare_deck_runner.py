@@ -2976,3 +2976,50 @@ def test_audit_uses_persisted_key_count(tmp_path, monkeypatch):
     _keys = max(_keys, int(_cnt_map.get("A") or 0))
     assert _keys == 100
     assert led["strategies"]["A"]["fees_paid"] < _keys * 5.0
+
+
+def test_slot_equity_holds_none():
+    assert mod.slot_equity({"cash": 100.0, "holds": None}, {}) == 100.0
+
+
+def test_slot_equity_holds_not_list():
+    assert mod.slot_equity({"cash": 100.0, "holds": {"a": 1}}, {}) == 100.0
+
+
+def test_slot_equity_cash_string():
+    assert mod.slot_equity({"cash": "abc", "holds": []}, {}) == 0.0
+
+
+def test_slot_equity_cash_none():
+    assert mod.slot_equity({"cash": None, "holds": []}, {}) == 0.0
+
+
+def test_slot_equity_qty_string_ok():
+    slot = {"cash": 0.0, "holds": [{"symbol": "X", "qty": "10", "price": "5"}]}
+    assert mod.slot_equity(slot, {}) == 50.0
+
+
+def test_slot_equity_missing_symbol_skipped():
+    slot = {"cash": 10.0, "holds": [{"qty": 10, "price": 5.0}]}
+    assert mod.slot_equity(slot, {}) == 10.0
+
+
+def test_revalue_holds_none():
+    slot = {"cash": 100.0, "holds": None}
+    assert mod.revalue(slot, {}) == 100.0
+
+
+def test_revalue_missing_symbol_skipped():
+    slot = {"cash": 0.0, "holds": [{"qty": 10}]}
+    assert mod.revalue(slot, {}) == 0.0
+
+
+def test_revalue_qty_none():
+    slot = {"cash": 0.0, "holds": [{"symbol": "X", "qty": None, "price": 5.0}]}
+    assert mod.revalue(slot, {}) == 0.0
+
+
+def test_safe_float_nan_returns_default():
+    assert mod._safe_float(float("nan"), 7.0) == 7.0
+    assert mod._safe_float("x", 3.0) == 3.0
+    assert mod._safe_float(None, 4.0) == 4.0
