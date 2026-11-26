@@ -1859,6 +1859,13 @@ def watchlist_round(led: dict, dry: bool) -> list[dict]:
                 title = a["title"]
                 if a["art_code"] in seen or title in seen or not title:
                     continue
+                # 2026-11-26 内层也要查预算：单只标的的 8 条公告各需 realtime_quotes
+                # (20s) + _fetch_content(4页×15s=60s)，最坏 8×80=640s≈10.7 分钟，
+                # 占 DSA_Deck_Intraday 25 分钟限额的 43%。外层预算只在标的之间检查，
+                # 拦不住单只内部的开销。
+                if time.time() - _wl_t0 > _wl_budget:
+                    _wl_skipped += 1
+                    break
                 if not any(k in title for k in WATCH_TRIGGER):
                     continue
                 seen.add(a["art_code"]); seen.add(title)
