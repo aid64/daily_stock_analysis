@@ -210,6 +210,24 @@ def save_ledger(led: dict) -> None:
             for _d in _drop:
                 _acts.pop(_d, None)
             log.info("台账裁剪 _actions: 移除 %d 天（保留最近 %d 天）", len(_drop), _keep_actions)
+        # 2026-11-26 _executed_keys 同样只增不减：键含 trading_day，跨天不可能冲突，
+        # 幂等只需要当天。但审计的「费用一致性」用「累计键数 × 5」对比 fees_paid，
+        # 直接裁剪会让键数变少、判据变松，失去检出力。
+        # 故先把累计键数折入 _control.executed_key_count（只增不减），审计优先读它。
+        _keep_key_days = 30   # 幂等只需当天；留 30 天容跨日补做与人工排查
+        _kc = _ctrl.setdefault("executed_key_count", {})
+        for _nm, _s in (led.get("strategies") or {}).items():
+            if not isinstance(_s, dict):
+                continue
+            _ek = _s.get("_executed_keys")
+            if not isinstance(_ek, dict) or not _ek:
+                continue
+            _total = sum(len(_v) for _v in _ek.values() if isinstance(_v, list))
+            if _total > int(_kc.get(_nm) or 0):
+                _kc[_nm] = _total
+            if len(_ek) > _keep_key_days:
+                for _d in sorted(_ek)[:-_keep_key_days]:
+                    _ek.pop(_d, None)
     except Exception as _exc:  # noqa: BLE001
         log.warning("台账裁剪失败(放行写入): %r", _exc)
     # 2026-11-24 加固：槽位数骤减视为损坏写，拒绝落盘。

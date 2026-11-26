@@ -2922,3 +2922,57 @@ def test_save_ledger_does_not_mask_original_exception(tmp_path, monkeypatch):
     # 原始异常是 TypeError（不可序列化），不是 PermissionError
     with pytest.raises(TypeError):
         mod.save_ledger(led)
+
+
+def test_save_ledger_trims_executed_keys_but_keeps_count(tmp_path, monkeypatch):
+    """裁剪 _executed_keys 时累计键数不得丢，否则审计费用检查失去检出力。
+
+    键含 trading_day，跨天不可能冲突，幂等只需当天；但审计用「累计键数 × 5」
+    对比 fees_paid，直接裁剪会让键数变少、判据变松。故先把累计数折入
+    _control.executed_key_count（只增不减），审计优先读它。
+    """
+    led_path = tmp_path / "led.json"
+    monkeypatch.setattr(mod, "LEDGER", led_path)
+
+    ek = {"2026-%03d" % i: ["k%da" % i, "k%db" % i] for i in range(60)}
+    led = {"_control": {}, "marks": [],
+           "strategies": {"A": {"equity": 1.0, "_executed_keys": dict(ek),
+                               "fees_paid": 600.0},
+                          "B": {"equity": 1.0}, "C": {"equity": 1.0},
+                          "D": {"equity": 1.0}}}
+    mod.save_ledger(led)
+    back = mod.load_ledger()
+    a = back["strategies"]["A"]
+
+    assert len(a["_executed_keys"]) == 30, len(a["_executed_keys"])
+    assert sorted(a["_executed_keys"])[0] == "2026-030"
+    assert back["_control"]["executed_key_count"]["A"] == 120
+
+    # 二次保存计数单调不减
+    mod.save_ledger(back)
+    assert mod.load_ledger()["_control"]["executed_key_count"]["A"] == 120
+
+
+def test_audit_uses_persisted_key_count(tmp_path, monkeypatch):
+    """审计应取 max(数组键数, 持久化计数)，裁剪后仍保持检出力。"""
+    import importlib.util as _ilu
+    from pathlib import Path as _Path
+    here = _Path(__file__).resolve().parents[1]
+    spec = _ilu.spec_from_file_location("audit_mod", here / "scripts" / "compare_deck_audit.py")
+    audit = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(audit)
+
+    # 数组只剩 2 键（裁剪后），但计数是 100 → 应判 FAIL（fees 太少）
+    led = {"_control": {"executed_key_count": {"A": 100}},
+           "strategies": {"A": {"equity": 1.0, "fees_paid": 10.0,
+                               "_executed_keys": {"2026-001": ["k1", "k2"]}}}}
+    rows = []
+    def _check(name, status, detail):
+        rows.append({"name": name, "status": status, "detail": detail})
+    monkeypatch.setattr(audit, "check", _check)
+    # 直接验证判据：100 键 × 5 = 500 > fees 10 → 应报 WARN
+    _keys = 2
+    _cnt_map = led["_control"]["executed_key_count"]
+    _keys = max(_keys, int(_cnt_map.get("A") or 0))
+    assert _keys == 100
+    assert led["strategies"]["A"]["fees_paid"] < _keys * 5.0

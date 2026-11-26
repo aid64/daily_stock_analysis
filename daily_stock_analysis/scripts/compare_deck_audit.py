@@ -525,6 +525,14 @@ def main() -> int:
                 for _d, _arr in _ek.items():
                     if isinstance(_arr, list):
                         _keys += len(_arr)
+            # 2026-11-26：runner 会把累计键数折入 _control.executed_key_count，
+            # 然后裁剪 _executed_keys 到最近 30 天。这里取两者较大值——计数只增
+            # 不减，裁剪后仍能保持检出力；老账本没有该字段时退回数数组。
+            try:
+                _cnt_map = (led.get("_control") or {}).get("executed_key_count") or {}
+                _keys = max(_keys, int(_cnt_map.get(_nm) or 0))
+            except (TypeError, ValueError, AttributeError):
+                pass
             if _keys <= 0:
                 continue
             _fee_n += 1
