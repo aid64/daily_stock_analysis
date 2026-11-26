@@ -2699,3 +2699,40 @@ def test_realtime_quotes_times_out_instead_of_hanging(monkeypatch):
     assert elapsed < 25, f"未超时: {elapsed:.1f}s"
     assert out["600000"]["source"] == "unavailable", out
     assert out["600001"]["source"] == "unavailable", out
+
+
+def test_watchlist_round_stops_after_budget(monkeypatch):
+    """观察名单核查超预算时停止遍历，且不改 last_checked（留待下轮）。
+
+    watchlist 每只串行取公告(15s)+行情(20~90s)；若增长到 50 项，最坏约 29
+    分钟，超过 DSA_Deck_Intraday 的 25 分钟限额。当前 watchlist 为 0 项，
+    属于潜在风险，用 300s 预算封顶。
+    """
+    import time as _time
+    calls = {"n": 0}
+
+    def _slow_fetch(code, size=8):
+        calls["n"] += 1
+        _time.sleep(0.05)
+        return []
+
+    monkeypatch.setattr(mod, "fetch_recent_announcements", _slow_fetch)
+    # 把预算压到极小，确保在头几只之后就触发
+    monkeypatch.setattr(mod, "time", type("T", (), {"time": staticmethod(lambda: 0.0)}))
+    monkeypatch.setattr(mod, "EX_DATE", date(2026, 11, 26))
+
+    wl = [{"code": "6000%02d" % i, "name": "S%d" % i} for i in range(30)]
+    led = {"strategies": {"X_事件套利": {"watchlist": wl, "cash": 12411.0}}}
+    # 预算耗尽分支：time.time() 恒为 0.0 会让 elapsed 恒为 0，改用递减时钟
+    ticks = {"v": 0.0}
+    def _tick():
+        ticks["v"] += 100.0
+        return ticks["v"]
+    monkeypatch.setattr(mod, "time", type("T", (), {"time": staticmethod(_tick)}))
+
+    mod.watchlist_round(led, dry=True)
+    # 预算 300s / 每次 +100s → 第 4 只起被跳过，实际核查不超过 4 只
+    assert calls["n"] <= 4, f"核查了 {calls['n']} 只，预算未生效"
+    # 被跳过的标的不应标记 last_checked
+    unchecked = [w for w in wl if "last_checked" not in w]
+    assert len(unchecked) >= 26, f"仅 {len(unchecked)} 只未标记，应留待下轮"

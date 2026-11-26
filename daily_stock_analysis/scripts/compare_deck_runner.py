@@ -1831,10 +1831,21 @@ def watchlist_round(led: dict, dry: bool) -> list[dict]:
     slot = led["strategies"].get("X_事件套利", {})
     msgs: list[dict] = []
     failures = 0
+    # 2026-11-26 加总时长预算：本循环对每只标的串行取公告(15s)+行情(20~90s)，
+    # 若 watchlist 增长到 50 项，最坏 50×(15+20)=1750s≈29 分钟，超过
+    # DSA_Deck_Intraday 的 25 分钟限额，整轮会被顶掉且无 marks。当前 watchlist
+    # 为 0 项所以未触发，但这是潜在风险，不该等它发生。
+    # 预算 300s（5 分钟）足够核查 ~10 只；超时的标的留待下一轮（不改 last_checked）。
+    _wl_budget = 300.0
+    _wl_t0 = time.time()
+    _wl_skipped = 0
     try:
         for item in slot.get("watchlist", []):
             code = str(item.get("code", ""))
             if not code or item.get("last_checked") == EX_DATE.isoformat():
+                continue
+            if time.time() - _wl_t0 > _wl_budget:
+                _wl_skipped += 1
                 continue
             try:
                 anns = fetch_recent_announcements(code)
@@ -1889,6 +1900,8 @@ def watchlist_round(led: dict, dry: bool) -> list[dict]:
             if len(_vl) > 12:
                 slot["veto_log"] = _vl[-12:]
             item["seen_titles"] = sorted(seen)[-20:]
+        if _wl_skipped:
+            log.warning("观察名单预算 %.0fs 耗尽, %d 只留待下轮", _wl_budget, _wl_skipped)
         if failures:
             msgs.append(f"【异常】观察名单公告获取失败 {failures} 只, 待下轮重试")
     except Exception as exc:
