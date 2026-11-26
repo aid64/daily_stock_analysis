@@ -3023,3 +3023,33 @@ def test_safe_float_nan_returns_default():
     assert mod._safe_float(float("nan"), 7.0) == 7.0
     assert mod._safe_float("x", 3.0) == 3.0
     assert mod._safe_float(None, 4.0) == 4.0
+
+
+def test_apply_orders_fills_name_from_px_when_degraded():
+    """持仓 name 退化成代码时，从行情源补回真名。
+
+    name_by_symbol 只从现有持仓与本批订单取名称，首次建仓时若调用方没传
+    name，之后永远拿不到。实测 11 个持仓（511010/510300/512890/E 槽四只/
+    O 槽四只）name 就是代码本身，推送与月报里显示 SH600028 而非「中国石化」。
+    """
+    slot = {"cash": 100000.0, "_executed_keys": {},
+            "holds": [{"symbol": "511010.SH", "name": "511010.SH",
+                       "qty": 100, "price": 140.0, "notional": 14000.0}]}
+    px = {"511010.SH": {"price": 141.0, "name": "国债ETF", "pct": 0.0}}
+    mod._TRADING_OK = True
+    rej = mod.apply_orders(slot, [], [{"symbol": "511010.SH", "qty": 100,
+                                        "price": 141.0}], px)
+    assert rej == [], rej
+    assert slot["holds"][0]["name"] == "国债ETF", slot["holds"][0]
+
+
+def test_apply_orders_keeps_real_name_when_px_has_none():
+    """已有正常名称时不因 px 缺 name 而退化成代码。"""
+    slot = {"cash": 0.0, "_executed_keys": {},
+            "holds": [{"symbol": "SH600028", "name": "中国石化",
+                       "qty": 100, "price": 5.0, "notional": 500.0}]}
+    px = {"SH600028": {"price": 5.5, "pct": 0.0}}
+    mod._TRADING_OK = True
+    mod.apply_orders(slot, [], [{"symbol": "SH600028", "qty": 100,
+                                 "price": 5.5}], px)
+    assert slot["holds"][0]["name"] == "中国石化", slot["holds"][0]

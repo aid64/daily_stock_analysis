@@ -774,7 +774,17 @@ def apply_orders(slot: dict, sells: list[dict], buys: list[dict], px: dict,
         earliest[l.symbol] = min(earliest.get(l.symbol, l.buy_day), l.buy_day)
     holds = []
     for sym, v in sorted(view.items()):
-        row = {"symbol": sym, "name": name_by_symbol.get(sym, sym),
+        # 2026-11-26 修「持仓名显示成代码」：name_by_symbol 只从现有持仓与本批
+        # 订单取名称，首次建仓时若调用方没传 name，之后永远拿不到——实测 11 个
+        # 持仓（511010/510300/512890/E 槽四只/O 槽四只）name 就是代码本身，
+        # 推送消息与月度报告里都显示 SH600028 而非「中国石化」。
+        # 行情源返回的 px 里带 name（realtime_quotes 第 485 行），优先用它。
+        # 判据是「name 是否退化成代码」，不是「是否为空」——历史持仓里 name 被写成
+        # 代码本身（非空），用 or 短路会永远保留代码。实测 11 个持仓命中该形态。
+        _nm = name_by_symbol.get(sym, "") or ""
+        if not _nm or _nm == sym or _nm.replace(".", "") == sym.replace(".", ""):
+            _nm = (px.get(sym) or {}).get("name") or ""
+        row = {"symbol": sym, "name": _nm or sym,
                "qty": v["qty"], "price": v["avg_cost"],
                "notional": round(v["qty"] * v["avg_cost"], 2)}
         if earliest[sym] > _OLD_LOT_DAY:
