@@ -1782,7 +1782,17 @@ def event_round(led: dict, dry: bool) -> list[dict]:
             msgs.append(f"【异常】事件扫描数据源失败/不完整({fetch_failures}/2), 待下轮重试")
         slot = led["strategies"]["X_事件套利"]
         px = realtime_quotes([e["code"] for e in new_events]) if new_events else {}
+        # 2026-11-26 加总时长预算：本循环对每个事件串行取对价(15s)+正文(4页×15s)，
+        # 最坏 75s/个。event_round 在 intraday 模式跑，限额 25 分钟，20 个事件即
+        # 恰好打满。实测 11-24 单日 5 个事件，要约收购密集期叠加前期累积很容易
+        # 到 20 个。预算 600s（10 分钟，约 8 个事件），超出的留待下一轮。
+        _ev_budget = 600.0
+        _ev_t0 = time.time()
+        _ev_skipped = 0
         for ev in new_events:
+            if time.time() - _ev_t0 > _ev_budget:
+                _ev_skipped += 1
+                continue
             art = (re.search(r"/([A-Z0-9]+)\.html", ev["url"]) or [None, ""])[1]
             offer = fetch_offer_price(art) if ("要约收购" in ev["title"] or "吸收合并" in ev["title"]) else None
             spot = px.get(ev["code"], {}).get("price") or 0.0
@@ -1820,6 +1830,10 @@ def event_round(led: dict, dry: bool) -> list[dict]:
             # 历史对从未建仓的 X 槽无价值。
             if len(_vl) > 12:
                 slot["veto_log"] = _vl[-12:]
+        if _ev_skipped:
+            log.warning("事件扫描预算 %.0fs 耗尽, %d 个事件留待下轮", _ev_budget, _ev_skipped)
+            if not dry:
+                msgs.append(f"【顺延】X事件 {_ev_skipped} 个超出预算, 待下轮核价")
         return [] if dry else msgs
     except Exception as exc:
         log.error("事件轮失败: %r", exc)
