@@ -205,3 +205,42 @@ class TestPrintPlanExportFailure:
         monkeypatch.setattr(rpt, "export_current_plan", lambda *a, **k: None)
         monkeypatch.setattr(rpt, "PICK_PARAMS", _PICK_PARAMS)
         assert _print_plan(pit, 100000.0, quiet=True) == 0
+
+
+def test_export_plan_distinguishes_price_from_lifecycle(tmp_path):
+    """no_action_reason 必须区分「无有效价格」与「生命周期阻断」。
+
+    原实现在「无 targets 且有 picks」时一律报「生命周期阻断（强赎/到期/退市）」，
+    但全部无 T-1 收盘价属于数据缺失，标的本身没问题——两者排查方向完全不同，
+    误报会把数据问题引向查公告。
+    """
+    import pandas as pd
+    from scripts.run_paper_tracking import export_current_plan
+
+    pit = pd.DataFrame([
+        {"symbol": "A", "as_of": pd.Timestamp("2026-11-24"), "price": 0.0},
+    ])
+    out = export_current_plan(pit, {"A": 1.0}, "2026-10-08", 12411.0, out_dir=tmp_path)
+    import json
+    plan = json.loads(out.read_text(encoding="utf-8"))
+
+    reason = plan["no_action_reason"] or ""
+    assert "无有效 T-1 收盘价" in reason, reason
+    assert "生命周期阻断" not in reason, reason
+    assert len(plan["manual_review"]) == 1
+
+
+def test_export_plan_normal_case_has_no_reason(tmp_path):
+    """正常导出时 no_action_reason 为空。"""
+    import pandas as pd
+    from scripts.run_paper_tracking import export_current_plan
+
+    pit = pd.DataFrame([
+        {"symbol": s, "as_of": pd.Timestamp("2026-11-24"), "price": 100.0}
+        for s in ["A", "B"]
+    ])
+    out = export_current_plan(pit, {"A": 0.5, "B": 0.5}, "2026-10-08", 12411.0, out_dir=tmp_path)
+    import json
+    plan = json.loads(out.read_text(encoding="utf-8"))
+    assert plan["no_action_reason"] is None
+    assert len(plan["targets"]) == 2

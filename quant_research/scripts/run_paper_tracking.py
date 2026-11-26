@@ -481,8 +481,21 @@ def export_current_plan(
         "no_action_reason": (
             f"计划过期：最新调仓 {latest_key} 距 PIT 末端 {str(pit_latest.date())} 已 {stale_gap} 个季度——按让位现金处理，等待新目标"
             if stale_gap > 1
-            else ("全部目标被生命周期阻断（强赎/到期/退市）——让位现金，等待下期调仓"
-                  if not targets and latest_picks else None)),
+            # 2026-11-26 修：原实现在「无 targets 且有 picks」时一律报「生命周期阻断」，
+            # 但实测把「全部无有效 T-1 收盘价」（数据问题，标的本身没问题）也归为
+            # 生命周期阻断（强赎/到期/退市，标的问题）——两者排查方向完全不同，
+            # 误报会把数据缺失引向查公告。改为按 blocks / manual_review 的实际
+            # 构成分别说明，两者都有时并列。
+            else (
+                "；".join([
+                    part for part in (
+                        (f"{len(blocks)} 只被生命周期阻断（强赎/到期/退市）" if blocks else ""),
+                        (f"{len(manual_review)} 只无有效 T-1 收盘价（数据缺失，需核实 PIT）"
+                         if manual_review else ""),
+                    ) if part
+                ]) + "——让位现金，等待下期调仓"
+                if (not targets and latest_picks) else None
+            )),
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
