@@ -147,10 +147,20 @@ def acquire_lock() -> bool:
 
 
 def release_lock() -> None:
+    """释放独占锁。
+
+    2026-11-26：原只捕获 FileNotFoundError，而 Windows 上锁文件被其他进程短暂
+    持有时 unlink 抛 PermissionError[WinError 5]。本函数在 main 的 finally 里调用，
+    抛出的异常会覆盖 _main_inner 的正常返回值（本轮实际已成功落账、发消息，
+    却被记为 exit=1），更糟的是会掩盖 _main_inner 自身的原始异常。
+    改为吞掉所有 OSError：残留锁由下一轮 acquire_lock 的「属主已退出」分支清理。
+    """
     try:
         _LOCK_PATH.unlink()
     except FileNotFoundError:
         pass
+    except OSError as exc:
+        log.warning("锁释放失败(%s), 残留锁留给下一轮 acquire_lock 清理: %s", exc, _LOCK_PATH)
 
 
 def load_ledger() -> dict:

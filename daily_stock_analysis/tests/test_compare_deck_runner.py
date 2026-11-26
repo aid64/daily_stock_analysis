@@ -2857,3 +2857,41 @@ def test_save_ledger_trims_actions(tmp_path, monkeypatch):
     # 保留的是最近的 90 天：2026-030 .. 2026-119
     assert sorted(back["_actions"])[0] == "2026-030"
     assert sorted(back["_actions"])[-1] == "2026-119"
+
+
+def test_release_lock_swallows_permission_error(tmp_path, monkeypatch):
+    """release_lock 在 finally 里调用，抛异常会覆盖正常返回值。
+
+    2026-11-26：Windows 上锁文件被其他进程短暂持有时 unlink 抛
+    PermissionError[WinError 5]。原实现只捕获 FileNotFoundError，异常从
+    main 的 finally 穿出，把本轮 exit 变成 1（实际已成功落账发消息），
+    还会掩盖 _main_inner 自身的原始异常。
+    """
+    from pathlib import Path as _Path
+    lock = tmp_path / "test.lock"
+    lock.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(mod, "_LOCK_PATH", lock)
+
+    def _deny(self, *a, **k):
+        raise PermissionError(5, "Access is denied")
+    monkeypatch.setattr(_Path, "unlink", _deny)
+
+    # 不抛异常即通过
+    mod.release_lock()
+
+
+def test_main_returns_inner_code_even_if_lock_release_fails(tmp_path, monkeypatch):
+    """锁释放失败不得改变本轮退出码。"""
+    from pathlib import Path as _Path
+    lock = tmp_path / "test.lock"
+    lock.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(mod, "_LOCK_PATH", lock)
+    monkeypatch.setattr(mod, "acquire_lock", lambda: True)
+    monkeypatch.setattr(mod, "_main_inner", lambda args: 0)
+
+    def _deny(self, *a, **k):
+        raise PermissionError(5, "Access is denied")
+    monkeypatch.setattr(_Path, "unlink", _deny)
+    monkeypatch.setattr("sys.argv", ["runner", "--mode", "intraday"])
+
+    assert mod.main() == 0
