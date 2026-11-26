@@ -2665,3 +2665,37 @@ def test_cb_target_lots_defensive_zero_when_normal_zero():
     d = mod.cb_target_lots(targets, px, e2_defensive=True, capital=1000)
     assert n == {}, n
     assert d == {}, d
+
+
+def test_realtime_quotes_times_out_instead_of_hanging(monkeypatch):
+    """底层取价卡住时 realtime_quotes 必须超时返回，而不是无限等待。
+
+    2026-11-26 实况：open 轮 09:31 起卡到 20:02（10.5 小时）才被下一轮顶掉，
+    当日无 marks。根因是 pool.map(_one, codes) 会等所有线程结束，而底层
+    get_realtime_quote 内部有逐源 retry，行情源全挂时单次调用可卡数小时。
+    Windows 计划任务的 ExecutionTimeLimit 在网络 I/O 阻塞时不生效。
+    """
+    import sys as _sys
+    import time as _time
+    import types as _types
+
+    class _StuckMgr:
+        def prefetch_realtime_quotes(self, chunk):
+            pass
+
+        def get_realtime_quote(self, code, log_final_failure=False):
+            _time.sleep(30.0)
+            return None
+
+    fake = _types.ModuleType("data_provider.base")
+    fake.DataFetcherManager = _StuckMgr
+    monkeypatch.setitem(_sys.modules, "data_provider.base", fake)
+
+    t0 = _time.time()
+    out = mod.realtime_quotes(["600000", "600001"])
+    elapsed = _time.time() - t0
+
+    # 两只标的 → deadline = max(20, 8*2) = 20s；必须远小于卡住的 30s
+    assert elapsed < 25, f"未超时: {elapsed:.1f}s"
+    assert out["600000"]["source"] == "unavailable", out
+    assert out["600001"]["source"] == "unavailable", out

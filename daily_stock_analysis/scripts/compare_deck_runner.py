@@ -401,9 +401,31 @@ def realtime_quotes(codes: list[str]) -> dict[str, dict]:
                 log.warning("行情失败 %s: %r", code, exc)
                 return code, {"price": 0.0, "pct": 0.0, "source": "error"}
 
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            for code, info in pool.map(_one, codes):
-                out[code] = info
+        # 2026-11-26 修：原用 pool.map(_one, codes)，map 会无限期等所有线程结束。
+        # 底层 get_realtime_quote 内部有逐源 retry，行情源全挂时单次调用可能卡住
+        # 数小时（实测 11-26 的 open 轮 09:31 卡到 20:02，10.5 小时，当日无 marks）。
+        # 改用 submit + as_completed 并设总超时：到点即返回已拿到的，未完成的记
+        # unavailable。超时按标的数缩放（每只 8s，下限 20s，上限 90s）。
+        from concurrent.futures import as_completed as _as_completed
+        _deadline = min(90.0, max(20.0, 8.0 * len(codes)))
+        pool = ThreadPoolExecutor(max_workers=4)
+        try:
+            _futs = {pool.submit(_one, c): c for c in codes}
+            try:
+                for _f in _as_completed(_futs, timeout=_deadline):
+                    try:
+                        code, info = _f.result(timeout=0)
+                        out[code] = info
+                    except Exception as exc:
+                        log.warning("行情线程异常 %s: %r", _futs.get(_f, "?"), exc)
+            except TimeoutError:
+                _left = [c for f, c in _futs.items() if not f.done()]
+                log.warning("实时行情链超时 %.0fs, 未完成 %d 只按不可用处理: %s",
+                            _deadline, len(_left), _left[:5])
+        finally:
+            # 不等待卡住的线程（wait=False），否则超时形同虚设；线程为 daemon 语义，
+            # 进程退出时由解释器回收。
+            pool.shutdown(wait=False, cancel_futures=True)
     except Exception as exc:
         log.error("实时行情链整体失败: %r", exc)
     return out
