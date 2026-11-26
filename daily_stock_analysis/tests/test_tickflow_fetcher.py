@@ -412,3 +412,32 @@ class TestTickFlowFetcher(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMaxRetriesConfig(unittest.TestCase):
+    """SDK 的 max_retries 可配，且 0 是合法值（不重试）。
+
+    背景：tickflow SDK 默认 max_retries=3 且对 429 限速也重试，退避 1s/2s/4s。
+    实测行情源限速时单只标的耗时 12~14 秒，整轮 intraday 357 秒，大部分是
+    SDK 内部重试空转；deck runner 侧已有 as_completed 总超时兜底。
+    """
+
+    def test_default_is_one(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TICKFLOW_MAX_RETRIES", None)
+            fetcher = TickFlowFetcher(api_key="dummy")
+            self.assertEqual(fetcher.max_retries, 1)
+
+    def test_explicit_overrides(self):
+        fetcher = TickFlowFetcher(api_key="dummy", max_retries=5)
+        self.assertEqual(fetcher.max_retries, 5)
+
+    def test_env_zero_is_respected(self):
+        """0 是合法值：_parse_env_int 默认下限 1，必须显式放开。"""
+        with patch.dict(os.environ, {"TICKFLOW_MAX_RETRIES": "0"}):
+            fetcher = TickFlowFetcher(api_key="dummy")
+            self.assertEqual(fetcher.max_retries, 0)
+
+    def test_negative_clamped_to_zero(self):
+        fetcher = TickFlowFetcher(api_key="dummy", max_retries=-3)
+        self.assertEqual(fetcher.max_retries, 0)

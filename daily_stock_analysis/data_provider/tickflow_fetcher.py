@@ -96,9 +96,21 @@ class TickFlowFetcher(BaseFetcher):
         batch_daily_enabled: Optional[bool] = None,
         batch_size: Optional[int] = None,
         priority: Optional[int] = None,
+        max_retries: Optional[int] = None,
     ):
         self.api_key = (api_key or "").strip()
         self.timeout = timeout
+        # 2026-11-26 加可配重试：tickflow SDK 默认 max_retries=3 且对 429 限速也重试，
+        # 退避序列 1s/2s/4s（±25% 抖动）。实测行情源限速时单只标的耗时 12~14 秒，
+        # 整轮 intraday 357 秒，其中大部分是 SDK 内部重试空转。deck runner 侧已有
+        # as_completed 总超时兜底，SDK 层再重试 3 次只是延长单次调用，故默认降到 1。
+        # minimum=0：_parse_env_int 默认下限 1，但 max_retries=0（不重试）是合法
+        # 语义，必须显式放开，否则设 TICKFLOW_MAX_RETRIES=0 会被抬成 1。
+        self.max_retries = (
+            _parse_env_int("TICKFLOW_MAX_RETRIES", 1, minimum=0)
+            if max_retries is None
+            else max(0, int(max_retries))
+        )
         self.priority = self._normalize_priority(priority)
         self.kline_adjust = self._normalize_adjust(
             kline_adjust or os.getenv("TICKFLOW_KLINE_ADJUST", "none")
@@ -153,7 +165,7 @@ class TickFlowFetcher(BaseFetcher):
     def _build_client(self):
         from tickflow import TickFlow
 
-        return TickFlow(api_key=self.api_key, timeout=self.timeout)
+        return TickFlow(api_key=self.api_key, timeout=self.timeout, max_retries=self.max_retries)
 
     def _get_client(self):
         if not self.api_key:

@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [修复] TickFlow SDK 的 `max_retries` 改为可配（`TICKFLOW_MAX_RETRIES`，默认 `1`）：SDK 默认 3 次且对 429 限速也重试，退避 1s/2s/4s，实测行情源限速时单只标的耗时 12~14 秒、整轮 intraday 357 秒，大部分是 SDK 内部重试空转
+- [修复] `_parse_env_int` 的 `minimum` 下限对 `max_retries=0` 不适用，改为显式 `minimum=0`，否则设 `TICKFLOW_MAX_RETRIES=0` 会被抬成 1
 - [修复] 对比盘可转债策略停摆 5 个季度：`min_candidates` 由 15 降到 5。2026 年合格池实测只剩 3~11 只（01-05 十只、04-01 十一只、07-01 三只、10-09 五只、11-20 六只），15 会把每一季都挡回让位现金；降到 5 后六个季度末有五个能选出 5 只，仅 2026-07-01（池 3 只）仍按纪律让位。20% 溢价率经社区实践（ConvertBondWheel 默认 `premium_rt=0.2`）确认为标准值，不放宽。
 - [修复] 计划与账本资金口径错位：`run_paper_tracking.py` 的 `--capital` 默认 10000，而对比盘账本 `capital_each=12411`（2026-10-14 开账冻结，14 天备份实测未变），差 24.11% 使每份计划只投出六成本金；默认改为 12411 后资金使用率由 60.16% 升到 86.66%，闲置由 51.53% 降到 13.34%。
 - [修复] 债券 ETF 申报单位：runner 的 `_lot_size` 对 511010.SH / 511260.SH 返回 10 份（原硬编码 100），并新增 `_deck_asset_policies()` 按调用传入放宽的 ETF 策略、不动全局默认。修复前 `10 % 100 != 0` 被拒、改按 100 算一手 14141 元又超过单槽本金 12411 元，防御腿永远买不进；四层验证（单元测试 132/0、目标生成 80 份、执行层 qty=10 与 80 成交且 15 被拒、真实账本 dry-run 不崩）。
