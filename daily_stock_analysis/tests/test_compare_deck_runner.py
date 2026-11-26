@@ -2736,3 +2736,50 @@ def test_watchlist_round_stops_after_budget(monkeypatch):
     # 被跳过的标的不应标记 last_checked
     unchecked = [w for w in wl if "last_checked" not in w]
     assert len(unchecked) >= 26, f"仅 {len(unchecked)} 只未标记，应留待下轮"
+
+
+def test_event_round_stops_after_budget(monkeypatch):
+    """事件扫描超预算时停止，未处理的事件报【顺延】而非静默丢弃。
+
+    每个事件需取对价(15s)+正文(4页×15s)≈75s；intraday 限额 25 分钟，20 个
+    事件即打满。实测 11-24 单日 5 个事件，密集期叠加累积可达 20。
+    """
+    import datetime as _dt
+
+    class _Row(dict):
+        pass
+
+    class _DF:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def iterrows(self):
+            for i, r in enumerate(self._rows):
+                yield i, r
+
+    def _fake_notice(symbol=None, date=None):
+        return _DF([_Row({"公告标题": "某公司要约收购报告书%d" % i,
+                          "代码": "6000%02d" % i, "名称": "N%d" % i,
+                          "网址": "https://x/%d.html" % i}) for i in range(20)])
+
+    import akshare as _ak
+    monkeypatch.setattr(_ak, "stock_notice_report", _fake_notice)
+    monkeypatch.setattr(mod, "EX_DATE", _dt.date(2026, 11, 26))
+    monkeypatch.setattr(mod, "realtime_quotes", lambda codes: {})
+    monkeypatch.setattr(mod, "fetch_offer_price", lambda art: None)
+    monkeypatch.setattr(mod, "_fetch_content", lambda art, pages=4: "")
+
+    # 时钟每次前进 100s，预算 600s → 第 7 个事件起被跳过
+    ticks = {"v": 0.0}
+    def _tick():
+        ticks["v"] += 100.0
+        return ticks["v"]
+    monkeypatch.setattr(mod, "time", type("T", (), {"time": staticmethod(_tick)}))
+
+    led = {"strategies": {"X_事件套利": {"cash": 12411.0, "veto_log": [], "watchlist": []}}}
+    msgs = mod.event_round(led, dry=False)
+    joined = " ".join(str(m) for m in msgs)
+    assert "顺延" in joined, joined
+    # 被跳过的事件不进 veto_log（每轮 2 天各 20 条，去重后应远少于 40）
+    n_log = len(led["strategies"]["X_事件套利"]["veto_log"])
+    assert n_log <= 12, f"veto_log={n_log}，预算未生效"
