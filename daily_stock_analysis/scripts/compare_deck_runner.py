@@ -171,6 +171,37 @@ def save_ledger(led: dict) -> None:
     主文件损坏（load_ledger 刚从 .bak 恢复过的场景）时不回滚备份：
     现有 .bak 是唯一好副本，不能被坏主文件覆盖。"""
     led.setdefault("_meta", {})["schema_version"] = LEDGER_SCHEMA_VERSION
+    # 2026-11-26 加峰值维护 + 历史裁剪：marks 每天一项、每项约 614 字节，
+    # 250 个交易日即 150 KB，一年后账本翻倍；_actions 每天约 194 字节。
+    # 但 slot_drawdown 遍历 marks 求峰值，直接裁剪会让回撤失真。
+    # 故先把各槽历史峰值并入 _control.equity_peak（只增不减），slot_drawdown
+    # 优先读该提示，再裁掉旧 marks。_actions 仅作历史日志，按天裁剪即可。
+    _keep_marks = 250   # 约一年交易日
+    _keep_actions = 90  # 约一季
+    try:
+        _ctrl = led.setdefault("_control", {})
+        _pk = _ctrl.setdefault("equity_peak", {})
+        for _m in (led.get("marks") or []):
+            for _nm, _v in (_m.get("equity") or {}).items():
+                try:
+                    _v = float(_v)
+                except (TypeError, ValueError):
+                    continue
+                if _v > float(_pk.get(_nm) or 0.0):
+                    _pk[_nm] = round(_v, 2)
+        _marks = led.get("marks") or []
+        if len(_marks) > _keep_marks:
+            led["marks"] = _marks[-_keep_marks:]
+            log.info("台账裁剪 marks: %d -> %d 档（峰值已存入 _control.equity_peak）",
+                     len(_marks), _keep_marks)
+        _acts = led.get("_actions") or {}
+        if len(_acts) > _keep_actions:
+            _drop = sorted(_acts)[:-_keep_actions]
+            for _d in _drop:
+                _acts.pop(_d, None)
+            log.info("台账裁剪 _actions: 移除 %d 天（保留最近 %d 天）", len(_drop), _keep_actions)
+    except Exception as _exc:  # noqa: BLE001
+        log.warning("台账裁剪失败(放行写入): %r", _exc)
     # 2026-11-24 加固：槽位数骤减视为损坏写，拒绝落盘。
     # 当日实测事故：账本从 18 槽位 / 24 marks 变成 1 槽位 / 0 marks，
     # 备份脚本随即报「缺 strategies/marks/_control」，整轮 open 因 KeyError 失败。
@@ -2134,9 +2165,15 @@ def risk_round(led: dict, px: dict, dry: bool) -> list[dict]:
                 msgs.append(f"异动 {h.get('name', h['symbol'])} {pct:+.1f}%")
     return [] if dry else msgs
 
-def slot_drawdown(marks: list, slot_name: str, current_eq: float) -> float:
-    """槽位当前净值相对历史峰值的回撤(%), 无历史返回 0。"""
-    peak = current_eq
+def slot_drawdown(marks: list, slot_name: str, current_eq: float,
+                  peak_hint: float | None = None) -> float:
+    """槽位当前净值相对历史峰值的回撤(%), 无历史返回 0。
+
+    2026-11-26：新增 peak_hint（来自 _control.equity_peak）。marks 会裁剪
+    （见 save_ledger 的 _trim_history），裁剪后遍历 marks 得到的峰值会偏小、
+    回撤失真。峰值一旦写入 _control 就只增不减，可跨裁剪保持正确。
+    """
+    peak = max(current_eq, float(peak_hint or 0.0))
     for m in marks:
         v = (m.get("equity") or {}).get(slot_name)
         if v and v > peak:
@@ -2182,7 +2219,8 @@ def monthly_report(led: dict, dry: bool) -> str:
             lines.append(f"{name}: 本月无起点净值(月中建仓?) 现值{end_eq:,.0f}")
             continue
         r = (end_eq / start_eq - 1) * 100
-        dd = slot_drawdown(marks, name, end_eq)
+        dd = slot_drawdown(marks, name, end_eq,
+                          peak_hint=(led.get("_control", {}).get("equity_peak") or {}).get(name))
         fees = s.get("fees_paid", 0.0)
         pr = (led.get("prereg", {}).get(name) or {})
         pred = str(pr.get("prediction", pr.get("hypothesis", "")))[:36]
@@ -3194,7 +3232,8 @@ def build_close_summary(led: dict, px: dict) -> str:
     today = EX_DATE.isoformat()
     lines = [f"【对比盘收盘 {today}】", "▎排名"]
     for i, k in enumerate(rank, 1):
-        dd = slot_drawdown(led.get("marks", []), k, equity[k])
+        dd = slot_drawdown(led.get("marks", []), k, equity[k],
+                          peak_hint=(led.get("_control", {}).get("equity_peak") or {}).get(k))
         lines.append(f"{i}. {k} ¥{equity[k]:,.0f} ({ret[k]:+.2f}%) 回撤{dd:.1f}%")
     lines.append("▎今日操作")
     actions = (led.get("_actions", {}).get(today) or [])

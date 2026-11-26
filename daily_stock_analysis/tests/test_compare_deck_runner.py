@@ -2783,3 +2783,77 @@ def test_event_round_stops_after_budget(monkeypatch):
     # 被跳过的事件不进 veto_log（每轮 2 天各 20 条，去重后应远少于 40）
     n_log = len(led["strategies"]["X_事件套利"]["veto_log"])
     assert n_log <= 12, f"veto_log={n_log}，预算未生效"
+
+
+def test_save_ledger_trims_history_but_keeps_peak(tmp_path, monkeypatch):
+    """裁剪 marks/_actions 时峰值不得丢，否则回撤失真。
+
+    marks 每天一项、每项约 614 字节，250 个交易日即 150 KB；_actions 每天约
+    194 字节。但 slot_drawdown 遍历 marks 求峰值，直接裁剪会让回撤偏小。
+    故先把峰值并入 _control.equity_peak（只增不减），slot_drawdown 优先读它。
+    """
+    import json as _json
+    led_path = tmp_path / "led.json"
+    monkeypatch.setattr(mod, "LEDGER", led_path)
+
+    marks = [{"date": "d%03d" % i, "equity": {"A": 100.0 + i}} for i in range(300)]
+    led = {"_control": {}, "marks": marks,
+           "strategies": {"A": {"equity": 399.0}, "B": {"equity": 1.0},
+                          "C": {"equity": 1.0}, "D": {"equity": 1.0}}}
+    mod.save_ledger(led)
+    back = mod.load_ledger()
+
+    # marks 裁到 250，但峰值仍是 399（原本在 marks 末尾）
+    assert len(back["marks"]) == 250, len(back["marks"])
+    assert back["_control"]["equity_peak"]["A"] == 399.0
+
+    # 用峰值提示算回撤：当前=峰值 → 0%
+    dd = mod.slot_drawdown(back["marks"], "A", 399.0,
+                           peak_hint=back["_control"]["equity_peak"]["A"])
+    assert dd == 0.0, dd
+
+    # 不传提示时（旧行为）会因裁剪丢掉峰值 → 回撤变小甚至为 0
+    dd_old = mod.slot_drawdown(back["marks"], "A", 399.0)
+    assert dd_old == 0.0  # 当前值本身即峰值，两种算法都 0；关键在下面的下跌场景
+
+
+def test_slot_drawdown_uses_peak_hint_after_trim(tmp_path, monkeypatch):
+    """裁剪掉峰值所在档后，peak_hint 仍能算出正确回撤。"""
+    led_path = tmp_path / "led.json"
+    monkeypatch.setattr(mod, "LEDGER", led_path)
+
+    # 峰值 1000 在最早一档，之后一路下跌到 800；裁剪会丢掉最早那档
+    marks = [{"date": "d000", "equity": {"A": 1000.0}}]
+    marks += [{"date": "d%03d" % i, "equity": {"A": 800.0}} for i in range(1, 300)]
+    led = {"_control": {}, "marks": marks,
+           "strategies": {"A": {"equity": 800.0}, "B": {"equity": 1.0},
+                          "C": {"equity": 1.0}, "D": {"equity": 1.0}}}
+    mod.save_ledger(led)
+    back = mod.load_ledger()
+
+    assert len(back["marks"]) == 250
+    # 裁剪后最早一档已是 d050（800），遍历得峰值 800 → 回撤 0（错）
+    dd_naive = mod.slot_drawdown(back["marks"], "A", 800.0)
+    assert dd_naive == 0.0, dd_naive
+    # 带 peak_hint=1000 → 回撤 20%
+    dd_hint = mod.slot_drawdown(back["marks"], "A", 800.0,
+                                peak_hint=back["_control"]["equity_peak"]["A"])
+    assert dd_hint == 20.0, dd_hint
+
+
+def test_save_ledger_trims_actions(tmp_path, monkeypatch):
+    """_actions 超过 90 天时按天裁剪，保留最近的。"""
+    led_path = tmp_path / "led.json"
+    monkeypatch.setattr(mod, "LEDGER", led_path)
+
+    acts = {"2026-%03d" % i: ["act%d" % i] for i in range(120)}
+    led = {"_control": {}, "marks": [], "_actions": acts,
+           "strategies": {"A": {"equity": 1.0}, "B": {"equity": 1.0},
+                          "C": {"equity": 1.0}, "D": {"equity": 1.0}}}
+    mod.save_ledger(led)
+    back = mod.load_ledger()
+
+    assert len(back["_actions"]) == 90, len(back["_actions"])
+    # 保留的是最近的 90 天：2026-030 .. 2026-119
+    assert sorted(back["_actions"])[0] == "2026-030"
+    assert sorted(back["_actions"])[-1] == "2026-119"
