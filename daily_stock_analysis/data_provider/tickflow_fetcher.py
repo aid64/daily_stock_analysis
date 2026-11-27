@@ -12,8 +12,9 @@ from __future__ import annotations
 import logging
 import math
 import os
+import time
 from datetime import datetime, timedelta, timezone
-from threading import RLock
+from threading import Lock, RLock
 from time import monotonic
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -81,6 +82,21 @@ def _parse_env_int(name: str, default: int, minimum: int = 1) -> int:
     return max(minimum, parsed)
 
 
+
+def _parse_env_float(name: str, default: float, minimum: float | None = None) -> float:
+    """读浮点环境变量；无法解析时用 default，低于 minimum 时夹到 minimum。"""
+    raw = os.getenv(name)
+    if raw is None or str(raw).strip() == "":
+        value = float(default)
+    else:
+        try:
+            value = float(str(raw).strip())
+        except (TypeError, ValueError):
+            value = float(default)
+    if minimum is not None and value < minimum:
+        return float(minimum)
+    return value
+
 class TickFlowFetcher(BaseFetcher):
     """TickFlow-backed optional A-share fetcher."""
 
@@ -124,6 +140,10 @@ class TickFlowFetcher(BaseFetcher):
 
         self._client = None
         self._client_init_failed = False
+        # TickFlow 行情接口 10 次/分钟；默认按 6.05 秒排队，避免撞限速后重试等待。
+        self._min_call_interval = _parse_env_float("TICKFLOW_MIN_CALL_INTERVAL_SEC", 6.05, minimum=0.0)
+        self._last_call_ts = 0.0
+        self._call_pace_lock = Lock()
         self._client_lock = RLock()
 
         self._daily_cache: Dict[Tuple[str, str, str, str], pd.DataFrame] = {}
@@ -804,6 +824,27 @@ class TickFlowFetcher(BaseFetcher):
                 stored += 1
         return stored
 
+    def _throttle_quotes_call(self) -> None:
+        """客户端侧限速：TickFlow 行情接口 10 次/分钟。
+
+        2026-11-27 加：实测 26 只标的并发 8 路时，前 10 次成功，其余全部收到
+        "请求频率超限 (10/min)，请 N ms 后重试"。SDK 的 _base_client 会重试
+        RateLimitError，于是每只标的要等 1.7-6.8 秒，90 秒预算被吃光，
+        26 只里 3 只始终拿不到价。
+        这里在发请求前按最小间隔排队，把「撞限速再重试」变成「不撞限速」。
+        间隔取 60/10 = 6 秒略大的 6.05 秒（留调度抖动余量）。
+        可用 TICKFLOW_MIN_CALL_INTERVAL_SEC 覆盖；设为 0 关闭限速。
+        """
+        interval = self._min_call_interval
+        if interval <= 0:
+            return
+        with self._call_pace_lock:
+            now = monotonic()
+            wait = self._last_call_ts + interval - now
+            if wait > 0:
+                time.sleep(wait)
+            self._last_call_ts = monotonic()
+
     def _get_cached_quote(self, symbol: str, ttl_seconds: Optional[int] = None) -> Optional[Dict[str, Any]]:
         ttl = 600 if ttl_seconds is None else max(0, int(ttl_seconds))
         now = monotonic()
@@ -828,6 +869,7 @@ class TickFlowFetcher(BaseFetcher):
             client = self._get_client()
             if client is None:
                 return None
+            self._throttle_quotes_call()
             try:
                 quotes = client.quotes.get(symbols=[symbol])
             except Exception as exc:
