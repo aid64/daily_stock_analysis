@@ -156,12 +156,28 @@ def fetch_us_snapshot(
             logger.debug("Failed to process %s: %s", ticker, e)
             return None
 
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+    # 2026-11-27 加总超时：yfinance 单次调用内部虽有 10~30s 超时，但本循环对每只
+    # 标的串行等待，N 只即 N×30s 上限（500 只可达数小时）。本函数在选股定时任务
+    # 路径上，超时会拖垮整轮。按标的数缩放（每只 3s，下限 60s，上限 600s），
+    # 超时未完成的标的直接跳过（与现有 _process_ticker 返回 None 同语义）。
+    # 不用 with 上下文：__exit__ 的 shutdown(wait=True) 会把超时跳过的线程再等一遍
+    # （portfolio_service 实测过这个陷阱）。
+    _deadline = min(600.0, max(60.0, 3.0 * max(len(tickers), 1)))
+    pool = ThreadPoolExecutor(max_workers=max_workers)
+    try:
         futures = {pool.submit(_process_ticker, t): t for t in tickers}
-        for future in as_completed(futures):
-            result = future.result()
-            if result:
-                rows.append(result)
+        try:
+            for future in as_completed(futures, timeout=_deadline):
+                result = future.result()
+                if result:
+                    rows.append(result)
+        except FuturesTimeoutError:
+            _left = [t for f, t in futures.items() if not f.done()]
+            logger.warning(
+                "US snapshot timed out after %.0fs; %d/%d ticker(s) skipped: %s",
+                _deadline, len(_left), len(tickers), _left[:5])
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
     if not rows:
         raise RuntimeError("yfinance returned no valid data for any ticker")
