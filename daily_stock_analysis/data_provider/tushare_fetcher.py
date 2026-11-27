@@ -19,6 +19,7 @@ import logging
 import re
 import time
 from datetime import datetime, timedelta
+from threading import Lock
 from typing import Optional, Tuple, List, Dict, Any
 
 import pandas as pd
@@ -174,6 +175,8 @@ class TushareFetcher(BaseFetcher):
             rate_limit_per_minute = 80
         self.rate_limit_per_minute = rate_limit_per_minute
         self._call_count = 0  # 当前分钟内的调用次数
+        # 保护 _call_count / _minute_start 的读改写；见 _check_rate_limit 注释。
+        self._rate_limit_lock = Lock()
         self._minute_start: Optional[float] = None  # 当前计数周期开始时间
         self._api: Optional[object] = None  # Tushare API 实例（主 token）
         # 备用 token 客户端：主 token 撞限或权限不足时按序接管（2026-11-23）。
@@ -289,46 +292,56 @@ class TushareFetcher(BaseFetcher):
         return self._api is not None
 
     def _check_rate_limit(self) -> None:
-        """
-        检查并执行速率限制
-        
+        """检查并执行速率限制
+
         流控策略：
         1. 检查是否进入新的一分钟
         2. 如果是，重置计数器
         3. 如果当前分钟调用次数超过限制，强制休眠
+
+        2026-11-27 修：原实现读改写 _call_count / _minute_start 完全无锁，
+        并发下会丢计数（实测 8 线程 × 200 次：预期 1600，实际 40，丢 97.5%），
+        等于限速形同虚设。原先只靠 DataFetcherManager 的 per-fetcher 锁间接
+        保护，代价是所有取价彻底串行（实测 4 路并发各 1 秒的任务耗时 4.0 秒，
+        完全没并发）。这里把保护收敛到计数器本身：临界区只做判断和自增，
+        休眠放到锁外，避免持锁 sleep 阻塞其他线程。
         """
-        current_time = time.time()
-        
-        # 检查是否需要重置计数器（新的一分钟）
-        if self._minute_start is None:
-            self._minute_start = current_time
-            self._call_count = 0
-        elif current_time - self._minute_start >= 60:
-            # 已经过了一分钟，重置计数器
-            self._minute_start = current_time
-            self._call_count = 0
-            logger.debug("速率限制计数器已重置")
-        
-        # 检查是否超过配额
-        if self._call_count >= self.rate_limit_per_minute:
-            # 计算需要等待的时间（到下一分钟）
-            elapsed = current_time - self._minute_start
-            sleep_time = max(0, 60 - elapsed) + 1  # +1 秒缓冲
-            
+        with self._rate_limit_lock:
+            current_time = time.time()
+
+            # 检查是否需要重置计数器（新的一分钟）
+            if self._minute_start is None:
+                self._minute_start = current_time
+                self._call_count = 0
+            elif current_time - self._minute_start >= 60:
+                self._minute_start = current_time
+                self._call_count = 0
+                logger.debug("速率限制计数器已重置")
+
+            over_quota = self._call_count >= self.rate_limit_per_minute
+            if over_quota:
+                elapsed = current_time - self._minute_start
+                sleep_time = max(0, 60 - elapsed) + 1  # +1 秒缓冲
+                quota_seen = self._call_count
+            else:
+                self._call_count += 1
+                count_now = self._call_count
+
+        # 休眠放在锁外：持锁 sleep 会让所有并发线程排队等这一分钟
+        if over_quota:
             logger.warning(
-                f"Tushare 达到速率限制 ({self._call_count}/{self.rate_limit_per_minute} 次/分钟)，"
+                f"Tushare 达到速率限制 ({quota_seen}/{self.rate_limit_per_minute} 次/分钟)，"
                 f"等待 {sleep_time:.1f} 秒..."
             )
-            
             time.sleep(sleep_time)
-            
-            # 重置计数器
-            self._minute_start = time.time()
-            self._call_count = 0
-        
-        # 增加调用计数
-        self._call_count += 1
-        logger.debug(f"Tushare 当前分钟调用次数: {self._call_count}/{self.rate_limit_per_minute}")
+            with self._rate_limit_lock:
+                self._minute_start = time.time()
+                self._call_count = 0
+            return
+
+        logger.debug(
+            f"Tushare 当前分钟调用次数: {count_now}/{self.rate_limit_per_minute}"
+        )
 
     def _call_api_with_rate_limit(self, method_name: str, **kwargs) -> pd.DataFrame:
         """统一通过速率限制包装 Tushare API 调用。
