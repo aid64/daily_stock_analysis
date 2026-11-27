@@ -220,6 +220,12 @@ def time_health(stamp: str, now: datetime | None = None) -> tuple[str, str]:
         if not _today_is_session:
             return "PASS", (f"本机非交易日（{now:%Y-%m-%d} 休市），"
                             f"交易所时间戳停在 {ex:%m-%d %H:%M} 属正常")
+        # 2026-11-27 修：交易日但尚未开盘（09:30 前）时，行情源本就还没有当日戳，
+        # 停在前一交易日收盘戳属正常。原判据一律 WARN，导致每天 00:00-09:30 的
+        # 审计固定带一条噪声告警（08:30 实测）。开盘后才应要求当日戳。
+        if now.hour * 100 + now.minute < 930:
+            return "PASS", (f"交易日未开盘（{now:%H:%M}），"
+                            f"交易所时间戳停在 {ex:%m-%d %H:%M} 属正常")
         return "WARN", f"交易所时间戳 {ex:%m-%d %H:%M} 非当日（市场已收盘），不计算行情戳滞后"
     if ex.hour * 100 + ex.minute >= 1500:
         return "PASS", f"交易所已收盘（{ex:%m-%d %H:%M}），不计算行情戳滞后"

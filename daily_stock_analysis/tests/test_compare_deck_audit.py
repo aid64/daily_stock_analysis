@@ -300,10 +300,24 @@ def test_time_health_after_close_does_not_report_clock_skew():
 
 # ------------------------------------------------- 时间健康/多源同日比较（A4/A5）
 def test_time_health_previous_day_stamp_is_not_clock_skew():
-    """跨日旧戳不得被当成 8h 时钟偏差（A4 实测：10-20 16:14 vs 10-21 00:30）。"""
+    """跨日旧戳不得被当成 8h 时钟偏差（A4 实测：10-20 16:14 vs 10-21 00:30）。
+
+    2026-11-27：00:30 属未开盘时段，行情源本就还没有当日戳，状态改判 PASS；
+    但核心意图不变——detail 里绝不能出现「本机偏差约」这类跨日相减结论。
+    开盘后（09:35）同一旧戳仍必须是 WARN，见下一个测试。
+    """
     status, detail = mod.time_health("20261020161400", datetime(2026, 10, 21, 0, 30))
+    assert status == "PASS"
+    assert "未开盘" in detail
+    assert "本机偏差约" not in detail
+
+
+def test_time_health_previous_day_stamp_warns_after_open():
+    """开盘后仍持前一交易日戳 → 真断供，必须 WARN。"""
+    status, detail = mod.time_health("20261020161400", datetime(2026, 10, 21, 9, 35))
     assert status == "WARN"
-    assert "非当日" in detail and "本机偏差约" not in detail
+    assert "非当日" in detail
+    assert "本机偏差约" not in detail
 
 
 def test_time_health_same_day_pass():
