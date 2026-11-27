@@ -798,6 +798,21 @@ class EfinanceFetcher(BaseFetcher):
             circuit_breaker.record_failure(source_key, "timeout")
             return None
         except Exception as e:
+            # 2026-11-27 修：进程退出期 efinance 库内部（getter.py 的
+            # with ThreadPoolExecutor()）会抛
+            # "cannot schedule new futures after interpreter shutdown"。
+            # 这是第三方库在退出期的固有行为，不是数据源故障；记进熔断器会让
+            # 下一次真实运行一开始就处于熔断态（冷却 300s），白白丢掉一个数据源。
+            # 退出期噪声只记日志、不记熔断。
+            _msg = str(e)
+            _is_exit_noise = ("after interpreter shutdown" in _msg
+                              or "after shutdown" in _msg
+                              or "cannot schedule new futures" in _msg)
+            if _is_exit_noise:
+                logger.info(
+                    "[API跳过] 获取 %s 实时行情(efinance)时进程正在退出，不记熔断: %s",
+                    stock_code, _msg[:80])
+                return None
             logger.info(f"[API错误] 获取 {stock_code} 实时行情(efinance)失败: {e}")
             circuit_breaker.record_failure(source_key, str(e))
             return None
