@@ -1387,9 +1387,35 @@ class Config:
             current_no_proxy = os.getenv('NO_PROXY') or os.getenv('no_proxy') or ''
             existing_domains = current_no_proxy.split(',') if current_no_proxy else []
 
-            # 合并去重
-            final_domains = list(set(existing_domains + domestic_domains))
-            final_no_proxy = ','.join(filter(None, final_domains))
+            # 2026-11-27 修：剔除 httpx 无法解析的条目。实测本机 NO_PROXY 含
+            # "[::1]" 时 httpx.Client() 直接抛 InvalidURL("Invalid port: ':1]'")，
+            # 而 TickFlow(...) 构造要走 httpx.Client，于是每次 12.4s 后失败——
+            # 转债/ETF 的取价链因此被拖到 190s 级别。trust_env=False 可绕过但
+            # 会连正常代理一起丢掉。这里只清理畸形项，保留 ::1 / 127.0.0.1 等
+            # 合法写法；httpx 的 URLPattern 解析不了的条目一律不写入。
+            # 注意：不能用 httpx 的 URLPattern 判断——它只接受完整 URL，
+            # 对 127.0.0.1 / localhost 这类裸主机名一律抛 ValueError，
+            # 反而只放过 "[::1]"（会被当成 host:port 解析成功），
+            # 过滤结果完全反了（实测 AFTER 只剩 "[::1]"）。
+            # 真正会让 httpx.Client() 抛错的是「方括号形式的 IPv6」写法，
+            # 只剔除这一种形态即可。
+            def _usable_no_proxy(item: str) -> bool:
+                item = (item or "").strip()
+                if not item:
+                    return False
+                # [::1] / [fe80::1] 这类带方括号的 IPv6：httpx 解析成
+                # host="[" port=":1]" 后抛 InvalidURL，直接跳过。
+                if item.startswith("[") and item.endswith("]"):
+                    return False
+                return True
+
+            # 合并去重（保留原顺序，过滤畸形项）
+            final_domains = [
+                d
+                for d in dict.fromkeys(existing_domains + domestic_domains)
+                if _usable_no_proxy(d)
+            ]
+            final_no_proxy = ','.join(final_domains)
 
             # 设置环境变量 (requests/urllib3/aiohttp 都会遵守此设置)
             os.environ['NO_PROXY'] = final_no_proxy
