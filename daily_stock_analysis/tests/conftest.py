@@ -488,9 +488,22 @@ def isolated_db(monkeypatch, tmp_path: Path):
 @pytest.fixture(autouse=True)
 def isolated_feishu_dispatch_log(tmp_path, monkeypatch):
     """全局隔离飞书出站台账（U1 message_id 留存）——任何测试的发送成功
-    都不得写入真实 data/feishu_dispatch.jsonl（那是生产漏斗关联数据）。"""
-    from src.notification_sender import feishu_sender
+    都不得写入真实 data/feishu_dispatch.jsonl（那是生产漏斗关联数据）。
+
+    2026-11-27 修：这里原先无条件 import feishu_sender，而该模块顶层会
+    import lark_oapi——实测单次 16.9 秒，且在 Windows 上会在
+    lark_oapi/api/__init__.py 遍历子模块做 stat 时直接卡死（全量回归跑不完）。
+    因为本 fixture 是 autouse，等于给每个测试都加上这笔开销。
+    改成只在 feishu_sender 已被导入时才 patch：未导入说明本测试不会发飞书，
+    也就没有台账要隔离。真正用飞书的测试会自己导入该模块，届时 patch 生效。
+    """
+    import sys
+
+    module = sys.modules.get("src.notification_sender.feishu_sender")
+    if module is None:
+        yield
+        return
     monkeypatch.setattr(
-        feishu_sender, "_dispatch_log_path",
+        module, "_dispatch_log_path",
         lambda: tmp_path / "feishu_dispatch.jsonl")
     yield
