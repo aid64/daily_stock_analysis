@@ -2748,7 +2748,22 @@ class DataFetcherManager:
 
     @classmethod
     def _quote_needs_supplement(cls, quote) -> bool:
-        """Check if any key supplementary field is still None."""
+        """Check if any key supplementary field is still None.
+
+        2026-11-27 修：可转债天然没有 volume_ratio / pe_ratio / total_mv 等股票
+        字段，原先一律判「需补充」，导致每只转债都要把 6 个源全试一遍——
+        实测单只 24s（tickflow 13.8s + tushare 1.7s + akshare 2.2s + 5.5s +
+        前置 14.8s），90s 预算只够 4 只，其余 23 只全部超时不可用。
+        转债只需基础价量，拿到就够，不再为股票专属字段继续降级。
+        """
+        try:
+            from src.core.paper_execution import AssetClass
+            from src.services import deck_registry
+            _sym = getattr(quote, "code", "") or getattr(quote, "symbol", "") or ""
+            if _sym and deck_registry.classify_symbol(_sym) == AssetClass.CB:
+                return False
+        except Exception:  # noqa: BLE001 - 分类失败时退回原有判定
+            pass
         for f in cls._SUPPLEMENT_FIELDS:
             if getattr(quote, f, None) is None:
                 return True

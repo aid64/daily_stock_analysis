@@ -123,6 +123,7 @@ class TickFlowFetcher(BaseFetcher):
         self.batch_size = max(1, int(batch_size)) if batch_size is not None else _parse_env_int("TICKFLOW_BATCH_SIZE", 100)
 
         self._client = None
+        self._client_init_failed = False
         self._client_lock = RLock()
 
         self._daily_cache: Dict[Tuple[str, str, str, str], pd.DataFrame] = {}
@@ -146,6 +147,7 @@ class TickFlowFetcher(BaseFetcher):
         with self._client_lock:
             client = self._client
             self._client = None
+        self._client_init_failed = False
         with self._capability_lock:
             for key in self._capability_supported:
                 self._capability_supported[key] = None
@@ -172,8 +174,17 @@ class TickFlowFetcher(BaseFetcher):
             return None
         if self._client is not None:
             return self._client
+        # 2026-11-27：构建失败后缓存「不可用」标记。原先每次调用都重试构建，
+        # 实测 TickFlow(...) 构造要 13.3s（httpx 解析 NO_PROXY 失败前的等待），
+        # 单只转债因此多花 13 秒；一次失败即视为本进程内不可用。
+        if self._client_init_failed:
+            return None
 
         with self._client_lock:
+            if self._client is not None:
+                return self._client
+            if self._client_init_failed:
+                return None
             if self._client is None:
                 # 2026-11-27 加保护：_build_client 内部 TickFlow(...) 会构造
                 # httpx.Client，它按 NO_PROXY 解析代理例外。实测本机 NO_PROXY 含
@@ -184,6 +195,7 @@ class TickFlowFetcher(BaseFetcher):
                 try:
                     self._client = self._build_client()
                 except Exception as exc:  # noqa: BLE001
+                    self._client_init_failed = True
                     logger.warning(
                         "[TickFlowFetcher] client init failed, treating source as unavailable: %s",
                         exc,
