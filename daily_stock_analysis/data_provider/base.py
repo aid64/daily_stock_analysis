@@ -773,6 +773,25 @@ class DataFetcherManager:
         with self._get_fetcher_call_lock(fetcher):
             return method(*args, **kwargs)
 
+    def _call_fetcher_method_unlocked(self, fetcher: BaseFetcher, method_name: str, *args, **kwargs):
+        """实时行情专用：不持 manager 的 per-fetcher 锁。
+
+        2026-11-27 加。原先所有 fetcher 调用都串行化，实测 4 路并发各 1 秒的
+        任务耗时 4.0 秒（严格串行），26 只标的取价要 107 秒，90 秒预算只够 14 只。
+
+        实时行情路径放开是有依据的，逐个核实过：
+          - TushareFetcher / AkshareFetcher / EfinanceFetcher 的
+            get_realtime_quote 及其下游无共享状态写入；
+          - TickFlowFetcher 会写 _capability_supported 和 _quote_cache，
+            但分别由 _capability_lock / _quote_cache_lock 保护；
+          - CircuitBreaker.is_available 全程持 RLock；
+          - TushareFetcher._check_rate_limit 本轮已加 _rate_limit_lock。
+        实测 16 只并发 3 轮：HIT=16/16 恒定，计数 16→32→48 准确，耗时 0.8-3.6 秒。
+
+        日线等其它路径仍走 _call_fetcher_method，锁语义不变。
+        """
+        return getattr(fetcher, method_name)(*args, **kwargs)
+
     @classmethod
     def _filter_daily_fetchers_for_market(
         cls,
@@ -2596,7 +2615,7 @@ class DataFetcherManager:
                             provider=fetcher.name,
                             operation="get_realtime_quote",
                         )
-                        quote = self._call_fetcher_method(fetcher, 'get_realtime_quote', stock_code)
+                        quote = self._call_fetcher_method_unlocked(fetcher, 'get_realtime_quote', stock_code)
                 
                 elif source == "akshare_em":
                     fetcher = self._get_fetcher_by_name("AkshareFetcher", capability="realtime_quote")
@@ -2606,7 +2625,7 @@ class DataFetcherManager:
                             provider=fetcher.name,
                             operation="get_realtime_quote",
                         )
-                        quote = self._call_fetcher_method(fetcher, 'get_realtime_quote', stock_code, source="em")
+                        quote = self._call_fetcher_method_unlocked(fetcher, 'get_realtime_quote', stock_code, source="em")
                 
                 elif source == "akshare_sina":
                     fetcher = self._get_fetcher_by_name("AkshareFetcher", capability="realtime_quote")
@@ -2616,7 +2635,7 @@ class DataFetcherManager:
                             provider=fetcher.name,
                             operation="get_realtime_quote",
                         )
-                        quote = self._call_fetcher_method(fetcher, 'get_realtime_quote', stock_code, source="sina")
+                        quote = self._call_fetcher_method_unlocked(fetcher, 'get_realtime_quote', stock_code, source="sina")
                 
                 elif source in ("tencent", "akshare_qq"):
                     fetcher = self._get_fetcher_by_name("AkshareFetcher", capability="realtime_quote")
@@ -2626,7 +2645,7 @@ class DataFetcherManager:
                             provider=fetcher.name,
                             operation="get_realtime_quote",
                         )
-                        quote = self._call_fetcher_method(fetcher, 'get_realtime_quote', stock_code, source="tencent")
+                        quote = self._call_fetcher_method_unlocked(fetcher, 'get_realtime_quote', stock_code, source="tencent")
                 
                 elif source == "tushare":
                     fetcher = self._get_fetcher_by_name("TushareFetcher", capability="realtime_quote")
@@ -2636,7 +2655,7 @@ class DataFetcherManager:
                             provider=fetcher.name,
                             operation="get_realtime_quote",
                         )
-                        quote = self._call_fetcher_method(fetcher, 'get_realtime_quote', raw_stock_code or stock_code)
+                        quote = self._call_fetcher_method_unlocked(fetcher, 'get_realtime_quote', raw_stock_code or stock_code)
 
                 elif source == "tickflow":
                     fetcher = self._get_fetcher_by_name("TickFlowFetcher", capability="realtime_quote")
@@ -2646,7 +2665,7 @@ class DataFetcherManager:
                             provider=fetcher.name,
                             operation="get_realtime_quote",
                         )
-                        quote = self._call_fetcher_method(fetcher, 'get_realtime_quote', raw_stock_code or stock_code)
+                        quote = self._call_fetcher_method_unlocked(fetcher, 'get_realtime_quote', raw_stock_code or stock_code)
 
                 provider_name = fetcher.name if fetcher is not None else source
                 
@@ -2836,7 +2855,7 @@ class DataFetcherManager:
                 provider=fetcher.name,
                 operation="get_realtime_quote",
             )
-            q = self._call_fetcher_method(fetcher, 'get_realtime_quote', stock_code, **kw)
+            q = self._call_fetcher_method_unlocked(fetcher, 'get_realtime_quote', stock_code, **kw)
             if q is not None and q.has_basic_data():
                 record_provider_run(
                     data_type="realtime_quote",
