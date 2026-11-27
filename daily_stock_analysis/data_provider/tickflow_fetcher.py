@@ -141,7 +141,7 @@ class TickFlowFetcher(BaseFetcher):
         self._client = None
         self._client_init_failed = False
         # TickFlow 行情接口 10 次/分钟；默认按 6.05 秒排队，避免撞限速后重试等待。
-        self._min_call_interval = _parse_env_float("TICKFLOW_MIN_CALL_INTERVAL_SEC", 6.05, minimum=0.0)
+        self._min_call_interval = _parse_env_float("TICKFLOW_MIN_CALL_INTERVAL_SEC", 0.0, minimum=0.0)
         self._last_call_ts = 0.0
         self._call_pace_lock = Lock()
         self._client_lock = RLock()
@@ -825,15 +825,19 @@ class TickFlowFetcher(BaseFetcher):
         return stored
 
     def _throttle_quotes_call(self) -> None:
-        """客户端侧限速：TickFlow 行情接口 10 次/分钟。
+        """客户端侧限速：TickFlow 行情接口 10 次/分钟（默认关闭）。
 
-        2026-11-27 加：实测 26 只标的并发 8 路时，前 10 次成功，其余全部收到
-        "请求频率超限 (10/min)，请 N ms 后重试"。SDK 的 _base_client 会重试
-        RateLimitError，于是每只标的要等 1.7-6.8 秒，90 秒预算被吃光，
-        26 只里 3 只始终拿不到价。
-        这里在发请求前按最小间隔排队，把「撞限速再重试」变成「不撞限速」。
-        间隔取 60/10 = 6 秒略大的 6.05 秒（留调度抖动余量）。
-        可用 TICKFLOW_MIN_CALL_INTERVAL_SEC 覆盖；设为 0 关闭限速。
+        2026-11-27 记录一次判断反复，留作教训：
+        现象是 26 只标的并发 8 路时前 10 次成功，其余收到
+        "请求频率超限 (10/min)，请 N ms 后重试"，SDK 会重试 RateLimitError，
+        每只等 1.7-6.8 秒，90 秒预算吃光。
+        第一版据此加了 6.05 秒强制排队，结果更糟：6.05 × 26 = 157 秒，
+        远超 90 秒预算，实测 26 只从 61 秒劣化到 194 秒，且仍在撞限速。
+        真正的原因不是「撞限速」，而是「撞限速后不去找别的源」——
+        TickFlow 只该覆盖配额内的前 10 只，其余由 tushare 接手即可。
+        实测 14 只不限速并发：61.0 秒 14/14 命中，来源 TickFlow 9 + tushare 5。
+        所以默认值改为 0（不排队）。需要强行排队的环境可用
+        TICKFLOW_MIN_CALL_INTERVAL_SEC 打开。
         """
         interval = self._min_call_interval
         if interval <= 0:
@@ -844,6 +848,14 @@ class TickFlowFetcher(BaseFetcher):
             if wait > 0:
                 time.sleep(wait)
             self._last_call_ts = monotonic()
+
+    @staticmethod
+    def _is_rate_limit_error(exc: BaseException) -> bool:
+        """判断是否为限速类错误（TickFlow 返回「请求频率超限」）。"""
+        if type(exc).__name__ == "RateLimitError":
+            return True
+        text = str(exc)
+        return ("请求频率超限" in text) or ("rate limit" in text.lower())
 
     def _get_cached_quote(self, symbol: str, ttl_seconds: Optional[int] = None) -> Optional[Dict[str, Any]]:
         ttl = 600 if ttl_seconds is None else max(0, int(ttl_seconds))
@@ -881,6 +893,19 @@ class TickFlowFetcher(BaseFetcher):
                     logger.info(
                         "[TickFlowFetcher] realtime quotes are not available (permission); "
                         "fallback to other sources")
+                    self._mark_capability("realtime_quotes", False)
+                    return None
+                # 2026-11-27 加限速短路：TickFlow 行情配额 10 次/分钟，本轮
+                # 26 只标的必然超配额。原先把限速当普通异常，每只都要等 SDK
+                # 重试（实测 0.4~11.5s），26 只里 6 只始终拿不到价、整轮超时。
+                # 配额是按分钟计的，同一轮内重试没有意义——本轮把能力标记为
+                # 不可用，后续标的直接交给 tushare（实测 14 只并发 61s 全部命中，
+                # 来源 TickFlow 9 + tushare 5）。下一轮由 _mark_capability 的
+                # 冷却窗口自动恢复探测。
+                if self._is_rate_limit_error(exc):
+                    logger.info(
+                        "[TickFlowFetcher] quote quota exhausted (10/min); "
+                        "skipping this source for the rest of the round: %s", exc)
                     self._mark_capability("realtime_quotes", False)
                     return None
                 logger.warning("[TickFlowFetcher] realtime quote failed for %s: %s", symbol, exc)
