@@ -25,6 +25,8 @@ import os
 import random
 import re
 import time
+import atexit
+import threading
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -191,6 +193,34 @@ def _is_us_code(stock_code: str) -> bool:
     return bool(re.match(r'^[A-Z]{1,5}(\.[A-Z])?$', code))
 
 
+_SHARED_EXECUTOR = None
+_EXECUTOR_INIT_LOCK = threading.Lock()
+
+
+def _shared_executor():
+    """模块级共享线程池：避免每次调用新建 executor 留下活到退出期的 worker。"""
+    global _SHARED_EXECUTOR
+    if _SHARED_EXECUTOR is not None:
+        return _SHARED_EXECUTOR
+    with _EXECUTOR_INIT_LOCK:
+        if _SHARED_EXECUTOR is None:
+            _SHARED_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="efinance-call")
+            atexit.register(_shutdown_shared_executor)
+    return _SHARED_EXECUTOR
+
+
+def _shutdown_shared_executor():
+    """进程退出前等待 worker 结束，避免 interpreter shutdown 期再 submit。"""
+    global _SHARED_EXECUTOR
+    ex = _SHARED_EXECUTOR
+    if ex is not None:
+        _SHARED_EXECUTOR = None
+        try:
+            ex.shutdown(wait=True, cancel_futures=True)
+        except Exception:  # noqa: BLE001 - 退出期不抛
+            pass
+
+
 def _ef_call_with_timeout(func, *args, timeout=None, **kwargs):
     """Run an efinance library call in a thread with a timeout.
 
@@ -205,12 +235,14 @@ def _ef_call_with_timeout(func, *args, timeout=None, **kwargs):
         timeout = _EF_CALL_TIMEOUT
     # Do NOT use 'with ThreadPoolExecutor(...)' here: the context manager calls
     # shutdown(wait=True) on __exit__, which would re-block on the hung thread.
-    executor = ThreadPoolExecutor(max_workers=1)
-    # 2026-11-27 修：future 原先只在 try 内赋值，而 finally 里读 future.done()。
-    # 一旦 executor.submit 本身抛（例如进程退出期 "cannot schedule new futures"），
-    # future 未绑定，finally 就抛 UnboundLocalError 覆盖原始异常，日志变成
-    # "cannot access local variable 'future' where it is not associated with a value"，
-    # 真实原因被掩盖。先置 None，finally 里判空。
+    # 2026-11-27 改：每次调用新建 ThreadPoolExecutor 会留下一批活到进程退出的
+    # worker。2s 排空对 30s 的 efinance 调用无效（实测排空后 done=[False, False]，
+    # 活跃线程=3），进程退出时这些 worker 再 submit 就抛
+    # "cannot schedule new futures after interpreter shutdown"。
+    # 改为模块级共享 executor + atexit 里 shutdown(wait=True)：
+    # worker 在解释器关闭之前就被等到结束，不再产生该错误。
+    # 共享池上限 4，避免并发实时行情链把线程数放大。
+    executor = _shared_executor()
     future = None
     try:
         future = executor.submit(func, *args, **kwargs)
@@ -222,13 +254,11 @@ def _ef_call_with_timeout(func, *args, timeout=None, **kwargs):
         # 10 条，且熔断器把它记成 efinance_etf 连续失败（掩盖了真实原因）。
         # 改为有界排空：先 cancel 未开始的，再最多等 1.5s。真正卡在 TCP 上的 worker
         # 仍不会被等（有上限），但多数慢调用能在此窗口内收尾，避免退出期二次异常。
-        executor.shutdown(wait=False, cancel_futures=True)
-        if future is not None:
-            _drain = time.time() + 1.5
-            while time.time() < _drain:
-                if future.done():
-                    break
-                time.sleep(0.05)
+        # 共享 executor 不在这里 shutdown（否则后续调用无法提交）；
+        # 进程退出时由 atexit 统一 shutdown(wait=True) 等待 worker 收尾。
+        # 超时的 worker 仍在跑，但不会再撞上 interpreter shutdown。
+        if future is not None and not future.done():
+            time.sleep(0.05)
 
 
 def _classify_eastmoney_error(exc: Exception) -> Tuple[str, str]:
