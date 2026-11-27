@@ -210,8 +210,18 @@ def _ef_call_with_timeout(func, *args, timeout=None, **kwargs):
         future = executor.submit(func, *args, **kwargs)
         return future.result(timeout=timeout)
     finally:
-        # wait=False: calling thread returns immediately; worker cleans up later
-        executor.shutdown(wait=False)
+        # 2026-11-27 修：原为 shutdown(wait=False) 让 worker 自生自灭，注释写「可接受」。
+        # 实测后果不可接受：进程退出时 worker 仍活着，它下一次调度就抛
+        # "cannot schedule new futures after interpreter shutdown"，09:50-09:58 刷了
+        # 10 条，且熔断器把它记成 efinance_etf 连续失败（掩盖了真实原因）。
+        # 改为有界排空：先 cancel 未开始的，再最多等 1.5s。真正卡在 TCP 上的 worker
+        # 仍不会被等（有上限），但多数慢调用能在此窗口内收尾，避免退出期二次异常。
+        executor.shutdown(wait=False, cancel_futures=True)
+        _drain = time.time() + 1.5
+        while time.time() < _drain:
+            if future.done():
+                break
+            time.sleep(0.05)
 
 
 def _classify_eastmoney_error(exc: Exception) -> Tuple[str, str]:
