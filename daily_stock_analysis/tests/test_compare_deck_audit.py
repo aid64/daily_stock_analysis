@@ -28,7 +28,8 @@ def _ledger(marks_dates, strategies=None):
 
 
 def _run_audit(monkeypatch, tmp_path, ledger_dict, log_text, live=None, last_result="0",
-               backup=True, snapshot=True, close_backup=True, now=None):
+               backup=True, snapshot=True, close_backup=True, now=None,
+               pit_log=None):
     led = tmp_path / "ledger.json"
     led.write_text(json.dumps(ledger_dict, ensure_ascii=False), encoding="utf-8")
     log = tmp_path / "task.log"
@@ -36,6 +37,11 @@ def _run_audit(monkeypatch, tmp_path, ledger_dict, log_text, live=None, last_res
     monkeypatch.setattr(mod, "LEDGER", led)
     monkeypatch.setattr(mod, "TASK_LOG", log)
     monkeypatch.setattr(mod, "BACKUP_ROOT", tmp_path / "backups")
+    # PIT 日志：审计用它区分「脚本没启动」与「部分活跃券失败」两种情况。
+    # 审计读的是 PROJECT_DIR / "logs" / "pit_refresh.log"，所以两者都要 patch。
+    (tmp_path / "logs").mkdir(exist_ok=True)
+    (tmp_path / "logs" / "pit_refresh.log").write_text(pit_log or "", encoding="utf-8")
+    monkeypatch.setattr(mod, "PROJECT_DIR", tmp_path)
     monkeypatch.setattr(mod, "CLOSE_BACKUP_ROOT", tmp_path / "backups_close")
     if backup:
         (tmp_path / "backups" / _today()).mkdir(parents=True)
@@ -574,3 +580,39 @@ def test_audit_passes_when_sources_healthy(monkeypatch, tmp_path):
     row = _row(rows, "数据源健康")
     assert row["status"] == "PASS", row
     assert rc == 0
+
+
+def test_audit_warns_pit_close_1_when_script_never_started(monkeypatch, tmp_path):
+    """PIT_Close=1 且日志里连 start 行都没有 → 脚本没启动，是故障不是设计退出。
+
+    2026-11-27 实测：refresh_pit.ps1 混入中文注释后 PowerShell 5.1 解析失败，
+    脚本立即 exit=1、不写任何日志。原审计把退出码 1 无条件当「设计性退出」，
+    于是 PIT 数据静默停在 11-26 而审计全程 PASS。
+    """
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    led = _ledger([_today()])
+    rc, out, rows = _run_audit(
+        monkeypatch, tmp_path, led,
+        f"{_today()}T09:00:00 intraday start" + chr(10) + f"{_today()}T09:00:01 intraday exit=0" + chr(10),
+        backup=False, snapshot=False, close_backup=False,
+        last_result={"DSA_PIT_Close": "1"},
+        pit_log="",
+    )
+    assert _row(rows, "任务结果")["status"] == "WARN"
+    assert "DSA_PIT_Close=1" in _row(rows, "任务结果")["detail"]
+    assert "未启动" in _row(rows, "任务结果")["detail"]
+
+
+def test_audit_passes_pit_close_1_when_last_log_round_succeeded(monkeypatch, tmp_path):
+    """PIT_Close=1 但日志末轮 exit=0 → 脚本能跑，1 是更早失败的残留，不判 WARN。"""
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    led = _ledger([_today()])
+    rc, out, rows = _run_audit(
+        monkeypatch, tmp_path, led,
+        f"{_today()}T09:00:00 intraday start" + chr(10) + f"{_today()}T09:00:01 intraday exit=0" + chr(10),
+        backup=False, snapshot=False, close_backup=False,
+        last_result={"DSA_PIT_Close": "1"},
+        pit_log=(f"{_today()}T16:40:00 pit-refresh start scope=active" + chr(10)
+                 + f"{_today()}T16:45:00 pit-refresh exit=0" + chr(10)),
+    )
+    assert _row(rows, "任务结果")["status"] == "PASS"

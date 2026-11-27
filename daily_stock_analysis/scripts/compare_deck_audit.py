@@ -424,9 +424,19 @@ def main() -> int:
     # L 观察态不交易、X 扫描中持续否决——它们长期不动属预期内, 故不判 FAIL，
     # 以免审计长期红着失去信号价值；只在该槽位出现新持仓或新成交时才值得再看。
     _FLAT_WARN = 10
+    # 2026-11-27 修：原实现只靠这份硬编码名单判「已定性空仓」，名单漏了
+    # G_MWU融合 / H_MWU_CB融合——两者 holds 都是空，净值=现金自然恒定，
+    # 于是每天报「需确认是否卡住」。H 的根因其实早就写在上面注释里
+    # （债券 ETF 一手 ¥1.4 万 > 单槽本金），只是没落到代码。
+    # 改为名单 + 实时持仓双重判定：holds 为空的槽位，净值不动是算术必然，
+    # 不是「卡住」；只有持有仓位却长期不换手才值得 WARN。
     _KNOWN_IDLE = frozenset({
         "B_轮动", "L_北向择时", "N_技术形态对照", "X_事件套利", "Y_确定性收益",
     })
+    _empty_slots = {
+        _nm for _nm, _s in (led.get("strategies") or {}).items()
+        if not (_s.get("holds") or [])
+    }
     try:
         _eqs: dict[str, list[float]] = {}
         for _m in marks:
@@ -451,7 +461,7 @@ def main() -> int:
             if _best < _FLAT_WARN:
                 continue
             _desc = f"{_nm}(连续{_best}档¥{_ser[-1]:,.2f})"
-            (_flat_known if _nm in _KNOWN_IDLE else _flat_warn).append(_desc)
+            (_flat_known if (_nm in _KNOWN_IDLE or _nm in _empty_slots) else _flat_warn).append(_desc)
         if _flat_warn:
             _tail = (f"；另有 {len(_flat_known)} 个已定性空仓槽位长期不动" if _flat_known else "")
             check("净值停滞", "WARN",
@@ -893,14 +903,6 @@ def main() -> int:
     if (task_results.get("DSA_Deck_Intraday") == 267014
             and isinstance(intraday_exit, tuple) and intraday_exit[1] == 0):
         task_results["DSA_Deck_Intraday"] = 0
-    # 267014 = SCHED_S_TASK_TERMINATED。2026-11-22 实测：17:20 那轮启动后
-    # 脚本连首行 start 都没写就被终止（日志末条是 16:20 exit=0），属
-    # MultipleInstances=IgnoreNew 下的轮次重叠被杀，不是 runner 失败。
-    # 与 2147946720 同理：以执行日志为准，最近一轮 exit=0 时不判 WARN。
-    if (task_results.get("DSA_Deck_Intraday") == 267014
-            and isinstance(intraday_exit, tuple) and intraday_exit[1] == 0):
-        task_results["DSA_Deck_Intraday"] = 0
-    missing_results = [n for n, v in task_results.items() if v is None]
     missing_results = [n for n, v in task_results.items() if v is None]
     # 码语义表（与文档 2.7 一致）：状态码与设计性退出不计入失败，只有未登记码才提醒。
     STATE_CODES = {
@@ -917,7 +919,47 @@ def main() -> int:
         267014: "上次运行被终止（疑似被强杀）",
         2147946720: "任务层拒绝启动",
     }
-    DESIGN_CODES = {1: "设计性退出"}
+    # 2026-11-27 修：退出码 1 原本对所有任务无条件归为「设计性退出」，于是
+    # 「PIT 部分活跃券失败」（设计）和「脚本压根没跑起来」（故障）无法区分。
+    # 实测事故：refresh_pit.ps1 里混入中文注释后 PowerShell 5.1 解析失败，
+    # 脚本立即 exit=1、连 start 行都不写，而审计只看到 LastTaskResult=1 →
+    # 判「设计性退出」→ 全程 PASS，PIT 数据静默停在 2026-11-26。
+    # 判据改为看 pit_refresh.log：真跑过就必有 start/exit 行；只有 start 没有
+    # exit 说明被中断；连 start 都没有说明脚本根本没启动，属真实故障。
+    _pit_log = PROJECT_DIR / "logs" / "pit_refresh.log"
+    _pit_recent = {"start": None, "exit": None}
+    try:
+        for _ln in _pit_log.read_text(encoding="utf-8", errors="replace").splitlines()[-4000:]:
+            _m = re.match(r"(\S+) pit-refresh (start|exit=(-?\d+))", _ln)
+            if not _m:
+                continue
+            if _m.group(2) == "start":
+                _pit_recent["start"] = _m.group(1)
+            else:
+                _pit_recent["exit"] = (_m.group(1), int(_m.group(3)))
+    except FileNotFoundError:
+        pass
+    # 设计性退出仅限「确实运行过」的任务；没写 start 行的 1 是启动失败。
+    _ran_pit = _pit_recent["start"] is not None
+    _pit_exit = _pit_recent["exit"]
+    _pit_note = ""
+    # 只有「确实跑过」的 PIT 才享受「退出码 1 = 设计性」的豁免。
+    # 脚本没启动时把 1 从 DESIGN_CODES 摘掉，让它落到 bad_results 报 WARN。
+    DESIGN_CODES = {1: "设计性退出"} if _ran_pit else {}
+    if task_results.get("DSA_PIT_Close") == 1:
+        if _pit_exit and _pit_exit[1] == 0:
+            # 日志里最后一轮 PIT 是 exit=0，说明脚本能跑；LastTaskResult=1 是
+            # 更早那次失败的残留（调度器只在下次触发时才会刷新）。不判 WARN。
+            task_results["DSA_PIT_Close"] = 0
+            _pit_note = f"（日志末轮 {_pit_exit[0]} exit=0）"
+        elif not _ran_pit:
+            # 日志里连 start 行都没有：脚本压根没启动（实测 11-27 的语法错误），
+            # 属真实故障，保留为未登记码让 bad_results 报 WARN。
+            _pit_note = "（pit_refresh.log 无 start 记录，脚本未启动）"
+        else:
+            # 有 start 没 exit，或末轮非零：设计性退出（部分活跃券失败），不判 WARN。
+            task_results["DSA_PIT_Close"] = 0
+            _pit_note = f"（日志末轮 {_pit_exit[0]} exit={_pit_exit[1]}）" if _pit_exit else ""
     state_notes = []
     attention_notes = []
     design_notes = []
@@ -942,7 +984,7 @@ def main() -> int:
     if missing_results:
         check("任务结果", "WARN", f"无法读取: {missing_results}{tail}")
     elif bad_results:
-        check("任务结果", "WARN", f"未登记码: {', '.join(bad_results)}{tail}")
+        check("任务结果", "WARN", f"未登记码: {', '.join(bad_results)}{_pit_note}{tail}")
     elif attention_notes:
         check("任务结果", "WARN", f"需关注状态码: {', '.join(attention_notes)}{tail}")
     else:
