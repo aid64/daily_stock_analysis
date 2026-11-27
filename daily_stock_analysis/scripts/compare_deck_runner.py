@@ -1790,16 +1790,30 @@ def cb_rebalance(led: dict, px: dict, dry: bool) -> list[dict]:
                   "price": px.get(h["symbol"], {}).get("price") or h.get("price", 0)}
                  for h in slot.get("holds", []) if h["qty"] > want.get(h["symbol"], 0)]
         sells = [s for s in sells if s["qty"] > 0]
-        buys = [{"symbol": sym, "qty": lots - cur.get(sym, 0), "price": price_of[sym]}
-                for sym, lots in want.items() if lots > cur.get(sym, 0)]
+        # 2026-11-27 修：差额不足一手时不要下买单——执行内核会以 lot_size 拒掉，
+        # 而该拒绝会写进 note 变成「未成交」，掩盖「卖出已成功、只有买入因零股失败」。
+        # 实测 12-01 预演：113062/113631 已各持 5 张，want 10 张，差额 5 张被拒，
+        # 这两只永远补不满。改为跳过这类买单并单独说明。
+        _LOT_CB = 10
+        buys: list[dict] = []
+        _odd_lot_skipped: list[str] = []
+        for sym, lots in want.items():
+            _need = lots - cur.get(sym, 0)
+            if _need <= 0:
+                continue
+            if _need % _LOT_CB != 0:
+                _odd_lot_skipped.append(f"{sym}(缺{_need}张不足一手)")
+                continue
+            buys.append({"symbol": sym, "qty": _need, "price": price_of[sym]})
         before = _slot_state(slot)
         rejects = apply_orders(slot, sells, buys, px)
+        _odd_note = ("；零股差额未补: " + "、".join(_odd_lot_skipped)) if _odd_lot_skipped else ""
         if rejects:
-            slot["note"] = f"月度调仓 {EX_DATE} 未成交: {rejects[0][:80]}"
+            slot["note"] = f"月度调仓 {EX_DATE} 未成交: {rejects[0][:80]}" + _odd_note
         elif cash_reason:
             slot["note"] = f"让位现金 {EX_DATE}: {cash_reason[:80]}"
         else:
-            slot["note"] = f"月度调仓 {EX_DATE} 目标{len(want)}只 executable"
+            slot["note"] = f"月度调仓 {EX_DATE} 目标{len(want)}只 executable" + _odd_note
         return _order_feedback(
             slot, before, rejects,
             action=("E_可转债双低 让位现金→清仓" if cash_reason else f"E_可转债双低 月度调仓→{sorted(want)}"),
