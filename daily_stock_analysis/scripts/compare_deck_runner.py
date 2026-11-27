@@ -3747,10 +3747,14 @@ def run_close(dry: bool) -> str:
     today = EX_DATE.isoformat()
     # 核心基准缺价时整轮顺延：否则 marks 会被记成「只剩现金」，且 close_done
     # 会让后续恢复的轮次不再补写。重试一次行情后仍缺即返回【异常】。
+    #
+    # 2026-11-27 修：这里原本还有一次 ensure_prices(px, core_missing)。但
+    # _CORE_BENCHMARKS 是 strategies 的子集，上面的 _missing_hold_quotes 已把
+    # 全部普通持仓（含核心基准）补齐过；ensure_prices 自身幂等（有价即返回），
+    # 所以这一次调用不会重复取价，只是白建一个 DataFetcherManager——
+    # 而 manager 初始化要 21.5 秒（实测 3 次「已初始化 8 个数据源」）。
+    # 保留判定与异常返回，去掉重复补齐。
     core_missing = _core_missing_quotes(led, px)
-    if core_missing:
-        ensure_prices(px, core_missing)
-        core_missing = _core_missing_quotes(led, px)
     if core_missing:
         msg = f"【异常】收盘缺价 {core_missing}，本轮不写 marks/注册表，待后续轮重试"
         log.warning(msg)
