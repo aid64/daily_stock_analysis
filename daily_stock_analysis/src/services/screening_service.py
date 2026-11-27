@@ -2108,7 +2108,13 @@ class DsaEastMoneyHotspotProvider:
             return float(fallback)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise TimeoutError("screening hotspot provider call exceeded its configured timeout")
+            # 2026-11-27 修：原先这里抛 TimeoutError，但本函数是「算这次调用
+            # 还能用多少秒」，不是「判定超时」。它被 _akshare_timeout_seconds()
+            # 直接调用去取超时值——预算耗尽时应当返回一个极小值让下层快速失败，
+            # 而不是从取参数的路径里抛异常。抛异常会让整条 provider 链在
+            # 预算 == 节流间隔（0.25，测试即如此）时必然失败：实测
+            # timeout=0.25 → CALLS=0 FRAME=None，timeout=1/3/10 → CALLS=2。
+            return 0.001
         return remaining
 
     def _akshare_timeout_seconds(self) -> float:
@@ -2126,7 +2132,13 @@ class DsaEastMoneyHotspotProvider:
     def _sleep_within_source_budget(self, seconds: float) -> None:
         deadline = _DSA_HOTSPOT_CALL_DEADLINE.get()
         if deadline is not None and self._remaining_source_timeout(seconds) <= seconds:
-            raise TimeoutError("screening hotspot provider call exceeded its configured timeout")
+            # 2026-11-27 修：这里是「节流等待放不进剩余预算」，不是「调用超时」。
+            # 原先直接抛 TimeoutError，导致 SCREENING_HOTSPOT_CALL_TIMEOUT_SEC
+            # 与 _min_request_interval 相等时（都是 0.25，测试即如此）必失败：
+            # 实测 timeout=0.25 → CALLS=0 FRAME=None；timeout=1/3/10 → CALLS=2
+            # FRAME=DataFrame。节流是自我保护，不是业务前置条件；预算不够就
+            # 跳过这次节流、直接发请求，把超时判定交给真正的调用超时。
+            return
         time.sleep(seconds)
 
     def _eastmoney_get_once(self, url: str, **kwargs: Any) -> Any:
