@@ -498,8 +498,12 @@ def realtime_quotes(codes: list[str]) -> dict[str, dict]:
         # 改用 submit + as_completed 并设总超时：到点即返回已拿到的，未完成的记
         # unavailable。超时按标的数缩放（每只 8s，下限 20s，上限 90s）。
         from concurrent.futures import as_completed as _as_completed
+        # 2026-11-27 调：max_workers 4 → 8。实测 23 只转债在 4 并发下 90s 预算
+        # 仍剩 14 只未完成——单只首次调用要 16s（tickflow 客户端构建 13s +
+        # tushare 1.7s），4 个 worker 排 6 轮就吃满预算。8 并发把排队轮数砍半。
+        # 预算按每只 8s 不变：它约束的是「总时长上限」，不是并发度。
         _deadline = min(90.0, max(20.0, 8.0 * len(codes)))
-        pool = ThreadPoolExecutor(max_workers=4)
+        pool = ThreadPoolExecutor(max_workers=8)
         try:
             _futs = {pool.submit(_one, c): c for c in codes}
             try:

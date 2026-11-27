@@ -2760,7 +2760,11 @@ class DataFetcherManager:
             from src.core.paper_execution import AssetClass
             from src.services import deck_registry
             _sym = getattr(quote, "code", "") or getattr(quote, "symbol", "") or ""
-            if _sym and deck_registry.classify_symbol(_sym) == AssetClass.CB:
+            # ETF 与转债同样没有 volume_ratio/pe_ratio/total_mv 等股票专属字段。
+            # 实测 511010（国债 ETF）：tushare 1.7s 就拿到价，但被判「需补充」后
+            # 继续走 efinance 6.2s + akshare 129.5s + pytdx 33.0s + tickflow 13.2s，
+            # 单只 191.6s，把整轮 90s 预算吃光，其余标的全部超时不可用。
+            if _sym and deck_registry.classify_symbol(_sym) in (AssetClass.CB, AssetClass.ETF):
                 return False
         except Exception:  # noqa: BLE001 - 分类失败时退回原有判定
             pass
