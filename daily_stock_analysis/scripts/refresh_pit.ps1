@@ -45,19 +45,26 @@ try {
             ForEach-Object { Add-Content -Path $LogFile -Value "$_" -Encoding UTF8 }
     }
     $code = $LASTEXITCODE
-    # 2026-11-27 修：原实现只在 tail 完全成功（exit=0）时才 assemble。
-    # 但 tail 是「逐只滚动更新」，部分券失败时它仍已成功写入大量新行：
-    # 11-26 实测 212 只更新到 11-26、106 只活跃券取数失败 → exit=1 →
-    # assemble 被整步跳过 → convertible_pit.parquet 永远停在 11-25，
-    # 而审计读的是 parquet，于是「PIT 新鲜度」连续 WARN、E/H 拿不到新数据。
-    # 只要 tail 有进展（exit 0 或 1，1 仅表示部分活跃券失败），就应当 assemble，
-    # 把已写入 CSV 的新行落到 parquet；退出码仍如实传播，供告警与下轮重试。
+    # 2026-11-27 fix: the original only ran assemble when tail fully succeeded
+    # (exit=0). tail updates instrument by instrument, so a partial failure still
+    # leaves many freshly written rows behind: on 11-26, 212 instruments updated
+    # through 11-26 while 106 active ones failed to fetch -> exit=1 -> assemble
+    # was skipped entirely -> convertible_pit.parquet stayed at 11-25. The audit
+    # reads the parquet, so "PIT freshness" warned every day and E/H never saw
+    # new data. As long as tail made progress (exit 0 or 1, where 1 only means
+    # some active instruments failed) assemble must run, persisting the rows that
+    # did land. The exit code still propagates so alerting and retry keep working.
+    #
+    # NOTE: keep this file ASCII-only. PowerShell 5.1 on zh-CN reads BOM-less
+    # UTF-8 as ANSI; a previous edit put CJK comments here and the parser then
+    # reported "Missing closing }" and "Try statement is missing its Catch or
+    # Finally block", so the script stopped running entirely and PIT went stale.
     if ($code -eq 0 -or $code -eq 1) {
         & $py $AssemblePy --assemble-only --start 2018 2>&1 |
             ForEach-Object { Add-Content -Path $LogFile -Value "$_" -Encoding UTF8 }
         $assembleCode = $LASTEXITCODE
         if ($assembleCode -ne 0) {
-            Add-Content -Path $LogFile -Value "assemble 失败 exit=$assembleCode（tail exit=$code）" -Encoding UTF8
+            Add-Content -Path $LogFile -Value "assemble failed exit=$assembleCode (tail exit=$code)" -Encoding UTF8
             $code = $assembleCode
         }
     }
