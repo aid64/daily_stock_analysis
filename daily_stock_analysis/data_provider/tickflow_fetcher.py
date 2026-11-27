@@ -175,7 +175,21 @@ class TickFlowFetcher(BaseFetcher):
 
         with self._client_lock:
             if self._client is None:
-                self._client = self._build_client()
+                # 2026-11-27 加保护：_build_client 内部 TickFlow(...) 会构造
+                # httpx.Client，它按 NO_PROXY 解析代理例外。实测本机 NO_PROXY 含
+                # "[::1]" 时 httpx 抛 InvalidURL("Invalid port: ':1]'")，异常从
+                # 这里直接穿到 get_realtime_quote 的调用方——13.9 秒后炸，整条
+                # 实时行情链因此中断。客户端构建失败应视为「本数据源不可用」，
+                # 让其他源接手，而不是把异常抛给上层。
+                try:
+                    self._client = self._build_client()
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "[TickFlowFetcher] client init failed, treating source as unavailable: %s",
+                        exc,
+                    )
+                    self._mark_capability("realtime_quotes", False)
+                    return None
             return self._client
 
     def _fetch_raw_data(
