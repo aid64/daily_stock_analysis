@@ -3673,10 +3673,17 @@ def run_open(dry: bool, *, force: bool = False) -> str:
     # 跨窗时内核以 session_closed 拒单，注册表留待收盘续做（2026-11-02 修）。
     global _EXECUTION_GATE
     _EXECUTION_GATE = lambda: _open_fills_ok(datetime.now())
+    # 2026-11-27 加兜底：_run_due_registries 内部每个子任务都有 except 保护，但
+    # 注册表层（如 ctrl 结构异常、save_ledger 前的组装）仍可能抛。原先异常会直接
+    # 穿出到 main，导致本轮已完成的成交不落盘、注册表状态丢失、只留一个无上下文的
+    # exit=1。改为捕获后返回【异常】消息，仍走下方的落盘与通知路径。
     try:
         registry_msgs = _run_due_registries(
             led, ctrl, px, dry, fills_ok=True, defer_engine_on_period_start=True,
             open_gate=_EXECUTION_GATE)
+    except Exception as exc:  # noqa: BLE001
+        log.error("开盘轮注册表执行失败: %r", exc)
+        registry_msgs = [f"【异常】开盘轮注册表执行失败: {exc!r:.120}"]
     finally:
         _EXECUTION_GATE = None
     after = json.dumps(
