@@ -195,18 +195,27 @@ def _is_us_code(stock_code: str) -> bool:
 
 _SHARED_EXECUTOR = None
 _EXECUTOR_INIT_LOCK = threading.Lock()
+_ATEXIT_REGISTERED = False
 
 
 def _shared_executor():
     """模块级共享线程池：避免每次调用新建 executor 留下活到退出期的 worker。"""
     global _SHARED_EXECUTOR
-    if _SHARED_EXECUTOR is not None:
-        return _SHARED_EXECUTOR
+    ex = _SHARED_EXECUTOR
+    # 2026-11-27：atexit 的 shutdown(wait=True) 与仍在运行的调用存在竞态——
+    # 退出期若还有线程调用本函数，拿到的是已关闭的池，submit 就抛
+    # "cannot schedule new futures after shutdown"。检测到已关闭则重建。
+    if ex is not None and not getattr(ex, "_shutdown", False):
+        return ex
     with _EXECUTOR_INIT_LOCK:
-        if _SHARED_EXECUTOR is None:
-            _SHARED_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="efinance-call")
+        ex = _SHARED_EXECUTOR
+        if ex is not None and not getattr(ex, "_shutdown", False):
+            return ex
+        _SHARED_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="efinance-call")
+        if not _ATEXIT_REGISTERED:
             atexit.register(_shutdown_shared_executor)
-    return _SHARED_EXECUTOR
+            globals()["_ATEXIT_REGISTERED"] = True
+        return _SHARED_EXECUTOR
 
 
 def _shutdown_shared_executor():
