@@ -31,6 +31,16 @@ NOTIFICATION_ROUTE_CONFIGS: Dict[str, Dict[str, str]] = {
         "config_attr": "notification_system_error_channels",
         "description": "Routes future system error notifications.",
     },
+    # 2026-11-27 加：对比盘（strategy compare deck）通知一直在用这个路由类型，
+    # 但路由表里没有登记，于是每次 send 都走「未知路由」兜底：打一条 WARNING，
+    # 并把消息发给全部已配置渠道。当前只有一个飞书渠道所以看不出差别，
+    # 一旦加了第二个渠道，对比盘就会绕过 NOTIFICATION_*_CHANNELS 的过滤。
+    # 实测今日 27 条 WARNING 全部来自这里。
+    "strategy_compare": {
+        "env_key": "NOTIFICATION_STRATEGY_COMPARE_CHANNELS",
+        "config_attr": "notification_strategy_compare_channels",
+        "description": "Routes strategy-compare deck notifications.",
+    },
 }
 
 
