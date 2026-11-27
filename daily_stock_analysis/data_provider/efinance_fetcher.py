@@ -206,6 +206,12 @@ def _ef_call_with_timeout(func, *args, timeout=None, **kwargs):
     # Do NOT use 'with ThreadPoolExecutor(...)' here: the context manager calls
     # shutdown(wait=True) on __exit__, which would re-block on the hung thread.
     executor = ThreadPoolExecutor(max_workers=1)
+    # 2026-11-27 修：future 原先只在 try 内赋值，而 finally 里读 future.done()。
+    # 一旦 executor.submit 本身抛（例如进程退出期 "cannot schedule new futures"），
+    # future 未绑定，finally 就抛 UnboundLocalError 覆盖原始异常，日志变成
+    # "cannot access local variable 'future' where it is not associated with a value"，
+    # 真实原因被掩盖。先置 None，finally 里判空。
+    future = None
     try:
         future = executor.submit(func, *args, **kwargs)
         return future.result(timeout=timeout)
@@ -217,11 +223,12 @@ def _ef_call_with_timeout(func, *args, timeout=None, **kwargs):
         # 改为有界排空：先 cancel 未开始的，再最多等 1.5s。真正卡在 TCP 上的 worker
         # 仍不会被等（有上限），但多数慢调用能在此窗口内收尾，避免退出期二次异常。
         executor.shutdown(wait=False, cancel_futures=True)
-        _drain = time.time() + 1.5
-        while time.time() < _drain:
-            if future.done():
-                break
-            time.sleep(0.05)
+        if future is not None:
+            _drain = time.time() + 1.5
+            while time.time() < _drain:
+                if future.done():
+                    break
+                time.sleep(0.05)
 
 
 def _classify_eastmoney_error(exc: Exception) -> Tuple[str, str]:
