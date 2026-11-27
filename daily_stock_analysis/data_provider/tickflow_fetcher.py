@@ -805,6 +805,16 @@ class TickFlowFetcher(BaseFetcher):
             try:
                 quotes = client.quotes.get(symbols=[symbol])
             except Exception as exc:
+                # 2026-11-27 加权限错误短路：本路径原先把 403 当普通异常，每次都要
+                # 等 SDK 的 30s timeout 才返回（实测逐只 15~27s，一轮 271s 里约 150s
+                # 耗在这里）。403 是永久性错误，重试无意义，且 API 明明 1.3s 就返回了。
+                # 与 batch_daily / universe 路径一致：标记能力不可用后直接返回。
+                if self._is_permission_error(exc):
+                    logger.info(
+                        "[TickFlowFetcher] realtime quotes are not available (permission); "
+                        "fallback to other sources")
+                    self._mark_capability("realtime_quotes", False)
+                    return None
                 logger.warning("[TickFlowFetcher] realtime quote failed for %s: %s", symbol, exc)
                 return None
             self._store_quotes(quotes)
