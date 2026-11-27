@@ -77,6 +77,33 @@ from src.utils.market_review_region import normalize_market_review_region_lenien
 
 logger = logging.getLogger(__name__)
 
+
+# 2026-11-27 修：类属性求值早于 setup_env()。Config 是 dataclass，字段默认值在
+# class 定义时（import 阶段）就调用 os.getenv 求值；而 setup_env() 要到 Config()
+# 构造时才被调用。两者顺序颠倒，导致 .env 里的值对「类属性默认值」完全无效——
+# 实测 TUSHARE_RATE_LIMIT_PER_MINUTE=500（15000 积分账号）始终被读成 80
+# （免费档默认），限速按免费档算，白白浪费 6 倍配额。
+# 这里在类定义前先把 .env 载入 os.environ（override=False，保持系统环境优先），
+# 让后续所有类属性的 os.getenv 都能拿到真实值。setup_env() 之后仍照常执行，
+# 负责它自己的 override / 敏感键处理，行为不变。
+def _bootstrap_dotenv_before_class_attrs() -> None:
+    try:
+        from dotenv import load_dotenv
+
+        _env_file = os.getenv("ENV_FILE")
+        _env_path = (
+            Path(_env_file)
+            if _env_file
+            else Path(__file__).parent.parent / ".env"
+        )
+        if _env_path.exists():
+            load_dotenv(dotenv_path=_env_path, override=False)
+    except Exception:  # noqa: BLE001 - 载入失败时退回系统环境变量
+        pass
+
+
+_bootstrap_dotenv_before_class_attrs()
+
 @dataclass
 class ConfigIssue:
     """Structured configuration validation issue with a severity level.
