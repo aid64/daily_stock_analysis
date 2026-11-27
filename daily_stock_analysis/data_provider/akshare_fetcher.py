@@ -1679,7 +1679,19 @@ class AkshareFetcher(BaseFetcher):
 
                         api_elapsed = _time.time() - api_start
                         logger.info(f"[API返回] ak.fund_etf_spot_em 成功: 返回 {len(df)} 只ETF, 耗时 {api_elapsed:.2f}s")
-                        circuit_breaker.record_success(source_key)
+                        # 2026-11-27 加耗时熔断：ak.fund_etf_spot_em 内部按板块遍历，
+                        # 慢时单次可达数分钟（实测 09:31 那轮 16 批 × 13.5s ≈ 3.6 分钟，
+                        # 整轮 open 被拖住）。熔断器原本只看成功/失败次数，慢但成功永远
+                        # 不熔断，于是每轮都付这个代价。超过阈值按失败计，触发冷却后
+                        # 后续轮次直接跳过该源，由其他源顶上。
+                        if api_elapsed > 20.0:
+                            logger.warning(
+                                f"[熔断器] {source_key} 单次耗时 {api_elapsed:.1f}s 超过 20s 阈值，"
+                                f"按失败计入熔断（返回数据仍使用）")
+                            circuit_breaker.record_failure(
+                                source_key, f"slow: {api_elapsed:.1f}s")
+                        else:
+                            circuit_breaker.record_success(source_key)
                         break
                     except Exception as e:
                         last_error = e
