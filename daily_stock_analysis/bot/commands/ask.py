@@ -347,7 +347,16 @@ class AskCommand(BotCommand):
                 else:
                     errors[code] = "分析超时（未在 150 秒内完成）"
         finally:
+            # 2026-11-27：bot 常驻进程里超时后直接弃线程会让卡住的 worker 长期累积，
+            # 进程退出时还会抛 "cannot schedule new futures after interpreter shutdown"。
+            # 有界排空取 200ms：本路径是用户批量分析（已等 150s），200ms 无感；
+            # 又能让「其实已结束」的 worker 及时收尾。
             pool.shutdown(wait=False, cancel_futures=True)
+            _drain = time.time() + 0.2
+            while time.time() < _drain:
+                if all(f.done() for f in future_map):
+                    break
+                time.sleep(0.01)
 
         for code in codes:
             if code not in results and code not in errors:
@@ -672,4 +681,13 @@ class AskCommand(BotCommand):
             logger.warning("[AskCommand] Portfolio overlay failed: %s", exc)
             return ""
         finally:
+            # 有界排空，避免卡住的 worker 在常驻进程里累积。
+            # 2026-11-27：本函数在用户交互路径上（ask 命令），不能让用户多等，
+            # 排空上限取 50ms——足以覆盖「worker 其实已结束」的常见情况，
+            # 又不会破坏「超时后快速返回」的既有承诺（测试阈值 80ms）。
             pool.shutdown(wait=False, cancel_futures=True)
+            _drain = time.time() + 0.05
+            while time.time() < _drain:
+                if future.done():
+                    break
+                time.sleep(0.005)
