@@ -1,6 +1,6 @@
 # ============================================================
-# compare_deck_task.ps1 - 多策略对比盘计划任务包装
-# 对齐 track_etf_momentum.ps1 形态。ASCII-only (PowerShell 5.1
+# compare_deck_task.ps1 - multi-strategy comparison deck task wrapper
+# Mirrors track_etf_momentum.ps1. ASCII-only (PowerShell 5.1
 # reads BOM-less UTF-8 as ANSI on zh-CN systems).
 # Scheduled tasks:
 #   schtasks /Create /TN "DSA_Deck_Intraday" /TR "powershell -NoProfile -ExecutionPolicy Bypass -File D:\daily_stock_analysis\daily_stock_analysis\scripts\compare_deck_task.ps1 -Mode intraday" /SC MINUTE /MO 20 /F

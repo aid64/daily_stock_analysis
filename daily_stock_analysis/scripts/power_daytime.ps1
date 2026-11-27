@@ -71,7 +71,7 @@ foreach ($l in (powercfg /list)) {
     }
 $schemes = @($schemes | Select-Object -Unique)
 $listedCount = $schemes.Count
-# 注册表兜底：powercfg /list 可能不列出隐藏方案，而隐藏方案同样会生效
+# Registry fallback: powercfg /list may not list hidden schemes, yet a hidden
 $bs = [string][char]92
 $proot = 'HKLM:' + $bs + 'SYSTEM' + $bs + 'CurrentControlSet' + $bs + 'Control' + $bs + 'Power' + $bs + 'User' + $bs + 'PowerSchemes'
 $extraAdded = 0

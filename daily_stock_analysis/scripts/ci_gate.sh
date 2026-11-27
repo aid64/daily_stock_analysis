@@ -8,6 +8,11 @@ syntax_check() {
   python -m py_compile src/storage.py src/scheduler.py src/search_service.py
   python -m py_compile src/market_analyzer.py src/stock_analyzer.py
   python -m py_compile data_provider/*.py
+  echo "==> backend-gate: PowerShell wrapper encoding check"
+  # PowerShell 5.1 on zh-CN decodes BOM-less UTF-8 as ANSI, so CJK inside a
+  # string literal makes the script unparseable. On 2026-11-27 that silently
+  # disabled refresh_pit.ps1 and froze PIT data for a day - see the checker.
+  python scripts/check_ps1_encoding.py
 }
 
 flake8_checks() {

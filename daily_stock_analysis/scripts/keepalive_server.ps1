@@ -1,14 +1,14 @@
 # ============================================================
-# keepalive_server.ps1 — DSA server 守护（审计第 10 条修复）
+# keepalive_server.ps1 - DSA server watchdog (audit item 10 fix)
 # ============================================================
-# 背景：账户中心系统的可用性 = server 进程的可用性，而它是已知数周的
-# 单点故障（2026-09-18 整个交易日因此丢了决策包）。
-# 用法：由 Windows 计划任务每 10 分钟调用一次（注册命令见
-# docs/REFACTOR-PLAN-STRATEGY-CENTRIC.md S0.5）；也可手动执行。
-# 行为：端口探测（2s 超时）不通才拉起，避免重复启动；
-# 拉起动作用 hidden 窗口 + 日志留痕（logs/keepalive.log）。
-# 2026-10-29: if the port is down but a main.py --serve process already
-# exists (startup in progress), wait for it instead of starting a second
+# Background: the account-centre system is only as available as the server
+# process, which has been a known single point of failure for weeks
+# (2026-09-18: a whole trading day lost its decision package that way).
+# Usage: invoked by a Windows scheduled task every 10 minutes (registration
+# command in docs/REFACTOR-PLAN-STRATEGY-CENTRIC.md S0.5); can also be run
+# by hand. Behaviour: probe the port (2s timeout) and only start the server
+# when it is down, so duplicate starts are avoided; the launch uses a hidden
+# window and leaves a trail in logs/keepalive.log.
 # server; observed duplicate at 02:01 when a manual and scheduled run raced.
 # ============================================================
 
@@ -28,7 +28,7 @@ if ($env:NO_PROXY) {
     $env:NO_PROXY = ($cleanNoProxy -join ',')
 }
 $Port = 8000
-$ProjectRoot = Split-Path -Parent $PSScriptRoot   # scripts/ 的上级 = daily_stock_analysis/
+$ProjectRoot = Split-Path -Parent $PSScriptRoot   # scripts/ parent = daily_stock_analysis/
 $LogFile = Join-Path $ProjectRoot "logs\keepalive.log"
 
 function Test-ServerAlive {
