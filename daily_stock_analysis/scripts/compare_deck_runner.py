@@ -514,9 +514,19 @@ def realtime_quotes(codes: list[str]) -> dict[str, dict]:
                 log.warning("实时行情链超时 %.0fs, 未完成 %d 只按不可用处理: %s",
                             _deadline, len(_left), _left[:5])
         finally:
-            # 不等待卡住的线程（wait=False），否则超时形同虚设；线程为 daemon 语义，
-            # 进程退出时由解释器回收。
+            # 2026-11-27 修：原用 shutdown(wait=False) 让卡住的线程自生自灭，实测
+            # 主线程继续走、进程稍后退出，而后台线程仍在调 _one → 抛
+            # "cannot schedule new futures after interpreter shutdown"（09:35 实况），
+            # open 轮因此没有 exit 记录。
+            # 改为有界等待：先 cancel 未开始的，再最多等 2s 让已开始的收尾。
+            # 2s 而非 5s 是量出来的：5s 版本让 total 从 20s 涨到 25s（实测），
+            # 超出「有界」本意；2s 足以覆盖多数慢调用的收尾，又不明显拉长总时长。
             pool.shutdown(wait=False, cancel_futures=True)
+            _drain_deadline = time.time() + 2.0
+            while time.time() < _drain_deadline:
+                if all(_f.done() for _f in _futs):
+                    break
+                time.sleep(0.1)
     except Exception as exc:
         log.error("实时行情链整体失败: %r", exc)
     return out
