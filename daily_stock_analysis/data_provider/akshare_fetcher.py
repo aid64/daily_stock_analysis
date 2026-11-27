@@ -274,8 +274,14 @@ def _to_sina_tx_symbol(stock_code: str) -> str:
     base = (raw.split(".")[0] if "." in raw else raw).strip()
     if is_bse_code(base):
         return f"bj{base}"
-    # Shanghai: 60xxxx, 5xxxx (ETF), 90xxxx (B-shares)
-    if base.startswith(("6", "5", "90")):
+    # Shanghai: 60xxxx, 5xxxx (ETF), 90xxxx (B-shares),
+    # 110xxx/111xxx/113xxx/118xxx (可转债), 132xxx (可交换债)。
+    # 2026-11-27 修：原先只认 6/5/90，113062 等沪市转债落到默认分支拼成
+    # "sz113062"，新浪/腾讯都查不到 → 返回空 → 记 empty_response/
+    # insufficient_fields，把 akshare_sina / akshare_tencent 双双推进熔断，
+    # 实时行情退化成只剩 tickflow 单源（今日 37 次全部来自它）。
+    # 实测 sh113062 在两源都返回完整数据（新浪 34 字段、腾讯 88 字段）。
+    if base.startswith(("6", "5", "90", "110", "111", "113", "118", "132")):
         return f"sh{base}"
     return f"sz{base}"
 
