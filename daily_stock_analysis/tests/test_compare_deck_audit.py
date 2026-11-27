@@ -239,11 +239,26 @@ def test_audit_warns_missing_backup_and_snapshot(monkeypatch, tmp_path):
     assert _row(rows, "备份")["status"] == "WARN"
     assert _row(rows, "收盘备份")["status"] == "WARN"
     # 2026-11-26：收盘快照在 17:30 才由审计任务生成，未到点属「时间未到」而非
-    # 「证据缺失」，审计改为 PASS 并说明；到点仍缺才 WARN。测试按当前时刻断言，
-    # 保留「到点缺失必须 WARN」这一核心意图。
+    # 「证据缺失」，审计改为 PASS 并说明；到点仍缺才 WARN。
+    #
+    # 2026-11-27 修：原实现用真实时钟推算期望值，但 _run_audit 默认把审计时钟钉在
+    # 10:00（见其 now 参数）。两者一旦不一致就误判：白天跑恰好都是 PASS 掩盖了问题，
+    # 17:30 后跑则期望 WARN、实际 PASS（实测 2026-11-27 22:xx 全量回归挂在这里，
+    # 同文件单独跑 34 passed）。审计的时间判断本身是对的，改为显式给 _run_audit 传
+    # now，把「未到点 PASS / 到点 WARN」两种时刻都固定下来验证。
     from datetime import datetime as _dt
-    _snap_due = _dt.now().hour * 100 + _dt.now().minute >= 1730
-    assert _row(rows, "收盘快照")["status"] == ("WARN" if _snap_due else "PASS")
+
+    def _snapshot_status_at(hour: int) -> str:
+        _, _, _rows = _run_audit(monkeypatch, tmp_path, led,
+                                 f"{_today()}T09:00:00 intraday start" + chr(10) + f"{_today()}T09:00:01 intraday exit" + chr(10),
+                                 backup=False, snapshot=False, close_backup=False,
+                                 now=_dt(2026, 11, 26, hour, 0))
+        return _row(_rows, "收盘快照")["status"]
+
+    # 17:30 前：快照尚未到生成时间，属「时间未到」而非证据缺失
+    assert _snapshot_status_at(10) == "PASS"
+    # 17:30 后：应已生成却缺失，必须 WARN
+    assert _snapshot_status_at(18) == "WARN"
     assert "样本不足" in out
     assert "结论: 正常" not in out
     assert rc == 0
