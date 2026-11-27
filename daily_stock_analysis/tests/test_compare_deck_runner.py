@@ -3053,3 +3053,55 @@ def test_apply_orders_keeps_real_name_when_px_has_none():
     mod.apply_orders(slot, [], [{"symbol": "SH600028", "qty": 100,
                                  "price": 5.5}], px)
     assert slot["holds"][0]["name"] == "中国石化", slot["holds"][0]
+
+
+def test_pd_median_handles_empty_odd_even():
+    """pd_median：空返回 0，奇数取中位，偶数取均值，负数正常。"""
+    assert mod.pd_median([]) == 0.0
+    assert mod.pd_median([5.0]) == 5.0
+    assert mod.pd_median([3.0, 1.0, 2.0]) == 2.0
+    assert mod.pd_median([4.0, 1.0, 3.0, 2.0]) == 2.5
+    assert mod.pd_median([-5.0, 5.0]) == 0.0
+    # 不修改入参（内部先 sorted 到新列表）
+    src = [3.0, 1.0, 2.0]
+    mod.pd_median(src)
+    assert src == [3.0, 1.0, 2.0]
+
+
+def test_north_percentile_guards_and_bounds():
+    """north_percentile：非法输入/样本不足返回 -1，正常返回 0-100。"""
+    assert mod.north_percentile([], None) == -1.0
+    assert mod.north_percentile([], "abc") == -1.0
+    assert mod.north_percentile([1.0] * 59, 1.0) == -1.0, "样本 <60 应无数据"
+    assert mod.north_percentile([1.0] * 60, 1.0) == 100.0
+    assert mod.north_percentile([10.0] * 60, 1.0) == 0.0
+    # 序列里的 None 被跳过，不影响其余统计
+    mixed = [1.0] * 30 + [None] * 5 + [2.0] * 30
+    assert mod.north_percentile(mixed, 1.5) == 50.0
+
+
+def test_north_decision_thresholds():
+    """north_decision：<0 无数据，>=60 持指数，<40 现金，其余保持。"""
+    assert mod.north_decision(-1) == "no_data"
+    assert mod.north_decision(-0.1) == "no_data"
+    assert mod.north_decision(0) == "cash"
+    assert mod.north_decision(39.9) == "cash"
+    assert mod.north_decision(40) == "keep", "40 是 keep 下界（含）"
+    assert mod.north_decision(59.9) == "keep"
+    assert mod.north_decision(60) == "hold_index", "60 是 hold 下界（含）"
+    assert mod.north_decision(100) == "hold_index"
+
+
+def test_classify_tender_offer_types():
+    """classify_tender_offer：部分要约 → partial，全面要约 → full，其余 unknown。
+
+    部分要约按预定比例收购，剩余持仓承担价格风险，不是确定性价差——
+    分类错会导致本应转人工的事件被自动建仓。
+    """
+    assert mod.classify_tender_offer("本次为部分要约收购") == "partial"
+    assert mod.classify_tender_offer("本次为全面要约收购") == "full"
+    assert mod.classify_tender_offer("要约收购报告书摘要") == "unknown"
+    assert mod.classify_tender_offer("") == "unknown"
+    assert mod.classify_tender_offer(None) == "unknown"
+    # 两者同时出现时 partial 优先（更保守：转人工）
+    assert mod.classify_tender_offer("部分要约，非全面要约") == "partial"
