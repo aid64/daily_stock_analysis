@@ -7,6 +7,7 @@ import json
 import logging
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
@@ -1242,18 +1243,38 @@ class PortfolioService:
 
         results: Dict[str, Tuple[Optional[float], Optional[str]]] = {}
         max_workers = min(PORTFOLIO_REALTIME_QUOTE_MAX_WORKERS, len(unique_symbols))
-        with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="portfolio-quote") as executor:
+        # 2026-11-27 加总超时：底层 get_realtime_quote 走六源链，行情源故障时单只
+        # 可卡数十秒到数分钟（deck runner 实测过同一调用点）。本函数在 Web API
+        # 请求路径上，原先 as_completed 无 timeout，一旦卡住整条请求挂死。
+        # 按标的数缩放（每只 8s，下限 20s，上限 60s），超时未完成的记 (None, None)，
+        # 由调用方按「无实时价」处理（与现有取价失败分支一致）。
+        _deadline = min(60.0, max(20.0, 8.0 * len(unique_symbols)))
+        # 2026-11-27：不能用 with 上下文——退出时 __exit__ 调 shutdown(wait=True)，
+        # 会把刚超时跳过的卡住线程再等一遍（实测 20s 超时最终仍耗 30s）。
+        # 改为显式 shutdown(wait=False)，只放弃等待，不阻塞调用方。
+        executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="portfolio-quote")
+        try:
             futures = {
                 executor.submit(self._fetch_realtime_position_price, symbol): symbol
                 for symbol in unique_symbols
             }
-            for future in as_completed(futures):
-                symbol = futures[future]
-                try:
-                    results[symbol] = future.result()
-                except Exception as exc:  # pragma: no cover - defensive guard for patched fetchers
-                    logger.warning("Failed to prefetch realtime portfolio price for %s: %s", symbol, exc)
-                    results[symbol] = (None, None)
+            try:
+                for future in as_completed(futures, timeout=_deadline):
+                    symbol = futures[future]
+                    try:
+                        results[symbol] = future.result()
+                    except Exception as exc:  # pragma: no cover - defensive guard for patched fetchers
+                        logger.warning("Failed to prefetch realtime portfolio price for %s: %s", symbol, exc)
+                        results[symbol] = (None, None)
+            except FuturesTimeoutError:
+                _left = [s for f, s in futures.items() if not f.done()]
+                logger.warning(
+                    "Portfolio realtime quotes timed out after %.0fs; %d symbol(s) fall back to no-quote: %s",
+                    _deadline, len(_left), _left[:5])
+                for _s in _left:
+                    results.setdefault(_s, (None, None))
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
 
         return results
 
