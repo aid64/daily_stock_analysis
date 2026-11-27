@@ -1107,11 +1107,12 @@ const settingsHelpZhCN: SettingsHelpMap = {
   'settings.notification.channel_routing': {
     title: '通知渠道路由',
     summary: '为不同类型的通知指定目标推送渠道。',
-    usage: '三个路由字段分别控制报告推送、告警推送和系统错误推送的目标渠道。使用英文逗号分隔渠道名；留空则推送到所有已配置渠道。',
+    usage: '四个路由字段分别控制报告推送、告警推送、系统错误推送和对比盘推送的目标渠道。使用英文逗号分隔渠道名；留空则推送到所有已配置渠道。',
     valueNotes: [
       'NOTIFICATION_REPORT_CHANNELS 控制日常分析报告推送渠道。',
       'NOTIFICATION_ALERT_CHANNELS 控制事件告警推送渠道。',
       'NOTIFICATION_SYSTEM_ERROR_CHANNELS 控制系统错误推送渠道。',
+      'NOTIFICATION_STRATEGY_COMPARE_CHANNELS 控制对比盘（strategy compare deck）推送渠道。',
       '可用渠道取决于已配置的通知渠道（如 email、feishu、telegram 等）。',
     ],
     impact: ['影响不同通知类型的推送目标。'],
@@ -2278,11 +2279,12 @@ const settingsHelpEnUS: SettingsHelpMap = {
   'settings.notification.channel_routing': {
     title: 'Notification Channel Routing',
     summary: 'Specifies target push channels for different notification types.',
-    usage: 'Three routing fields control the target channels for report pushes, alert pushes, and system error pushes. Use comma-separated channel names. Leave empty to push to all configured channels.',
+    usage: 'Four routing fields control the target channels for report pushes, alert pushes, system error pushes, and strategy-compare deck pushes. Use comma-separated channel names. Leave empty to push to all configured channels.',
     valueNotes: [
       'NOTIFICATION_REPORT_CHANNELS controls daily analysis report delivery.',
       'NOTIFICATION_ALERT_CHANNELS controls event alert delivery.',
       'NOTIFICATION_SYSTEM_ERROR_CHANNELS controls system error delivery.',
+      'NOTIFICATION_STRATEGY_COMPARE_CHANNELS controls strategy-compare deck delivery.',
       'Available channels depend on configured notification channels (e.g. email, feishu, telegram).',
     ],
     impact: ['Affects the push targets for different notification types.'],
