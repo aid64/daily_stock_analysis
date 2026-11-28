@@ -1102,6 +1102,7 @@ class Config:
     notification_alert_channels: List[str] = field(default_factory=list)
     notification_system_error_channels: List[str] = field(default_factory=list)
     notification_strategy_compare_channels: List[str] = field(default_factory=list)
+    notification_strategy_autostop_channels: List[str] = field(default_factory=list)
 
     # 通知降噪机制（Issue #1200 P4）：默认全部关闭，仅对静态通知渠道生效
     notification_dedup_ttl_seconds: int = 0
@@ -2116,6 +2117,9 @@ class Config:
             ),
             notification_strategy_compare_channels=parse_notification_route_channels(
                 os.getenv('NOTIFICATION_STRATEGY_COMPARE_CHANNELS')
+            ),
+            notification_strategy_autostop_channels=parse_notification_route_channels(
+                os.getenv('NOTIFICATION_STRATEGY_AUTOSTOP_CHANNELS')
             ),
             notification_dedup_ttl_seconds=parse_env_int(
                 os.getenv('NOTIFICATION_DEDUP_TTL_SECONDS'),

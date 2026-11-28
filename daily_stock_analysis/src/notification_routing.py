@@ -41,6 +41,14 @@ NOTIFICATION_ROUTE_CONFIGS: Dict[str, Dict[str, str]] = {
         "config_attr": "notification_strategy_compare_channels",
         "description": "Routes strategy-compare deck notifications.",
     },
+    # 2026-11-27 加：策略自动停止服务用 route_type="strategy_autostop" 发送
+    # 暂停/恢复通知，但路由表里没有登记，每次 send 都走「未知路由」兜底——
+    # 打一条 WARNING 并广播给全部已配置渠道。与上面 strategy_compare 同一类。
+    "strategy_autostop": {
+        "env_key": "NOTIFICATION_STRATEGY_AUTOSTOP_CHANNELS",
+        "config_attr": "notification_strategy_autostop_channels",
+        "description": "Routes strategy auto-stop pause/resume notifications.",
+    },
 }
 
 

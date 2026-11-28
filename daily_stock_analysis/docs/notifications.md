@@ -74,6 +74,7 @@ DecisionSignal 字段、脱敏、迁移与回滚边界见 [DecisionSignal 决策
 | `NOTIFICATION_ALERT_CHANNELS` | advanced | routing | Variable or Secret | - |
 | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | advanced | routing | Variable or Secret | - |
 | `NOTIFICATION_STRATEGY_COMPARE_CHANNELS` | advanced | routing | Variable or Secret | - |
+| `NOTIFICATION_STRATEGY_AUTOSTOP_CHANNELS` | advanced | routing | Variable or Secret | - |
 | `NOTIFICATION_DEDUP_TTL_SECONDS` | advanced | noise | Variable or Secret | `0` |
 | `NOTIFICATION_COOLDOWN_SECONDS` | advanced | noise | Variable or Secret | `0` |
 | `NOTIFICATION_QUIET_HOURS` | advanced | noise | Variable or Secret | - |
