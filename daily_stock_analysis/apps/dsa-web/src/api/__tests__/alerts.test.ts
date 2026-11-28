@@ -111,6 +111,62 @@ describe('alertsApi', () => {
     expect(created.parameters.changePct).toBe(3);
   });
 
+  it('forwards cooldown and notification policies as snake_case', async () => {
+    // Backend AlertRuleCreateRequest has carried cooldown_policy and
+    // notification_policy all along - there are columns for both and
+    // alert_worker._cooldown_seconds reads cooldown_policy["cooldown_seconds"].
+    // The frontend request type omitted them, so the UI could never set a
+    // cooldown and every rule silently used the default.
+    post.mockResolvedValueOnce({
+      data: {
+        id: 9,
+        name: 'cooled rule',
+        target_scope: 'single_symbol',
+        target: '600519',
+        alert_type: 'price_cross',
+        parameters: { price: 10 },
+        severity: 'warning',
+        enabled: true,
+        source: 'api',
+        cooldown_policy: { cooldown_seconds: 1800 },
+        notification_policy: { channels: ['feishu'] },
+      },
+    });
+
+    const created = await alertsApi.createRule({
+      name: 'cooled rule',
+      targetScope: 'single_symbol',
+      target: '600519',
+      alertType: 'price_cross',
+      parameters: { price: 10 },
+      severity: 'warning',
+      cooldownPolicy: { cooldown_seconds: 1800 },
+      notificationPolicy: { channels: ['feishu'] },
+    });
+
+    expect(post).toHaveBeenCalledWith('/api/v1/alerts/rules', expect.objectContaining({
+      cooldown_policy: { cooldown_seconds: 1800 },
+      notification_policy: { channels: ['feishu'] },
+    }));
+    // Request side stays snake_case; response side goes through toCamelCase,
+    // which converts deeply - so the nested policy key is camel too.
+    expect(created.cooldownPolicy).toEqual({ cooldownSeconds: 1800 });
+    expect(created.notificationPolicy).toEqual({ channels: ['feishu'] });
+  });
+
+  it('omits policies when not provided', async () => {
+    post.mockResolvedValueOnce({ data: { id: 1, parameters: {}, source: 'api' } });
+    await alertsApi.createRule({
+      target: '600519',
+      alertType: 'price_cross',
+      parameters: { price: 10 },
+      severity: 'warning',
+    });
+    const body = post.mock.calls[post.mock.calls.length - 1][1] as Record<string, unknown>;
+    expect(body).not.toHaveProperty('cooldown_policy');
+    expect(body).not.toHaveProperty('notification_policy');
+  });
+
   it('creates technical indicator rules with snake_case parameter fields', async () => {
     post.mockResolvedValueOnce({
       data: {

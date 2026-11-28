@@ -77,6 +77,14 @@ export interface AlertRuleCreateRequest {
   parameters: AlertRuleParameters;
   severity: AlertSeverity;
   enabled?: boolean;
+  /**
+   * 冷却策略。后端 AlertRuleCreateRequest 一直支持，数据库有列，
+   * alert_worker._cooldown_seconds 从 cooldown_policy["cooldown_seconds"] 读取。
+   * 但前端此前的请求接口没有这两个字段，导致 UI 创建/编辑规则时无法设置，
+   * 只能吃 DEFAULT_DB_ALERT_COOLDOWN_SECONDS。
+   */
+  cooldownPolicy?: Record<string, unknown> | null;
+  notificationPolicy?: Record<string, unknown> | null;
 }
 
 export interface AlertDeleteResponse {
