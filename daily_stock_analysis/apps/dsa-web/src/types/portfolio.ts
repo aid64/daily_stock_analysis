@@ -29,6 +29,19 @@ export interface PortfolioAccountCreateRequest {
   ownerId?: string;
 }
 
+/**
+ * 账户编辑请求。后端 PUT /portfolio/accounts/{id} 一直支持这六个字段，
+ * 但前端既没有这个方法也没有这个类型，创建后只能删除重建。
+ */
+export interface PortfolioAccountUpdateRequest {
+  name?: string;
+  broker?: string;
+  market?: PortfolioMarket;
+  baseCurrency?: string;
+  ownerId?: string;
+  isActive?: boolean;
+}
+
 export interface PortfolioPositionItem {
   symbol: string;
   market: string;

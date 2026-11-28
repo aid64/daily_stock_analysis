@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { alertsApi } from '../alerts';
 
-const { get, post, deleteRequest } = vi.hoisted(() => ({
+const { get, post, patch, deleteRequest } = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
+  patch: vi.fn(),
   deleteRequest: vi.fn(),
 }));
 
@@ -11,6 +12,7 @@ vi.mock('../index', () => ({
   default: {
     get,
     post,
+    patch,
     delete: deleteRequest,
   },
 }));
@@ -19,6 +21,7 @@ describe('alertsApi', () => {
   beforeEach(() => {
     get.mockReset();
     post.mockReset();
+    patch.mockReset();
     deleteRequest.mockReset();
   });
 
@@ -355,6 +358,61 @@ describe('alertsApi', () => {
     expect(dryRun.evaluatedCount).toBe(2);
     expect(dryRun.degradedCount).toBe(1);
     expect(dryRun.targetResults?.[0].displayTarget).toBe('自选股 - 600519');
+  });
+
+  it('updates a rule with only the fields provided', async () => {
+    // Backend PATCH /alerts/rules/{id} uses exclude_unset, so omitted fields keep
+    // their stored value. The frontend had no updateRule at all - a rule could be
+    // enabled, disabled or deleted, but never edited.
+    patch.mockResolvedValueOnce({
+      data: {
+        id: 5,
+        name: 'renamed',
+        target_scope: 'single_symbol',
+        target: '600519',
+        alert_type: 'price_cross',
+        parameters: { price: 12 },
+        severity: 'warning',
+        enabled: true,
+        source: 'api',
+      },
+    });
+
+    const updated = await alertsApi.updateRule(5, { name: 'renamed' });
+
+    expect(patch).toHaveBeenCalledWith('/api/v1/alerts/rules/5', { name: 'renamed' });
+    expect(updated.name).toBe('renamed');
+  });
+
+  it('maps update parameters to snake_case and drops undefined ones', async () => {
+    patch.mockResolvedValueOnce({ data: { id: 5, parameters: {}, source: 'api' } });
+
+    await alertsApi.updateRule(5, {
+      severity: 'critical',
+      enabled: false,
+      parameters: { changePct: 5, fastPeriod: 9 },
+      cooldownPolicy: { cooldown_seconds: 600 },
+    });
+
+    expect(patch).toHaveBeenCalledWith('/api/v1/alerts/rules/5', {
+      severity: 'critical',
+      enabled: false,
+      cooldown_policy: { cooldown_seconds: 600 },
+      parameters: { change_pct: 5, fast_period: 9 },
+    });
+  });
+
+  it('sends an empty body when nothing changes', async () => {
+    patch.mockResolvedValueOnce({ data: { id: 5, source: 'api' } });
+    await alertsApi.updateRule(5, {});
+    expect(patch).toHaveBeenCalledWith('/api/v1/alerts/rules/5', {});
+  });
+
+  it('keeps enabled:false rather than dropping it', async () => {
+    patch.mockResolvedValueOnce({ data: { id: 5, source: 'api' } });
+    await alertsApi.updateRule(5, { enabled: false });
+    const body = patch.mock.calls[patch.mock.calls.length - 1][1] as Record<string, unknown>;
+    expect(body).toHaveProperty('enabled', false);
   });
 
   it('deletes, toggles, tests, and lists history endpoints', async () => {

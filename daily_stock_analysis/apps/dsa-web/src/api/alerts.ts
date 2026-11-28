@@ -5,6 +5,7 @@ import type {
   AlertNotificationListQuery,
   AlertNotificationListResponse,
   AlertRuleCreateRequest,
+  AlertRuleUpdateRequest,
   AlertRuleItem,
   AlertRuleListQuery,
   AlertRuleListResponse,
@@ -95,6 +96,47 @@ export const alertsApi = {
     const response = await apiClient.post<Record<string, unknown>>(
       '/api/v1/alerts/rules',
       toSnakeRulePayload(payload),
+    );
+    return toCamelCase<AlertRuleItem>(response.data);
+  },
+
+  async updateRule(
+    ruleId: number,
+    payload: AlertRuleUpdateRequest,
+  ): Promise<AlertRuleItem> {
+    // 后端 PATCH 用 exclude_unset 做部分更新：只把调用方明确给出的字段发出去，
+    // 没给的保持库里原值。这与 createRule 不同——那里是整份覆盖。
+    const body: Record<string, unknown> = {};
+    if (payload.name !== undefined) body.name = payload.name;
+    if (payload.targetScope !== undefined) body.target_scope = payload.targetScope;
+    if (payload.target !== undefined) body.target = payload.target;
+    if (payload.alertType !== undefined) body.alert_type = payload.alertType;
+    if (payload.severity !== undefined) body.severity = payload.severity;
+    if (payload.enabled !== undefined) body.enabled = payload.enabled;
+    if (payload.cooldownPolicy !== undefined) body.cooldown_policy = payload.cooldownPolicy;
+    if (payload.notificationPolicy !== undefined) body.notification_policy = payload.notificationPolicy;
+    if (payload.parameters !== undefined) {
+      body.parameters = omitUndefined({
+        direction: payload.parameters.direction,
+        price: payload.parameters.price,
+        change_pct: payload.parameters.changePct,
+        multiplier: payload.parameters.multiplier,
+        window: payload.parameters.window,
+        period: payload.parameters.period,
+        threshold: payload.parameters.threshold,
+        fast_period: payload.parameters.fastPeriod,
+        slow_period: payload.parameters.slowPeriod,
+        signal_period: payload.parameters.signalPeriod,
+        k_period: payload.parameters.kPeriod,
+        d_period: payload.parameters.dPeriod,
+        mode: payload.parameters.mode,
+        statuses: payload.parameters.statuses,
+        min_drop: payload.parameters.minDrop,
+      });
+    }
+    const response = await apiClient.patch<Record<string, unknown>>(
+      `/api/v1/alerts/rules/${ruleId}`,
+      body,
     );
     return toCamelCase<AlertRuleItem>(response.data);
   },

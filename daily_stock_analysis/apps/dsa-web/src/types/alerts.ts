@@ -87,6 +87,23 @@ export interface AlertRuleCreateRequest {
   notificationPolicy?: Record<string, unknown> | null;
 }
 
+/**
+ * 规则编辑请求。后端 PATCH /alerts/rules/{id} 用 exclude_unset 做部分更新，
+ * 所以这里所有字段都可选——只传要改的。前端此前只有 enable/disable 两个
+ * 开关，规则建好后名字、阈值、级别都改不了，只能删了重建。
+ */
+export interface AlertRuleUpdateRequest {
+  name?: string;
+  targetScope?: AlertTargetScope;
+  target?: string;
+  alertType?: AlertType;
+  parameters?: AlertRuleParameters;
+  severity?: AlertSeverity;
+  enabled?: boolean;
+  cooldownPolicy?: Record<string, unknown> | null;
+  notificationPolicy?: Record<string, unknown> | null;
+}
+
 export interface AlertDeleteResponse {
   deleted: number;
 }
