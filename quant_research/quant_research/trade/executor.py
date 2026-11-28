@@ -165,13 +165,58 @@ class Executor:
         )
 
         # 3) 风控：单标的权重上限
-        for sym, value in alloc.target_value.items():
-            w = value / alloc.total_value if alloc.total_value > 0 else 0.0
-            if w > self.cfg.max_single_position:
-                self.logger.warning(
-                    "单标的 %s 权重 %.1f%% 超上限 %.0f%%，截断",
-                    sym, w * 100, self.cfg.max_single_position * 100,
+        # 2026-11-27 修：原先这里只打一条「截断」日志，却没有改动 alloc——
+        # 实测目标权重 0.95、上限 0.60 时实际建到 98.1%，日志照样打印
+        # 「单标的 AAA 权重 98.0% 超上限 60%，截断」。max_single_position 的
+        # 注释写的是「1 万本金硬约束」，但它一直只是个软警告。
+        # 现在真的截断：按上限折算目标市值，向下取整到手，并同步 target_quantity
+        # （下游 4b 买入用的是 target_quantity，只改 target_value 不会生效）。
+        # 分母口径：account 是调仓前快照，直接拿它算 6000/10000=60.0% 会判定通过，
+        # 而调仓后真实总资产因手续费只有 9988.88，实际权重 60.07%。
+        # 这里用「按目标持仓估算的调仓后总资产」再留 0.2% 手续费余量，宁可略紧。
+        # 调仓后总资产 = 调仓后现金 + 调仓后持仓市值。alloc.cash_left 已经是
+        # 「扣掉买入成本后的现金」，所以不能再用 account.cash（那是调仓前的）。
+        # 一开始我写成 account.cash + 目标持仓市值，实测 10000+9800=19800，
+        # 分母被放大近一倍，截断等于没截（权重反而升到 98%）。
+        _est_total = alloc.cash_left + sum(
+            _q * prices.get(_sym, 0.0)
+            for _sym, _q in alloc.target_quantity.items()
+        )
+        _denom = (_est_total * 0.998) if _est_total > 0 else alloc.total_value
+        if _denom > 0:
+            for sym, value in list(alloc.target_value.items()):
+                w = value / _denom
+                if w <= self.cfg.max_single_position:
+                    continue
+                price = prices.get(sym, 0.0)
+                lot = (
+                    self.cfg.defensive_lot_size
+                    if sym == self.cfg.defensive_symbol
+                    else self.cfg.lot_size
                 )
+                if price <= 0 or lot <= 0:
+                    # 无有效价格时无法折算手数；把目标清零比放任超限更安全。
+                    capped_qty = 0
+                    capped_value = 0.0
+                else:
+                    capped_value = _denom * self.cfg.max_single_position
+                    capped_qty = int(capped_value / price // lot) * lot
+                    # 整手 floor 之后仍可能因分母估算误差略微越界，逐手递减兜底。
+                    while capped_qty > 0 and capped_qty * price > _denom * self.cfg.max_single_position:
+                        capped_qty -= lot
+                    capped_value = capped_qty * price
+                self.logger.warning(
+                    "单标的 %s 权重 %.1f%% 超上限 %.0f%%，截断至 %d 股（%.1f%%）",
+                    sym, w * 100, self.cfg.max_single_position * 100,
+                    capped_qty,
+                    (capped_value / _denom * 100) if _denom > 0 else 0.0,
+                )
+                if capped_qty <= 0:
+                    alloc.target_value.pop(sym, None)
+                    alloc.target_quantity.pop(sym, None)
+                else:
+                    alloc.target_value[sym] = capped_value
+                    alloc.target_quantity[sym] = capped_qty
 
         # 4) 先卖后买：计算每标的目标 diff
         orders: list[Order] = []
