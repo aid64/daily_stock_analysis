@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import date
@@ -16,16 +17,103 @@ def _fingerprint(value: dict) -> str:
     return hashlib.sha256(body.encode('utf-8')).hexdigest()
 
 
+# 进程崩溃后残留的 lock 文件会永久阻塞账户推进——O_EXCL 只看文件在不在，
+# 不看过期。实测：人工造一个 stale lock 后 advance_day 立刻 FileExistsError，
+# 且没有任何自动恢复路径。
+#
+# 按 daily_stock_analysis/src/core/market_review_lock.py 的做法补两层判定：
+#   1. lock 里写 pid；持有进程已不存在 → 视为 stale，夺锁；
+#   2. 拿不准时用 TTL 兜底。
+# 不照搬它的完整实现（那个锁有更多协作语义），只补「能自愈」这一条。
+_LOCK_STALE_TTL_SECONDS = 30 * 60
+
+
+def _pid_alive(pid: int) -> bool:
+    """Best-effort liveness check for the pid recorded in a lock file.
+
+    绝对不能用 os.kill(pid, 0) 判活：CPython 文档写明，Windows 上除
+    CTRL_C_EVENT/CTRL_BREAK_EVENT 之外的任何 sig 都会走 TerminateProcess——
+    也就是说 os.kill(pid, 0) 在 Windows 上是**杀进程**，不是探测。
+    实测：探测脚本对 os.getpid() 调 os.kill(pid, 0) 后自己当场消失，
+    pytest 报 KeyboardInterrupt 但栈里没有真正的异常点。
+
+    这里照搬 daily_stock_analysis/src/core/market_review_lock.py 的做法：
+    Windows 走 ctypes.OpenProcess + GetExitCodeProcess（259 = STILL_ACTIVE），
+    其它平台才用 os.kill(pid, 0)。
+    """
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        return _windows_pid_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _windows_pid_alive(pid: int) -> bool:
+    """Windows liveness probe that cannot kill the target."""
+    try:
+        import ctypes
+    except ImportError:  # pragma: no cover - ctypes ships with CPython
+        return True
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        process_query_limited_information = 0x1000
+        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+        if not handle:
+            # ERROR_INVALID_PARAMETER (87) means the pid does not exist.
+            return ctypes.get_last_error() != 87
+        try:
+            exit_code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return True
+            return exit_code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        # Ambiguous; let the TTL decide rather than stealing a live lock.
+        return True
+
+
+def _lock_is_stale(lock: Path) -> bool:
+    """True when a leftover lock file can be safely reclaimed."""
+    try:
+        raw = lock.read_text(encoding="utf-8").strip()
+        age = time.time() - lock.stat().st_mtime
+    except OSError:
+        return False
+    if age > _LOCK_STALE_TTL_SECONDS:
+        return True
+    try:
+        pid = int(raw.splitlines()[0].split("=", 1)[1]) if raw else 0
+    except (IndexError, ValueError):
+        # Unparseable content: only the TTL can rescue it.
+        return False
+    return not _pid_alive(pid)
+
+
 @contextmanager
 def _exclusive(path: Path):
     lock = path.with_suffix(path.suffix + '.lock')
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        if not _lock_is_stale(lock):
+            raise
+        # A crashed run left this behind; reclaim it and retry once.
+        lock.unlink(missing_ok=True)
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    try:
+        os.write(fd, ("pid=" + str(os.getpid()) + "\n").encode("utf-8"))
         os.close(fd)
         yield
     finally:
-        lock.unlink()
+        lock.unlink(missing_ok=True)
 
 
 def _save(path: Path, state: dict) -> None:
