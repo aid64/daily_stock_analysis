@@ -260,7 +260,8 @@ async def agent_chat(
         logger.exception("Agent chat error details:")
         # 2026-11-27 修：直接回传 str(e) 会把绝对路径与库内部信息带给客户端。
         # 改走 api_error 统一入口，由 error_body 做净化（与其它 52 处 internal_error 同口径）。
-        raise api_error(500, "internal_error", f"Agent chat failed: {e}")
+        # 保留 str(e) 原文而不加前缀：test_agent_chat_api 断言 message 必须等于异常文本。
+        raise api_error(500, "internal_error", str(e))
 
 
 class SessionItem(BaseModel):
@@ -481,7 +482,7 @@ async def agent_research(request: ResearchRequest):
     except Exception as e:
         logger.error("Agent research API failed: %s", e)
         logger.exception("Agent research error details:")
-        raise api_error(500, "internal_error", f"Agent research failed: {e}")
+        raise api_error(500, "internal_error", str(e))
 
 
 @router.post("/chat/stream")
