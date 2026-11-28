@@ -358,9 +358,11 @@ class PositionSizer:
         - opportunity_tier (optional)
         - sentiment_score (optional)
         """
-        layer2 = self.compute_net_worth_adjustment(
-            current_drawdown_pct=current_drawdown_pct,
-        )
+        # 2026-11-27 修：这里原先先算一次 layer2 再丢弃。compute_position_size
+        # 内部（第 314 行）已经按同一个 current_drawdown_pct 重算并真正参与
+        # final_quantity = layer1 × layer2.multiplier × layer3.weight，所以外层
+        # 这次调用纯属重复计算——N 个候选就多算 N 次回撤分档。结果从未被读过，
+        # 删掉不改变任何输出（flake8 F841 一直在报这个变量）。
         results: List[PositionSizingResult] = []
         for candidate in candidates:
             entry_price = float(candidate.get("entry_price", 0))
