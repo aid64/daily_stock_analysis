@@ -2818,11 +2818,22 @@ class Config:
 
     @classmethod
     def _parse_stock_email_groups(cls) -> List[Tuple[List[str], List[str]]]:
-        """
-        Parse STOCK_GROUP_N and EMAIL_GROUP_N from environment.
-        Returns [(stocks, emails), ...] ordered by group index.
-        Stock codes are canonicalized via normalize_stock_code so that
-        runtime routing matches the same equivalence used in validation.
+        """Parse STOCK_GROUP_N and EMAIL_GROUP_N from environment.
+
+        Returns [(stocks, emails), ...] ordered by group index. Stock codes are
+        canonicalized via normalize_stock_code so that runtime routing matches the
+        same equivalence used in validation.
+
+        2026-11-27 注记（DEAD CODE，保留未删）：
+        本方法目前没有任何调用点，也没有对应 Config 字段接收结果。核实过：
+          - 生产代码（src/api/bot/data_provider/main.py）除本方法自身外零引用；
+          - tests/ 零引用；
+          - 文档零引用；主 .env.example 已不再列出 STOCK_GROUP_N / EMAIL_GROUP_N；
+          - .github/workflows/00-daily-analysis.yml 明确不注入任意编号的
+            STOCK_GROUP_N（旧版 .env.example 注释原话）。
+        也就是说「按股票组发不同邮箱」这个能力当前不可达，只是历史实现留在这里。
+        按 AGENTS.md「非当前任务直接需要的重构一律克制」，不在功能修复中顺手删除；
+        如需恢复，必须同时补 Config 字段、消费点、workflow 注入与文档。
         """
         from data_provider.base import normalize_stock_code
 
