@@ -3300,7 +3300,11 @@ def get_dsa_daily_history(stock_code: str, *, lookback_days: int = 120) -> Tuple
     from src.services.history_loader import load_history_df
 
     normalized_code = _env_text(stock_code).zfill(6)
-    days = max(int(lookback_days or 0), 30)
+    # 2026-11-27 修：原先写 `lookback_days or 0`，但签名默认值是 120。
+    # 显式传 None（或 0）时 `None or 0` 得 0，`max(0, 30)` 只剩 30 天，
+    # 与「默认 120 天」相差 90 天——调用方以为拿到了默认窗口，实际只有 1/4。
+    # 兜底值必须与签名一致。
+    days = max(int(lookback_days or 120), 30)
     return load_history_df(normalized_code, days=days)
 
 
