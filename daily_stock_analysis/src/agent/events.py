@@ -28,12 +28,39 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
+
+# 2026-11-27 修：EventMonitor 原先每个告警规则、每次检查都新建 DataFetcherManager，
+# 而单次构造实测 5.6 秒（要初始化 8 个数据源）。实测后果：agent_event_monitor 每
+# 5 分钟触发一轮，一轮里为每只股票各建一次 Manager，日志显示 11-28 一天重建 394
+# 次、累计约 37 分钟纯构造开销，把 web 服务拖到持续占用一个核（30 秒采样 49 秒 CPU）。
+# 改为进程级单例，与 src/agent/tools/data_tools.py 的 _get_fetcher_manager 同口径。
+_fetcher_manager_singleton: Any = None
+_fetcher_manager_lock = threading.Lock()
+
+
+def _get_fetcher_manager() -> Any:
+    """Return the process-wide DataFetcherManager, building it at most once."""
+    from data_provider import DataFetcherManager
+
+    global _fetcher_manager_singleton
+    if _fetcher_manager_singleton is None:
+        with _fetcher_manager_lock:
+            if _fetcher_manager_singleton is None:
+                _fetcher_manager_singleton = DataFetcherManager()
+    return _fetcher_manager_singleton
+
+
+def reset_fetcher_manager() -> None:
+    """Drop the cached manager so a config reload takes effect."""
+    global _fetcher_manager_singleton
+    _fetcher_manager_singleton = None
 
 
 class AlertType(str, Enum):
@@ -261,9 +288,7 @@ class EventMonitor:
         return None
 
     def _fetch_realtime_quote(self, stock_code: str) -> Any:
-        from data_provider import DataFetcherManager
-
-        return DataFetcherManager().get_realtime_quote(stock_code)
+        return _get_fetcher_manager().get_realtime_quote(stock_code)
 
     async def _get_realtime_quote(self, stock_code: str) -> Any:
         return await asyncio.to_thread(self._fetch_realtime_quote, stock_code)
@@ -336,10 +361,7 @@ class EventMonitor:
         """Check volume spike against recent average."""
         try:
             def _fetch_daily_data():
-                from data_provider import DataFetcherManager
-
-                fm = DataFetcherManager()
-                return fm.get_daily_data(rule.stock_code, days=20)
+                return _get_fetcher_manager().get_daily_data(rule.stock_code, days=20)
 
             result = await asyncio.to_thread(_fetch_daily_data)
             # get_daily_data returns (df, source) tuple or None
