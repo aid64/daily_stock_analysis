@@ -209,7 +209,11 @@ def test_pipeline_warns_once_when_all_realtime_sources_fail(caplog):
 
 @patch("src.config.get_config")
 def test_event_monitor_keeps_manager_failure_summary_for_direct_quote_call(mock_get_config, caplog):
-    from src.agent.events import EventMonitor, PriceAlert
+    from src.agent.events import EventMonitor, PriceAlert, reset_fetcher_manager
+
+    # 单例在首次取价时构造并缓存，patch data_provider.DataFetcherManager 之前
+    # 必须先清掉缓存，否则拿到的是上一个测试留下的 manager。
+    reset_fetcher_manager()
 
     mock_get_config.return_value = SimpleNamespace(
         enable_realtime_quote=True,

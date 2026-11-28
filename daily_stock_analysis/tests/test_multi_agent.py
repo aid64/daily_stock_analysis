@@ -2586,28 +2586,42 @@ class TestEventMonitorAsync(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(triggered)
         self.assertEqual(triggered.current_value, 2.35)
 
-    async def test_realtime_rules_create_fetcher_manager_per_quote_check(self):
-        from src.agent.events import EventMonitor, PriceAlert, PriceChangeAlert
+    async def test_realtime_rules_reuse_one_fetcher_manager(self):
+        """2026-11-27 改：原断言「每次取价都新建 manager」，那正是要修的缺陷。
 
-        monitor = EventMonitor()
-        monitor.add_alert(PriceAlert(stock_code="600519", direction="above", price=1800.0))
-        monitor.add_alert(PriceChangeAlert(stock_code="600519", direction="up", change_pct=3.0))
-        managers = [MagicMock(), MagicMock()]
-        for manager in managers:
-            manager.get_realtime_quote.return_value = SimpleNamespace(price=1810.0, change_pct=3.25)
+        单次 DataFetcherManager() 构造实测 5.6-8.9 秒（初始化 8 个数据源），
+        而 agent_event_monitor 一轮会为同一只票取多次价。现改为进程级单例：
+        整轮只构造一次，同一只票也只取一次价（实例级行情缓存）。
+        """
+        from src.agent.events import (
+            EventMonitor,
+            PriceAlert,
+            PriceChangeAlert,
+            reset_fetcher_manager,
+        )
+
+        reset_fetcher_manager()
+        manager = MagicMock()
+        manager.get_realtime_quote.return_value = SimpleNamespace(price=1810.0, change_pct=3.25)
 
         async def _run_inline(func, *args, **kwargs):
             return func(*args, **kwargs)
 
-        with patch("data_provider.DataFetcherManager", side_effect=managers) as manager_factory, patch(
-            "src.agent.events.asyncio.to_thread", new=_run_inline
-        ):
-            triggered = await monitor.check_all()
+        try:
+            with patch("data_provider.DataFetcherManager", return_value=manager) as manager_factory, patch(
+                "src.agent.events.asyncio.to_thread", new=_run_inline
+            ):
+                monitor = EventMonitor()
+                monitor.add_alert(PriceAlert(stock_code="600519", direction="above", price=1800.0))
+                monitor.add_alert(PriceChangeAlert(stock_code="600519", direction="up", change_pct=3.0))
+                triggered = await monitor.check_all()
 
-        self.assertEqual(manager_factory.call_count, 2)
-        for manager in managers:
+            self.assertEqual(manager_factory.call_count, 1,
+                             "manager must be built once, not per quote")
             manager.get_realtime_quote.assert_called_once_with("600519")
-        self.assertEqual(len(triggered), 2)
+            self.assertEqual(len(triggered), 2)
+        finally:
+            reset_fetcher_manager()
 
     async def test_check_volume_safe_when_fetch_returns_none(self):
         """_check_volume must not crash when get_daily_data returns None."""
