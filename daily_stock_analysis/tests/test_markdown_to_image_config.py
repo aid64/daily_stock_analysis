@@ -68,3 +68,33 @@ def test_max_chars_rejects_non_positive(monkeypatch) -> None:
     # every conversion instead of erroring.
     config = _fresh_config(monkeypatch, MARKDOWN_TO_IMAGE_MAX_CHARS="0")
     assert config.markdown_to_image_max_chars >= 1
+
+
+def test_md2img_engine_field_exists() -> None:
+    # _parse_md2img_engine was written, documented and unit-tested, but no Config
+    # field ever called it. md2img.py fell back to wkhtmltoimage via getattr, so
+    # MD2IMG_ENGINE was silently ignored.
+    assert hasattr(Config(), "md2img_engine")
+
+
+def test_md2img_engine_env_value_reaches_config(monkeypatch) -> None:
+    config = _fresh_config(monkeypatch, MD2IMG_ENGINE="playwright")
+    assert config.md2img_engine == "playwright"
+
+
+def test_md2img_engine_default_is_wkhtmltoimage(monkeypatch) -> None:
+    monkeypatch.delenv("MD2IMG_ENGINE", raising=False)
+    Config.reset_instance()
+    assert Config.get_instance().md2img_engine == "wkhtmltoimage"
+
+
+def test_md2img_engine_rejects_unknown_value(monkeypatch) -> None:
+    # The parser falls back rather than passing an unknown engine downstream.
+    config = _fresh_config(monkeypatch, MD2IMG_ENGINE="not-a-real-engine")
+    assert config.md2img_engine == "wkhtmltoimage"
+
+
+def test_md2img_engine_accepts_all_documented_values(monkeypatch) -> None:
+    for value in ("wkhtmltoimage", "markdown-to-file", "playwright"):
+        config = _fresh_config(monkeypatch, MD2IMG_ENGINE=value)
+        assert config.md2img_engine == value

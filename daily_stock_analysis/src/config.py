@@ -1128,6 +1128,11 @@ class Config:
     # 于是 .env 里的 MARKDOWN_TO_IMAGE_CHANNELS 永远是死的——设了也不生效。
     markdown_to_image_channels: List[str] = field(default_factory=list)
     markdown_to_image_max_chars: int = 15000
+    # 转图引擎（Issue #455）。2026-11-27 修：_parse_md2img_engine 早就写好了、
+    # 连测试都有，但 Config 里没有这个字段，于是它从来没有被调用过——
+    # md2img.py 用 getattr(config, "md2img_engine", "wkhtmltoimage") 兜底，
+    # 用户设的 MD2IMG_ENGINE=playwright 被静默忽略，永远走 wkhtmltoimage。
+    md2img_engine: str = "wkhtmltoimage"
 
     # Report Engine P0: Jinja2 renderer and integrity checks
     report_templates_dir: str = "templates"  # Template directory (relative to project root)
@@ -2155,6 +2160,9 @@ class Config:
             markdown_to_image_max_chars=parse_env_int(
                 os.getenv('MARKDOWN_TO_IMAGE_MAX_CHARS'), 15000,
                 field_name='MARKDOWN_TO_IMAGE_MAX_CHARS', minimum=1,
+            ),
+            md2img_engine=cls._parse_md2img_engine(
+                os.getenv('MD2IMG_ENGINE', 'wkhtmltoimage')
             ),
             report_summary_only=os.getenv('REPORT_SUMMARY_ONLY', 'false').lower() == 'true',
             report_show_llm_model=report_show_llm_model,
