@@ -108,6 +108,55 @@ def _count_trading_days_gap(data_as_of: str, today: Optional[date] = None) -> Op
         return (today - as_of).days
 
 
+def _count_trading_days_gap_bounded(
+    data_as_of: str, today: Optional[date] = None
+) -> Optional[int]:
+    """交易日间隔，日历范围外一次性退化，不再逐日撞 fail-open。
+
+    2026-11-27 修：exchange_calendars 的 XSHG 只覆盖到 2026-12-31（实测
+    first=2006-11-29 last=2026-12-31）。原实现 while 循环里逐日调
+    is_market_open()，一旦 cursor 越过末端，**每一天**都抛异常、打一条
+    "trading_calendar.is_market_open fail-open" warning、并 fail-open 返回
+    True。实测：
+
+        2026-12-20 -> 2027-01-15（越界 15 天）：gap=24，15 条 warning
+        2027-01-01 -> 2028-01-01（越界 1 年）：gap=365，365 条 warning
+
+    gap 本身退化正确（= 自然日），但 warning 数量与跨度成正比，一年就是
+    365 条噪声，把日志冲掉。
+
+    这里先探测一次边界：若 today 已超出日历末段，直接用自然日估算并只记
+    一条 debug，循环内不再反复触发 fail-open。区间完全落在日历内时行为不变。
+    """
+
+    today = today or date.today()
+    try:
+        as_of = date.fromisoformat(str(data_as_of)[:10])
+    except (ValueError, TypeError):
+        return None
+    if as_of >= today:
+        return 0
+    natural_days = (today - as_of).days
+    try:
+        import exchange_calendars as xcals
+
+        cal = xcals.get_calendar("XSHG")
+        first_session = cal.first_session.date()
+        last_session = cal.last_session.date()
+    except Exception:  # noqa: BLE001 - 拿不到边界就退回原逐日实现
+        return _count_trading_days_gap(data_as_of, today)
+    # 区间任一端越界都要退化：起点早于 first_session 时同样会逐日 fail-open
+    # （实测 2000-01-03 -> 2026-11-27 会打 2521 条 warning）。
+    if today > last_session or as_of < first_session:
+        logger.debug(
+            "trading-day gap for %s->%s falls outside calendar (%s..%s); "
+            "using %d natural days",
+            as_of, today, first_session, last_session, natural_days,
+        )
+        return natural_days
+    return _count_trading_days_gap(data_as_of, today)
+
+
 def validate_report(report: Any) -> Tuple[bool, List[str]]:
     """校验裁决报告结构合法性（不含新鲜度门——那是 promote 时的独立门）。
 
@@ -221,7 +270,7 @@ def evaluate_intake(
         return result
 
     # verdict == promote：先过数据新鲜度门
-    stale = _count_trading_days_gap(result.data_as_of, today)
+    stale = _count_trading_days_gap_bounded(result.data_as_of, today)
     result.stale_days = stale
     if stale is None:
         result.action = "rejected"
