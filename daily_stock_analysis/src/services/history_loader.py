@@ -11,7 +11,6 @@ from __future__ import annotations
 import contextvars
 import logging
 from datetime import date, datetime, timedelta
-from threading import Lock
 from typing import Any, List, Optional, Tuple
 
 import pandas as pd
@@ -41,20 +40,20 @@ def reset_frozen_target_date(token: contextvars.Token) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Internal DataFetcherManager singleton (fallback only)
+# DataFetcherManager (shared process-wide singleton)
 # ---------------------------------------------------------------------------
-_fetcher_singleton = None
-_fetcher_lock = Lock()
+# 2026-11-27 修：本模块曾自己维护 _fetcher_singleton，是进程内第三份
+# DataFetcherManager（另两份在 agent/tools/data_tools.py 与 agent/events.py）。
+# 实测 data_tools 建一次 19.98s，history_loader 再建一次 0.00s 但 id 不同——
+# 也就是说这只付了内存与「另一套熔断器/缓存」的代价，没付构造时间。
+# 同一类对象、同一用途（网络日线 fallback），没有隔离的理由，改为共享。
 
 
 def _get_fetcher_manager():
-    global _fetcher_singleton
-    if _fetcher_singleton is None:
-        with _fetcher_lock:
-            if _fetcher_singleton is None:
-                from data_provider import DataFetcherManager
-                _fetcher_singleton = DataFetcherManager()
-    return _fetcher_singleton
+    """Return the process-wide DataFetcherManager (delegates to data_tools)."""
+    from src.agent.tools.data_tools import _get_fetcher_manager as _dt_get
+
+    return _dt_get()
 
 
 # ---------------------------------------------------------------------------

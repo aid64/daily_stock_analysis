@@ -26,6 +26,7 @@ import inspect
 
 from src.agent import events
 from src.agent.tools import data_tools
+from src.services import history_loader
 
 
 def test_both_getters_return_the_same_object() -> None:
@@ -56,6 +57,36 @@ def test_reset_from_events_clears_the_data_tools_view() -> None:
     events.reset_fetcher_manager()
     after = data_tools._get_fetcher_manager()
     assert after is not before
+
+
+def test_history_loader_shares_the_same_object() -> None:
+    # Third site with the same defect: history_loader kept its own _fetcher_singleton.
+    # It only pays memory and a second circuit-breaker set rather than a second
+    # construction, but it is the same object and the same job - a network daily-bar
+    # fallback - so it belongs on the shared instance.
+    a = data_tools._get_fetcher_manager()
+    b = history_loader._get_fetcher_manager()
+    assert a is b
+
+
+def test_all_three_getters_agree() -> None:
+    a = events._get_fetcher_manager()
+    b = data_tools._get_fetcher_manager()
+    c = history_loader._get_fetcher_manager()
+    assert a is b is c
+
+
+def test_history_loader_does_not_keep_its_own_singleton() -> None:
+    source = inspect.getsource(history_loader)
+    assignments = [
+        line for line in source.splitlines()
+        if "_fetcher_singleton" in line
+        and not line.lstrip().startswith("#")
+        and "=" in line
+    ]
+    assert not assignments, (
+        "history_loader.py must not hold its own manager singleton: " + repr(assignments)
+    )
 
 
 def test_events_does_not_keep_its_own_singleton() -> None:
