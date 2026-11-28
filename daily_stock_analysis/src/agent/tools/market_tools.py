@@ -21,9 +21,18 @@ _MARKET_READ_POLICY = ToolPolicy.declared(
 
 
 def _get_fetcher_manager():
-    """Lazy import to avoid circular deps."""
-    from data_provider import DataFetcherManager
-    return DataFetcherManager()
+    """Return the process-wide DataFetcherManager (delegates to data_tools).
+
+    2026-11-27 修：这里原本每次调用都新建 DataFetcherManager()——没有单例。
+    实测单次构造 22.72s（要初始化 8 个数据源），而 get_market_indices 与
+    get_sector_rankings 每次调用都各建一次；同一 agent 回合里连续调这两个工具
+    就是 45 秒纯构造。而且它建出来的实例与 data_tools 的那份互不相同，
+    熔断器/行情缓存又是另一套。
+    改为与其它三处共享同一实例。
+    """
+    from src.agent.tools.data_tools import _get_fetcher_manager as _dt_get
+
+    return _dt_get()
 
 
 # ============================================================

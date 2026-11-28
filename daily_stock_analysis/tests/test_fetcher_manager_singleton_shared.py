@@ -25,7 +25,7 @@ from __future__ import annotations
 import inspect
 
 from src.agent import events
-from src.agent.tools import data_tools
+from src.agent.tools import data_tools, market_tools
 from src.services import history_loader
 
 
@@ -59,6 +59,22 @@ def test_reset_from_events_clears_the_data_tools_view() -> None:
     assert after is not before
 
 
+def test_market_tools_shares_the_same_object() -> None:
+    # Fourth site, and the worst shape: market_tools had no singleton at all, so
+    # every call to get_market_indices or get_sector_rankings constructed a new
+    # manager (22.72s measured). Two tool calls in one agent turn cost 45s of pure
+    # construction.
+    a = data_tools._get_fetcher_manager()
+    b = market_tools._get_fetcher_manager()
+    assert a is b
+
+
+def test_market_tools_repeated_calls_do_not_rebuild() -> None:
+    first = market_tools._get_fetcher_manager()
+    second = market_tools._get_fetcher_manager()
+    assert first is second
+
+
 def test_history_loader_shares_the_same_object() -> None:
     # Third site with the same defect: history_loader kept its own _fetcher_singleton.
     # It only pays memory and a second circuit-breaker set rather than a second
@@ -69,11 +85,12 @@ def test_history_loader_shares_the_same_object() -> None:
     assert a is b
 
 
-def test_all_three_getters_agree() -> None:
+def test_all_four_getters_agree() -> None:
     a = events._get_fetcher_manager()
     b = data_tools._get_fetcher_manager()
     c = history_loader._get_fetcher_manager()
-    assert a is b is c
+    d = market_tools._get_fetcher_manager()
+    assert a is b is c is d
 
 
 def test_history_loader_does_not_keep_its_own_singleton() -> None:
