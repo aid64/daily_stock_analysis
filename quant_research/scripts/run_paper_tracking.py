@@ -492,6 +492,14 @@ def export_current_plan(
                         (f"{len(blocks)} 只被生命周期阻断（强赎/到期/退市）" if blocks else ""),
                         (f"{len(manual_review)} 只无有效 T-1 收盘价（数据缺失，需核实 PIT）"
                          if manual_review else ""),
+                        # 2026-11-27 修：blocks 与 manual_review 同时为空时，上面两项
+                        # 都是空串，join 得 ""，拼上后缀就变成「——让位现金，等待下期
+                        # 调仓」——开头一个孤零零的破折号，没说清为什么没有目标。
+                        # 实测（picks 全为 0、PIT 有价）：no_action_reason 正是这一串。
+                        # 此时真实原因是候选池为空（没有可执行权重），必须说出来，
+                        # 否则排查会往「阻断」和「缺价」两个错误方向找。
+                        ("候选池为空（无可执行权重）"
+                         if not blocks and not manual_review else ""),
                     ) if part
                 ]) + "——让位现金，等待下期调仓"
                 if (not targets and latest_picks) else None
