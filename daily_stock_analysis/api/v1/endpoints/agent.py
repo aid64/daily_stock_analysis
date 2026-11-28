@@ -23,6 +23,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from api.deps import get_agent_chat_session_service
+from api.v1.errors import api_error
 from api.v1.schemas.system_config import AgentBackendStatusResponse
 from src.config import get_config
 from src.services.agent_chat_session_service import AgentChatSessionService
@@ -257,7 +258,9 @@ async def agent_chat(
     except Exception as e:
         logger.error(f"Agent chat API failed: {e}")
         logger.exception("Agent chat error details:")
-        raise HTTPException(status_code=500, detail=str(e))
+        # 2026-11-27 修：直接回传 str(e) 会把绝对路径与库内部信息带给客户端。
+        # 改走 api_error 统一入口，由 error_body 做净化（与其它 52 处 internal_error 同口径）。
+        raise api_error(500, "internal_error", f"Agent chat failed: {e}")
 
 
 class SessionItem(BaseModel):
@@ -478,7 +481,7 @@ async def agent_research(request: ResearchRequest):
     except Exception as e:
         logger.error("Agent research API failed: %s", e)
         logger.exception("Agent research error details:")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise api_error(500, "internal_error", f"Agent research failed: {e}")
 
 
 @router.post("/chat/stream")
