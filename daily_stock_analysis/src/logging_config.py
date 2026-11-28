@@ -55,6 +55,13 @@ DEFAULT_QUIET_LOGGERS = [
     'sqlalchemy',
     'google',
     'httpx',
+    # 2026-11-27 加：httpx 的底层是 httpcore，两者的 logger 名不同——
+    # 只静音 httpx 时 httpcore 仍按 DEBUG 写调试日志。实测 web 服务每轮取价
+    # 都会产生数十条 httpcore.http11 / httpcore.proxy DEBUG 行。
+    'httpcore',
+    # 飞书长连接（bot.platforms.feishu_stream）用的 websockets 库，每 20 秒
+    # 一轮心跳会写 4 条 websockets.client DEBUG，全天累计上万行。
+    'websockets',
 ]
 
 LITELLM_LOGGERS = [
