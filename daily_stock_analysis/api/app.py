@@ -197,6 +197,7 @@ def _warn_if_public_bind_without_auth(host: Optional[str] = None) -> None:
 
 from api.v1 import api_v1_router
 from api.middlewares.auth import add_auth_middleware
+from api.middlewares.body_limit import BodySizeLimitMiddleware
 from api.middlewares.error_handler import add_error_handlers
 from api.v1.schemas.common import HealthResponse
 
@@ -439,6 +440,13 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # 2026-11-27 加：整条链路原先没有任何请求体大小上限——handler 没限制、
+    # 没有反向代理、compose 直接暴露 8000。实测 20MB 上传被完整读入内存。
+    # handler 层 read(limit) 挡不住这个：body 在进入 handler 前已被 Starlette
+    # 消费完。唯一能拦住的位置是 ASGI receive 通道。
+    # 注册在最后 -> 位于最外层，超大 body 连认证逻辑都不会触发。
+    app.add_middleware(BodySizeLimitMiddleware)
     
     # ============================================================
     # 注册路由
