@@ -88,16 +88,40 @@ class OrderSplitter:
         self.n_slices = max(1, int(n_slices))
         self.interval = float(interval_seconds)
 
-    def split(self, symbol: str, side: Side, quantity: int, price: float) -> list[Order]:
-        if self.n_slices <= 1 or quantity <= 0:
+    def split(self, symbol: str, side: Side, quantity: int, price: float,
+              lot_size: int = 1) -> list[Order]:
+        """按段数拆单，每段必须落在整手上。
+
+        2026-11-27 修：原先直接 quantity // n_slices 均分，完全不管整手——
+        实测 9800 拆 3 段得 [3267, 3267, 3266]，150 拆 2 段得 [75, 75]，
+        100 拆 3 段得 [34, 33, 33]。A 股买入必须是 100 股整数倍，这些订单
+        到交易所会被直接拒单。当前默认 n_slices=1（不拆）所以生产未触发，
+        但文档明确写了「资金放大后按 n_slices 等分」，一旦启用就是非法单。
+
+        lot_size=1 时行为与旧版一致（不做对齐），调用方传 100/10 才生效。
+        """
+        if quantity <= 0:
             return [Order(symbol, side, quantity, price)]
-        base = quantity // self.n_slices
-        rem = quantity % self.n_slices
-        out = []
+        if self.n_slices <= 1 or lot_size <= 1:
+            return [Order(symbol, side, quantity, price)]
+
+        total_lots = quantity // lot_size
+        # 手数不足以分段时退回整单，避免产出 0 手订单。
+        if total_lots < self.n_slices:
+            return [Order(symbol, side, quantity, price)]
+
+        base_lots = total_lots // self.n_slices
+        rem_lots = total_lots % self.n_slices
+        out: list[Order] = []
         for i in range(self.n_slices):
-            q = base + (1 if i < rem else 0)
-            if q > 0:
-                out.append(Order(symbol, side, q, price))
+            lots = base_lots + (1 if i < rem_lots else 0)
+            if lots > 0:
+                out.append(Order(symbol, side, lots * lot_size, price))
+        # 不足一手无法整除的零头并入最后一段，保证总量守恒。
+        leftover = quantity - total_lots * lot_size
+        if leftover > 0 and out:
+            last = out[-1]
+            out[-1] = Order(last.symbol, last.side, last.quantity + leftover, last.price)
         return out
 
 
@@ -238,7 +262,7 @@ class Executor:
             price = prices.get(sym, 0.0)
             if price <= 0:
                 continue
-            orders.extend(self.splitter.split(sym, Side.SELL, diff, price))
+            orders.extend(self.splitter.split(sym, Side.SELL, diff, price, lot_size=self.cfg.defensive_lot_size if sym == self.cfg.defensive_symbol else self.cfg.lot_size))
 
         # 4b) 买入（含 5% 容忍：已有持仓且偏离小则不买）
         for sym, tgt_qty in alloc.target_quantity.items():
@@ -257,7 +281,7 @@ class Executor:
                 cur_val = cur_qty * price
                 if abs(tgt_val - cur_val) / max(tgt_val, 1e-9) < self.cfg.tolerance:
                     continue
-            orders.extend(self.splitter.split(sym, Side.BUY, diff, price))
+            orders.extend(self.splitter.split(sym, Side.BUY, diff, price, lot_size=self.cfg.defensive_lot_size if sym == self.cfg.defensive_symbol else self.cfg.lot_size))
 
         if not orders:
             return TradeAction(_ts(now), "noop", "目标与当前一致，无需调仓")
