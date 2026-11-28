@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Set
 
 from src.config import Config, get_config
-from src.scheduler import Scheduler, normalize_schedule_times
+from src.scheduler import Scheduler, _POLL_INTERVAL_SECONDS, normalize_schedule_times
 from src.services.data_purge import build_data_purge_background_task
 
 logger = logging.getLogger(__name__)
@@ -829,6 +829,7 @@ class RuntimeSchedulerService:
                 self._analysis_generation += 1
                 process = self._analysis_process
             scheduler = self._scheduler
+            thread = self._thread
             if scheduler is not None:
                 scheduler.stop()
             if process is not None:
@@ -836,6 +837,20 @@ class RuntimeSchedulerService:
             self._scheduler = None
             self._thread = None
             self._enabled = False
+        # 2026-11-27 修：原先只置 _running=False 就丢掉线程引用，而 Scheduler.run
+        # 每 _POLL_INTERVAL_SECONDS(30s) 才检查一次标志。start() 里 stop() 之后
+        # 立刻起新线程，于是旧线程还活着、新线程已开始，两者并发跑同一批后台
+        # 任务。实测 11-28：agent_event_monitor 配置间隔 300 秒，实际每 25.5 秒
+        # 就取一次价，调度器「开始运行」两次而「正在停止」零次，web 服务持续
+        # 占满一个核。这里 join 旧线程，确保上一个循环真正退出再返回。
+        # 超时取 2 个轮询周期，避免 run() 卡在长任务里时把调用方永久阻塞。
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=_POLL_INTERVAL_SECONDS * 2 + 5)
+            if thread.is_alive():
+                logger.warning(
+                    "调度器线程 %.0fs 内未退出（可能仍在执行后台任务），继续重建",
+                    _POLL_INTERVAL_SECONDS * 2 + 5,
+                )
 
     def reconcile_from_config(
         self,
