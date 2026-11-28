@@ -104,13 +104,26 @@ def integer_lot_allocate(
     #    可用现金 = (现金 + 全部卖出回笼) × 缓冲。卖出回笼必须遍历
     #    current——被清仓的非目标标的（如 AAA 切到 BBB）也要计回笼，
     #    否则会误判现金不足而把新目标缩成 0。
+    # 2026-11-27 修：原先回笼金额用 (cur_qty - tgt) 全额计算，完全不看
+    # avail_quantity。而 executor 4a 真正下单时会把 diff 截到 avail_quantity——
+    # 卖出量被冻结成 0 时，买入预算却仍按「全部卖出」规划，于是买单照发，
+    # 变成「该卖没卖、却又买了」的双持仓。实测：AAA 满仓 + avail=0 + 目标切
+    # BBB → orders=[BUY BBB 100]，AAA 一股未卖，现金从 1890 掉到 884。
+    # 这里改为按实际可卖数量估算回笼。
     buys: dict[str, int] = {}
     sell_proceeds = 0.0
     for sym, pos in current.items():
         cur_qty = pos.quantity
         tgt = raw_qty.get(sym, 0)
         if cur_qty > tgt:
-            sell_proceeds += (cur_qty - tgt) * prices.get(sym, 0.0)
+            # 字段名是 avail（见 sizer.Position），不是 avail_quantity——
+            # executor 里那个名字属于 broker.Position。一开始我按 executor 的
+            # 写法取 avail_quantity，getattr 落到默认值 cur_qty，修复等于没做。
+            avail_raw = getattr(pos, "avail", None)
+            if avail_raw is None:
+                avail_raw = getattr(pos, "avail_quantity", cur_qty)
+            sellable = min(cur_qty - tgt, max(int(avail_raw), 0))
+            sell_proceeds += sellable * prices.get(sym, 0.0)
     for sym, tgt in raw_qty.items():
         cur = current.get(sym)
         cur_qty = cur.quantity if cur else 0
@@ -127,6 +140,27 @@ def integer_lot_allocate(
             cur = current.get(sym)
             cur_qty = cur.quantity if cur else 0
             raw_qty[sym] = cur_qty + new_buy
+
+    # 2b) 卖不动的部分必须留在目标里。
+    # 2026-11-27 修：raw_qty 只反映「理想目标」，完全不管实际能不能卖。当
+    # avail < 应卖量时，executor 4a 会把 diff 截到 avail（甚至 0），卖单不生成，
+    # 但 target_quantity 里已经把这个标的删了——于是「目标组合不含 AAA」与
+    # 「AAA 还在账上」同时成立。实测：AAA 满仓 avail=0、目标切 BBB，结果
+    # orders=[BUY BBB 100]，AAA 一股未卖，变成双持仓，而对账只能事后报警。
+    # 这里把卖不掉的差额并回目标，让 target_quantity 始终等于「调仓后真实
+    # 会持有的量」，4a/4b 的 diff 与对账口径才对得上。
+    for sym, pos in current.items():
+        cur_qty = pos.quantity
+        tgt = raw_qty.get(sym, 0)
+        if cur_qty <= tgt:
+            continue
+        avail_raw = getattr(pos, "avail", None)
+        if avail_raw is None:
+            avail_raw = getattr(pos, "avail_quantity", cur_qty)
+        avail = max(int(avail_raw), 0)
+        unsellable = max(cur_qty - tgt - avail, 0)
+        if unsellable > 0:
+            raw_qty[sym] = tgt + unsellable
 
     # 3) 汇总（剔除 0 仓位）
     target_quantity = {s: q for s, q in raw_qty.items() if q > 0}
