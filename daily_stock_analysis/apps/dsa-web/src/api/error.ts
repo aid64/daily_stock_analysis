@@ -505,6 +505,49 @@ export function parseApiError(error: unknown): ParsedApiError {
     });
   }
 
+  // 2026-11-27 加：401/403/404/429 此前都落到下面的通用兜底，用户看到的是
+  // 「请求未成功完成（HTTP 401）」——知道出错了，但不知道该登录、该换账号、
+  // 该检查地址，还是该等一会儿再试。这四个是最常见的状态码，值得各自给指引。
+  if (status === 401 || errorCode === 'unauthorized' || errorCode === 'auth_disabled') {
+    return createParsedApiError({
+      title: '需要登录',
+      message: '当前会话未通过认证。请登录后重试；若已登录仍提示，请重新登录刷新凭据。',
+      rawMessage,
+      status,
+      category: 'http_error',
+    });
+  }
+
+  if (status === 403 || errorCode === 'env_backup_access_denied') {
+    return createParsedApiError({
+      title: '没有操作权限',
+      message: '当前账号无权执行该操作。请确认使用的是有权限的账号，或联系管理员。',
+      rawMessage,
+      status,
+      category: 'http_error',
+    });
+  }
+
+  if (status === 404 || errorCode === 'not_found') {
+    return createParsedApiError({
+      title: '请求的资源不存在',
+      message: '服务端没有找到对应的记录或接口。可能是记录已被清理，或前后端版本不一致。',
+      rawMessage,
+      status,
+      category: 'http_error',
+    });
+  }
+
+  if (status === 429 || errorCode === 'rate_limited') {
+    return createParsedApiError({
+      title: '请求过于频繁',
+      message: '短时间内请求次数超出限制，请稍等片刻后重试。',
+      rawMessage,
+      status,
+      category: 'http_error',
+    });
+  }
+
   if (payloadText || status) {
     return createParsedApiError({
       title: '请求失败',
