@@ -353,6 +353,24 @@ export function parseApiError(error: unknown): ParsedApiError {
     });
   }
 
+  // 2026-11-27 加：后端新增了 413（请求体超限）与 file_too_large（CSV 超限），
+  // 原先这里没有对应分支，两类错误都会落到通用兜底，用户只能看到原始英文
+  // 「request body too large」，不知道该做什么。
+  if (
+    status === 413
+    || errorCode === 'payload_too_large'
+    || errorCode === 'file_too_large'
+    || includesAny(matchText, ['request body too large', 'payload_too_large', 'file_too_large'])
+  ) {
+    return createParsedApiError({
+      title: '上传内容超过大小限制',
+      message: '请缩小文件后重试（CSV 导入上限 5MB，单次请求上限 32MB）。',
+      rawMessage,
+      status,
+      category: 'http_error',
+    });
+  }
+
   if (errorCode === 'screening_screen_task_not_found') {
     return createParsedApiError({
       title: '选股任务不可恢复',
