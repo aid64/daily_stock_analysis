@@ -431,6 +431,17 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     # 浏览器因此把「未登录」报成 CORS 错误，前端拿不到 401 状态码，
     # 无法正确跳登录页。实测：原顺序 HAS_CORS=False，调换后 HAS_CORS=True。
     # 改为先注册 Auth、后注册 CORS，让 CORS 包在最外层给所有响应加头。
+    # 2026-11-27 加：整条链路原先没有任何请求体大小上限——handler 没限制、
+    # 没有反向代理、compose 直接暴露 8000。实测 20MB 上传被完整读入内存。
+    # handler 层 read(limit) 挡不住这个：body 在进入 handler 前已被 Starlette
+    # 消费完。唯一能拦住的位置是 ASGI receive 通道。
+    #
+    # 顺序：本中间件必须在 CORS 内侧。最初我把它注册在最后（最外层），实测
+    # 413 响应不带 Access-Control-Allow-Origin——浏览器会把「文件太大」报成
+    # CORS 错误，前端拿不到 413。与第 57 轮 Auth/CORS 顺序问题是同一类。
+    # 放在 Auth 之前注册 -> 位于 CORS 内侧、Auth 外侧：超大 body 不触发认证，
+    # 但响应仍经 CORS 加头。
+    app.add_middleware(BodySizeLimitMiddleware)
     add_auth_middleware(app)
 
     app.add_middleware(
@@ -441,12 +452,6 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    # 2026-11-27 加：整条链路原先没有任何请求体大小上限——handler 没限制、
-    # 没有反向代理、compose 直接暴露 8000。实测 20MB 上传被完整读入内存。
-    # handler 层 read(limit) 挡不住这个：body 在进入 handler 前已被 Starlette
-    # 消费完。唯一能拦住的位置是 ASGI receive 通道。
-    # 注册在最后 -> 位于最外层，超大 body 连认证逻辑都不会触发。
-    app.add_middleware(BodySizeLimitMiddleware)
     
     # ============================================================
     # 注册路由
