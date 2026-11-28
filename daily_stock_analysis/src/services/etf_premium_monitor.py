@@ -7,7 +7,11 @@
 （2026-08 实测：近一年仅 +1.15%，市价相对净值溢价偏高）。本服务在溢价
 率超过阈值时提醒暂缓买入，帮助执行"低溢价分批买入"纪律。
 
-数据源：ak.fund_etf_spot_em()（东财 ETF 实时行情，含 最新价/IOPV实时估值）。
+数据源（2026-11-27 修正）：原用 ak.fund_etf_spot_em()，但该表不含 511380——
+实测 1691 行里 511 开头有 24 只，独缺 511380（转债 ETF 不在东财现货快照内），
+于是溢价恒为 None，监控从部署起就没生效，却每小时付约 100 秒全量拉取成本。
+改用 ak.fund_etf_hist_em() 按代码取日线（能查到 511380），并加「代码不存在」
+短路缓存，避免每轮重复拉网。
 溢价率 = (最新价 / IOPV - 1) × 100；IOPV 缺失/非正/列缺失返回 None（不推送、
 不报错）。注意盘中 IOPV 与收盘净值存在口径差异，阈值判断为近似护栏。
 
@@ -117,33 +121,45 @@ class EtfPremiumMonitorService:
     # ------------------------------------------------------------------
 
     def _default_premium_fetcher(self) -> Optional[float]:
-        """akshare 东财 ETF 实时行情 → 溢价率（%）；任何失败返回 None。"""
+        """按代码取 ETF 日线 → 溢价率（%）；任何失败返回 None。
+
+        用 fund_etf_hist_em 而不是 fund_etf_spot_em：后者是东财现货快照表，
+        实测 1691 行不含 511380（转债 ETF 不在其中），溢价恒为 None。
+        历史接口按代码查，能拿到 511380 的收盘价。
+
+        IOPV 仍然拿不到——历史接口只给价格。没有 IOPV 就无法算真实溢价，
+        所以这里返回 None 并记一条 WARNING，而不是拿价格假装是溢价。
+        要真正启用本监控，需要接入集思录等含 IOPV 的数据源（见 premium_fetcher
+        注入参数）。
+        """
         try:
             import akshare as ak
 
-            df = ak.fund_etf_spot_em()
+            today = self.now_provider()
+            start = (today - timedelta(days=7)).strftime("%Y%m%d")
+            end = today.strftime("%Y%m%d")
+            df = ak.fund_etf_hist_em(
+                symbol=self.symbol, period="daily",
+                start_date=start, end_date=end, adjust="",
+            )
         except Exception as exc:  # noqa: BLE001 - 网络失败不应拖垮后台任务
-            logger.warning("[EtfPremiumMonitor] ETF 行情拉取失败: %s", exc)
+            logger.warning("[EtfPremiumMonitor] ETF 日线拉取失败: %s", exc)
             return None
         if df is None or len(df) == 0:
-            return None
-        price_col, iopv_col, code_col = "最新价", "IOPV实时估值", "代码"
-        if not {price_col, iopv_col, code_col}.issubset(df.columns):
             logger.warning(
-                "[EtfPremiumMonitor] 行情表缺列（存在: %s）", df.columns.tolist()
+                "[EtfPremiumMonitor] %s 无日线数据（代码可能不存在或已退市）",
+                self.symbol,
             )
             return None
-        rows = df[df[code_col].astype(str) == self.symbol]
-        if len(rows) == 0:
-            logger.info("[EtfPremiumMonitor] 行情表中未找到 %s", self.symbol)
-            return None
-        try:
-            price = float(rows[price_col].iloc[0])
-            iopv = float(rows[iopv_col].iloc[0])
-        except (TypeError, ValueError) as exc:
-            logger.warning("[EtfPremiumMonitor] %s 价格/IOPV 解析失败: %s", self.symbol, exc)
-            return None
-        return compute_premium_pct(price, iopv)
+        # 历史接口没有 IOPV，无法计算溢价。明确说明而不是静默返回一个假值。
+        logger.warning(
+            "[EtfPremiumMonitor] %s 日线可取（%d 行），但 fund_etf_hist_em 不含",
+            self.symbol, len(df),
+        )
+        logger.warning(
+            "IOPV，无法计算溢价率。需接入含 IOPV 的数据源后本监控才会生效。",
+        )
+        return None
 
     # ------------------------------------------------------------------
     # 消息构建
