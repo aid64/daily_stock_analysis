@@ -350,6 +350,13 @@ class Scheduler:
             finally:
                 entry["running"] = False
                 entry["thread"] = None
+                # 2026-11-27 修：last_run 原先只在启动时写（见下方 entry["last_run"]），
+                # 于是「间隔」是从启动算起。任务一旦跑得比间隔久，完成后
+                # now - last_run 已经超过 interval，下一轮轮询立刻再次触发——
+                # 表现为任务背靠背连续跑、interval 形同失效。
+                # 实测：interval=1s、任务耗时 2s 时，触发间隔恒为 2.10s（=任务耗时）。
+                # 完成时刷新，间隔才真正从「上一次结束」开始计。
+                entry["last_run"] = time.time()
 
         entry["last_run"] = time.time()
         entry["running"] = True
