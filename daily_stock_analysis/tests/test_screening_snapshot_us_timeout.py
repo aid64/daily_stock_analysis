@@ -12,7 +12,6 @@ flake8 F821 catches the same thing, but only if someone runs the gate.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 SOURCE = (
