@@ -1017,7 +1017,13 @@ class AnalysisTaskQueue:
             queue: asyncio.Queue 实例，用于接收事件
         """
         with self._subscribers_lock:
-            self._subscribers.append(queue)
+            # 2026-11-27 修：原先无条件 append。同一 queue 订阅两次会收到两份事件，
+            # 而 unsubscribe 的 list.remove 只删一个，剩下的永远留在 _subscribers 里
+            # ——既是重复推送也是引用泄漏。实测重复订阅后 subscribers=2、
+            # unsubscribe 一次仍剩 1。当前 SSE 端点每次请求新建 queue 所以没触发，
+            # 但这里是幂等入口，加去重成本为零。
+            if queue not in self._subscribers:
+                self._subscribers.append(queue)
             # 捕获当前事件循环（应在主线程的 async 上下文中调用）
             try:
                 self._main_loop = asyncio.get_running_loop()
