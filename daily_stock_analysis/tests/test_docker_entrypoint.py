@@ -1,7 +1,20 @@
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
+
+# 2026-11-27：这两个测试用 PATH 劫持把 chown/chmod/gosu 换成假脚本，再跑
+# docker/entrypoint.sh 验证日志内容。Git Bash 会把 PATH 重排成
+# /mingw64/bin:/usr/bin:... 并优先解析 /usr/bin/chown，假脚本即使可执行也
+# 拿不到调用权（实测 which chown -> /usr/bin/chown）。这是 Git Bash 的固有
+# 行为，不是测试写错，所以在 Windows 上无法可靠验证——只跑 POSIX。
+_posix_only = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="PATH hijack cannot override Git Bash builtin tool resolution on Windows",
+)
 
 import yaml
 
@@ -186,6 +199,7 @@ def _run_entrypoint_with_fake_tools(
     )
 
 
+@_posix_only
 def test_docker_entrypoint_repairs_nested_mount_ownership(tmp_path: Path) -> None:
     fakebin, log_dir = _prepare_fake_entrypoint_tools(
         tmp_path,
@@ -210,6 +224,7 @@ def test_docker_entrypoint_repairs_nested_mount_ownership(tmp_path: Path) -> Non
     assert "/app/data" in chmod_log
 
 
+@_posix_only
 def test_docker_entrypoint_skips_owner_chmod_when_chown_fails(tmp_path: Path) -> None:
     fakebin, log_dir = _prepare_fake_entrypoint_tools(
         tmp_path,
