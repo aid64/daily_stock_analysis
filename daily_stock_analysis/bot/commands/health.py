@@ -199,7 +199,6 @@ def _timing_line() -> str:
     动态重算 expanding 分位——与操作单 timing_note 同一算法同源。
     """
     try:
-        import pandas as pd
         from src.services.cb_signal_bridge import load_cb_plan
 
         plan = load_cb_plan()
@@ -209,15 +208,18 @@ def _timing_line() -> str:
                     / "convertible_pit.parquet")
         if not pit_path.exists():
             return "⚠ E2 择时: PIT 数据缺失（quant_research/data/pit/convertible_pit.parquet 不存在），无法计算估值分位"
-        pit = pd.read_parquet(pit_path, columns=["as_of", "price"])
-        pit_end = plan.get("pit_end")
-        if pit_end:
-            pit = pit[pit["as_of"] <= pd.Timestamp(pit_end)]
-        median = pit.groupby("as_of")["price"].median().sort_index()
-        if median.empty:
+        # 2026-11-27 修：原实现自己重算一遍分位，并且多了一步 plan.pit_end 截断——
+        # 而权威实现 compute_e2_percentile（e2_timing.py）不截断，/买入 与
+        # 决策快照都用它。实测同一天：带截断 41.40%（as_of 11-26）、不截断
+        # 66.88%（as_of 11-27），差 25.47 个百分点，只因为多/少一天。
+        # 本函数 docstring 写着「与操作单 timing_note 同一算法同源」，实际不同源。
+        # 改为直接调用权威实现，消除重复。
+        from src.services.strategies.e2_timing import compute_e2_percentile
+
+        pct_raw, as_of = compute_e2_percentile()
+        if pct_raw is None:
             return "⚠ E2 择时: PIT 价格中位数为空，无法计算估值分位"
-        pct = float((median <= median.iloc[-1]).mean())
-        as_of = str(median.index[-1])[:10]
+        pct = float(pct_raw)
         if pct > 0.80:
             return (f"⚠ E2 择时: 估值分位 {pct:.1%}（截至 {as_of}）"
                     "→ 建议减半仓")
