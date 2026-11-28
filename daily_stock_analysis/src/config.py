@@ -1123,6 +1123,11 @@ class Config:
     # 仅分析结果摘要：true 时只推送汇总，不含个股详情（Issue #262）
     report_summary_only: bool = False
     report_show_llm_model: bool = True
+    # 通知转图（Issue #289）。2026-11-27 修：这两个字段原先根本不存在，
+    # notification.py 用 getattr(config, ..., []) 兜底成空列表 / 15000，
+    # 于是 .env 里的 MARKDOWN_TO_IMAGE_CHANNELS 永远是死的——设了也不生效。
+    markdown_to_image_channels: List[str] = field(default_factory=list)
+    markdown_to_image_max_chars: int = 15000
 
     # Report Engine P0: Jinja2 renderer and integrity checks
     report_templates_dir: str = "templates"  # Template directory (relative to project root)
@@ -2144,6 +2149,13 @@ class Config:
             single_stock_notify=os.getenv('SINGLE_STOCK_NOTIFY', 'false').lower() == 'true',
             report_type=cls._parse_report_type(os.getenv('REPORT_TYPE', 'simple')),
             report_language=cls._parse_report_language(report_language_raw),
+            markdown_to_image_channels=parse_notification_route_channels(
+                os.getenv('MARKDOWN_TO_IMAGE_CHANNELS')
+            ),
+            markdown_to_image_max_chars=parse_env_int(
+                os.getenv('MARKDOWN_TO_IMAGE_MAX_CHARS'), 15000,
+                field_name='MARKDOWN_TO_IMAGE_MAX_CHARS', minimum=1,
+            ),
             report_summary_only=os.getenv('REPORT_SUMMARY_ONLY', 'false').lower() == 'true',
             report_show_llm_model=report_show_llm_model,
             report_templates_dir=os.getenv('REPORT_TEMPLATES_DIR', 'templates'),
