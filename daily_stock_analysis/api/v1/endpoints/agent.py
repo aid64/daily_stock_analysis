@@ -18,7 +18,7 @@ import threading
 import uuid
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
@@ -28,6 +28,12 @@ from api.v1.schemas.system_config import AgentBackendStatusResponse
 from src.config import get_config
 from src.services.agent_chat_session_service import AgentChatSessionService
 from src.services.agent_model_service import list_agent_model_deployments
+
+# 2026-11-27 加：limit 原先无上限，?limit=100000 与 ?limit=-1 都会让 SQL 全表
+# 返回并整包序列化（实测 119 条全返）。SQLite 把负数 limit 视为无限制，
+# 所以 ge=1 与 le 上限都必须有。
+_MAX_CHAT_SESSION_LIMIT = 200
+_MAX_CHAT_MESSAGE_LIMIT = 500
 
 # Tool name -> Chinese display name mapping
 TOOL_DISPLAY_NAMES: Dict[str, str] = {
@@ -285,7 +291,7 @@ class SessionMessagesResponse(BaseModel):
 
 @router.get("/chat/sessions", response_model=SessionsResponse)
 async def list_chat_sessions(
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=_MAX_CHAT_SESSION_LIMIT),
     user_id: Optional[str] = None,
     session_service: AgentChatSessionService = Depends(get_agent_chat_session_service),
 ):
@@ -306,7 +312,7 @@ async def list_chat_sessions(
 @router.get("/chat/sessions/{session_id}", response_model=SessionMessagesResponse)
 async def get_chat_session_messages(
     session_id: str,
-    limit: int = 100,
+    limit: int = Query(100, ge=1, le=_MAX_CHAT_MESSAGE_LIMIT),
     session_service: AgentChatSessionService = Depends(get_agent_chat_session_service),
 ):
     """获取单个会话的完整消息"""
