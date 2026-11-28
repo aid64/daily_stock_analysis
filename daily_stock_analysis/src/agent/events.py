@@ -251,12 +251,19 @@ class EventMonitor:
         self.remove_expired()
         triggered: List[TriggeredAlert] = []
 
+        # 2026-11-27 修：本轮内按代码缓存取价结果。原实现每条规则各取一次价，
+        # 而实测配置是 16 条规则只覆盖 2 只股票（000899 / 002475 各 8 条），
+        # 于是一只票被重复取 8 次，每轮多打 8 倍的行情请求（含每次 3-4 秒的
+        # 随机休眠），把 web 服务拖到持续占用一个半核。缓存以「本轮」为界，
+        # 不跨轮复用，行情新鲜度不受影响。
+        _quote_cache: Dict[str, Any] = {}
+
         for rule in self.rules:
             if rule.status != AlertStatus.ACTIVE:
                 continue
 
             try:
-                result = await self._check_rule(rule)
+                result = await self._check_rule(rule, quote_cache=_quote_cache)
                 if result:
                     triggered.append(result)
                     rule.status = AlertStatus.TRIGGERED
@@ -275,12 +282,13 @@ class EventMonitor:
 
         return triggered
 
-    async def _check_rule(self, rule: AlertRule) -> Optional[TriggeredAlert]:
+    async def _check_rule(self, rule: AlertRule, *,
+                          quote_cache: Optional[Dict[str, Any]] = None) -> Optional[TriggeredAlert]:
         """Check a single rule.  Returns TriggeredAlert if condition met."""
         if isinstance(rule, PriceAlert):
-            return await self._check_price(rule)
+            return await self._check_price(rule, quote_cache=quote_cache)
         elif isinstance(rule, PriceChangeAlert):
-            return await self._check_price_change(rule)
+            return await self._check_price_change(rule, quote_cache=quote_cache)
         elif isinstance(rule, VolumeAlert):
             return await self._check_volume(rule)
         # SentimentAlert and custom alerts require more context —
@@ -290,13 +298,21 @@ class EventMonitor:
     def _fetch_realtime_quote(self, stock_code: str) -> Any:
         return _get_fetcher_manager().get_realtime_quote(stock_code)
 
-    async def _get_realtime_quote(self, stock_code: str) -> Any:
-        return await asyncio.to_thread(self._fetch_realtime_quote, stock_code)
+    async def _get_realtime_quote(self, stock_code: str, *,
+                                   quote_cache: Optional[Dict[str, Any]] = None) -> Any:
+        # 本轮内同一代码只取一次价：16 条规则只覆盖 2 只票，原实现一只票取 8 次。
+        if quote_cache is not None and stock_code in quote_cache:
+            return quote_cache[stock_code]
+        quote = await asyncio.to_thread(self._fetch_realtime_quote, stock_code)
+        if quote_cache is not None:
+            quote_cache[stock_code] = quote
+        return quote
 
-    async def _check_price(self, rule: PriceAlert) -> Optional[TriggeredAlert]:
+    async def _check_price(self, rule: PriceAlert, *,
+                            quote_cache: Optional[Dict[str, Any]] = None) -> Optional[TriggeredAlert]:
         """Check price alert against realtime quote."""
         try:
-            quote = await self._get_realtime_quote(rule.stock_code)
+            quote = await self._get_realtime_quote(rule.stock_code, quote_cache=quote_cache)
             if quote is None:
                 return None
 
@@ -321,10 +337,11 @@ class EventMonitor:
             logger.debug("[EventMonitor] _check_price error: %s", exc)
         return None
 
-    async def _check_price_change(self, rule: PriceChangeAlert) -> Optional[TriggeredAlert]:
+    async def _check_price_change(self, rule: PriceChangeAlert, *,
+                                   quote_cache: Optional[Dict[str, Any]] = None) -> Optional[TriggeredAlert]:
         """Check price-change percentage alert against realtime quote."""
         try:
-            quote = await self._get_realtime_quote(rule.stock_code)
+            quote = await self._get_realtime_quote(rule.stock_code, quote_cache=quote_cache)
             if quote is None:
                 return None
 
