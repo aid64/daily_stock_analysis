@@ -44,8 +44,13 @@ class MarketClock:
         if now.weekday() >= 5:
             return False
         t = now.time()
-        morning = _dt.time(9, 30) <= t <= _dt.time(11, 30)
-        afternoon = _dt.time(13, 0) <= t <= _dt.time(15, 0)
+        # 2026-11-27 修：原先两段都用闭区间 `<=`，导致 11:30:00 与 15:00:00
+        # 整点仍判定为开市（实测 got=True）。这两个时刻是收盘瞬间，之后不再
+        # 接受委托，应当已属闭市。改为半开区间 [start, end)。
+        # 原有测试只覆盖 10:00 / 12:00 / 20:00 / 周日，全部落在区间内部，
+        # 所以这个边界偏差一直没被发现。
+        morning = _dt.time(9, 30) <= t < _dt.time(11, 30)
+        afternoon = _dt.time(13, 0) <= t < _dt.time(15, 0)
         return morning or afternoon
 
 
