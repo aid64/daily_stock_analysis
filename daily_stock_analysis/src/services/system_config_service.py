@@ -3852,6 +3852,13 @@ class SystemConfigService:
             (r"(?i)(cookie\s*[:=]\s*)([^\s,;]+)", r"\1[REDACTED]"),
             (r"(?i)bearer\s+[a-z0-9._\-]+", "Bearer [REDACTED]"),
             (r"(?i)sk-[a-z0-9_\-]+", "[REDACTED]"),
+            # 2026-11-27 加：上面只覆盖 authorization / api_key / cookie / bearer / sk-。
+            # 实测 token=abc123secret、password=hunter2、secret=xyz789、sendkey=SCT123456
+            # 四种赋值形式全部原样返回——而 LLM 提供商的错误体里正是这种写法。
+            # 这里补上与 run_diagnostics._SENSITIVE_ASSIGNMENT_RE 同口径的规则。
+            (r"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|"
+               r"password|passwd|cookie|webhook|sendkey)\s*[:=]\s*([^\s,;&\"']+)",
+             r"\1=<redacted>"),
         ]
         for pattern, replacement in patterns:
             sanitized = re.sub(pattern, replacement, sanitized)
