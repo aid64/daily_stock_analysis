@@ -238,6 +238,8 @@ class AlertWorker:
             return stats
 
         monitor = EventMonitor()
+        # 新实例本身缓存为空；显式清一次，语义上标出「本轮开始」。
+        monitor.reset_quote_cache()
         daily_cache: Dict[Any, Any] = {}
         self._analysis_visibility_cache = {}
         pending_legacy_alerts: Dict[str, List[Tuple[RuntimeAlertRule, Dict[str, Any], Optional[int]]]] = {}

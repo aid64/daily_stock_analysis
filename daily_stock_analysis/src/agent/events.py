@@ -213,6 +213,16 @@ class EventMonitor:
     def __init__(self):
         self.rules: List[AlertRule] = []
         self._callbacks: List[Callable[[TriggeredAlert], None]] = []
+        # 2026-11-27 修：本轮内的实时行情缓存。AlertWorker.run_once 每轮新建一个
+        # EventMonitor 并逐条规则调用 alert_service._evaluate_rule，而 _evaluate_price
+        # 与 _evaluate_price_change 都直接调 monitor._get_realtime_quote(code)，
+        # 并不经过 check_all。生产配置 16 条规则只覆盖 2 只票，于是同一只票每轮
+        # 被取价 8 次，每次还带 3-4 秒随机休眠。缓存挂在实例上，两条路径都受益。
+        self._quote_cache: Dict[str, Any] = {}
+
+    def reset_quote_cache(self) -> None:
+        """Drop cached quotes. Call once at the start of each monitoring round."""
+        self._quote_cache.clear()
 
     def add_alert(self, rule: AlertRule) -> None:
         """Register a new alert rule."""
@@ -256,7 +266,8 @@ class EventMonitor:
         # 于是一只票被重复取 8 次，每轮多打 8 倍的行情请求（含每次 3-4 秒的
         # 随机休眠），把 web 服务拖到持续占用一个半核。缓存以「本轮」为界，
         # 不跨轮复用，行情新鲜度不受影响。
-        _quote_cache: Dict[str, Any] = {}
+        self._quote_cache.clear()
+        _quote_cache = self._quote_cache
 
         for rule in self.rules:
             if rule.status != AlertStatus.ACTIVE:
@@ -300,12 +311,13 @@ class EventMonitor:
 
     async def _get_realtime_quote(self, stock_code: str, *,
                                    quote_cache: Optional[Dict[str, Any]] = None) -> Any:
-        # 本轮内同一代码只取一次价：16 条规则只覆盖 2 只票，原实现一只票取 8 次。
-        if quote_cache is not None and stock_code in quote_cache:
-            return quote_cache[stock_code]
+        # 默认走实例缓存，这样 alert_service 直接调用本方法时也能命中；
+        # 显式传入 quote_cache 时以调用方给的字典为准（check_all 用）。
+        cache = quote_cache if quote_cache is not None else self._quote_cache
+        if stock_code in cache:
+            return cache[stock_code]
         quote = await asyncio.to_thread(self._fetch_realtime_quote, stock_code)
-        if quote_cache is not None:
-            quote_cache[stock_code] = quote
+        cache[stock_code] = quote
         return quote
 
     async def _check_price(self, rule: PriceAlert, *,
