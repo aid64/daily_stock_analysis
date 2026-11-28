@@ -3,8 +3,9 @@
 
 跨项目边界（docs/agents/domain.md）：两项目独立运行、禁止互相 import——
 集成只走 `quant_research/output/paper_tracking/current_plan.json` 文件
-（schema=cb_current_plan_v1，由 quant_research/scripts/run_paper_tracking.py
-的 --export-plan / 例行运行导出）。
+（schema=cb_current_plan_v2，由 quant_research/scripts/run_paper_tracking.py
+的 --export-plan / 例行运行导出。SUPPORTED_SCHEMAS 同时接受 v1 以兼容旧快照，
+2026-11-27 修正：此处原写 v1，与 docs/agents/domain.md 登记的 v2 不符）
 
 本模块职责：读契约 → 校验 → 权重×资金基数 → 整手目标数量。
 失败一律返回 None / 空并记日志——信号源缺失时操作单降级为

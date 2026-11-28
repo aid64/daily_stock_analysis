@@ -30,10 +30,11 @@
 
 | 位置 | 用途 | 收口方向 |
 | --- | --- | --- |
+<!-- 行号为登记时快照；改动上述文件后请顺手核对。2026-11-27 核实：e2_timing 30→29、daily_pipeline 294→306，另两处仍准确。 -->
 | `src/services/decision_snapshot_service.py:34`（`PIT_PARQUET`） | 决策快照指纹/指标 | 指标经 current_plan 发布 |
 | `bot/commands/health.py:209` | `/健康` E2 择时行（PIT 缺失时显式告警，不静默） | 同上 |
-| `src/services/strategies/e2_timing.py:30` | E2 估值分位择时 | 同上 |
-| `src/services/daily_pipeline_service.py:294` | 每日管线 E2 分位 | 同上 |
+| `src/services/strategies/e2_timing.py:29` | E2 估值分位择时 | 同上 |
+| `src/services/daily_pipeline_service.py:306` | 每日管线 E2 分位 | 同上 |
 
 **未来扩展**：若 quant 侧发布多策略信号，走 `cb_current_plan_v2` 顶层不动、**新增独立 `paper_deck` 子 namespace**（严格子 schema、独立解析、单一原子发布者）；`targets={}` 时 `load_cb_plan` 返回 `None` 的语义不得影响纸面子计划。
 
