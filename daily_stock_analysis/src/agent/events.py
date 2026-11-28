@@ -58,9 +58,17 @@ def _get_fetcher_manager() -> Any:
 
 
 def reset_fetcher_manager() -> None:
-    """Drop the cached manager so a config reload takes effect."""
+    """Drop the cached manager so a config reload takes effect.
+
+    2026-11-27 修：原先直接赋值 `= None` 不持锁，而 _get_fetcher_manager 用的是
+    双重检查锁定。两者交错时：_get 在锁内花 5.6-8.9 秒构造实例，reset 在锁外
+    把全局置 None，于是 _get 返回的实例同时又被下一次调用重建——同一进程出现
+    两个 DataFetcherManager，熔断器/缓存各自独立。
+    data_tools.py 的同名函数一直是持锁的，这里与它对齐。
+    """
     global _fetcher_manager_singleton
-    _fetcher_manager_singleton = None
+    with _fetcher_manager_lock:
+        _fetcher_manager_singleton = None
 
 
 class AlertType(str, Enum):
