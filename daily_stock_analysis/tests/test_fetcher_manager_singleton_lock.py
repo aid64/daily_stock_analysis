@@ -1,7 +1,7 @@
 """
 The three DataFetcherManager singletons must reset under their own lock.
 
-agent/events.py, agent/tools/data_tools.py and services/history_loader.py each keep
+agent/tools/data_tools.py and services/history_loader.py each keep
 a process-wide manager built with double-checked locking. Constructing one costs
 5.6-8.9s, so the window between "checked None" and "assigned" is enormous by
 concurrency standards.
@@ -22,8 +22,11 @@ import pytest
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
+# events.py no longer owns a singleton - it delegates to data_tools (one instance
+# per process, one reset path). Its own functions therefore have no lock to check;
+# the guard that matters there is the sharing test in
+# tests/test_fetcher_manager_singleton_shared.py.
 SITES = [
-    ("agent/events.py", "_get_fetcher_manager", "reset_fetcher_manager"),
     ("agent/tools/data_tools.py", "_get_fetcher_manager", "reset_fetcher_manager"),
     ("services/history_loader.py", "_get_fetcher_manager", None),
 ]

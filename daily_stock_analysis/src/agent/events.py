@@ -28,7 +28,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -41,20 +40,23 @@ logger = logging.getLogger(__name__)
 # 5 分钟触发一轮，一轮里为每只股票各建一次 Manager，日志显示 11-28 一天重建 394
 # 次、累计约 37 分钟纯构造开销，把 web 服务拖到持续占用一个核（30 秒采样 49 秒 CPU）。
 # 改为进程级单例，与 src/agent/tools/data_tools.py 的 _get_fetcher_manager 同口径。
-_fetcher_manager_singleton: Any = None
-_fetcher_manager_lock = threading.Lock()
+# 2026-11-27 修：本模块曾自己维护一份 _fetcher_manager_singleton，与
+# src/agent/tools/data_tools.py 的同名全局「代码形状相同、实例不同」。实测两个
+# 函数返回的 Manager 不是同一对象（id 不同），于是：
+#
+#   1. 两边各建一次 DataFetcherManager（每次 21-25 秒初始化 8 个数据源）；
+#   2. 熔断器与行情缓存各自独立，一边熔断另一边照打；
+#   3. system_config_service._reload_runtime_singletons() 只重置了 data_tools
+#      那一份，WebUI 保存配置后告警监控仍然拿着旧 Config 建的 Manager。
+#
+# 现在直接委托给 data_tools，全进程只有一个实例，reset 也就一次到位。
 
 
 def _get_fetcher_manager() -> Any:
-    """Return the process-wide DataFetcherManager, building it at most once."""
-    from data_provider import DataFetcherManager
+    """Return the process-wide DataFetcherManager (delegates to data_tools)."""
+    from src.agent.tools.data_tools import _get_fetcher_manager as _dt_get
 
-    global _fetcher_manager_singleton
-    if _fetcher_manager_singleton is None:
-        with _fetcher_manager_lock:
-            if _fetcher_manager_singleton is None:
-                _fetcher_manager_singleton = DataFetcherManager()
-    return _fetcher_manager_singleton
+    return _dt_get()
 
 
 def reset_fetcher_manager() -> None:
@@ -66,9 +68,10 @@ def reset_fetcher_manager() -> None:
     两个 DataFetcherManager，熔断器/缓存各自独立。
     data_tools.py 的同名函数一直是持锁的，这里与它对齐。
     """
-    global _fetcher_manager_singleton
-    with _fetcher_manager_lock:
-        _fetcher_manager_singleton = None
+    # 委托给 data_tools 的 reset，确保只有一份实例需要清。
+    from src.agent.tools.data_tools import reset_fetcher_manager as _dt_reset
+
+    _dt_reset()
 
 
 class AlertType(str, Enum):
