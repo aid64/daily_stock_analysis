@@ -134,7 +134,14 @@ def _is_stale_lock(lock_path: Path) -> bool:
     try:
         started_at = datetime.fromisoformat(started_raw)
     except ValueError:
-        return True
+        # 2026-11-27 修：原先这里 return True（判定陈旧 → 允许强夺）。
+        # 但能走到这一行说明 pid 探测已确认进程**仍然存活**（见上一步），
+        # 而 started_at 只是元数据写坏的次要信号。为一条坏元数据去夺活跃
+        # 进程的锁，会让两个市场复盘同时跑、并发写同一份报告。
+        # 与 _is_windows_process_alive 的「保守视为仍在运行」同口径：
+        # 拿不准时不要夺锁，让 24 小时 TTL 兜底（_is_lock_file_expired 用
+        # 文件 mtime，不依赖这个字段）。
+        return False
 
     return datetime.now() - started_at > timedelta(
         seconds=_MARKET_REVIEW_LOCK_STALE_TTL_SECONDS
