@@ -24,6 +24,12 @@ logger = logging.getLogger(__name__)
 
 # 平台实例缓存
 _platform_instances: Dict[str, 'BotPlatform'] = {}
+# 2026-11-27 修：原先 get_platform 用「先查再建」的无锁写法，而 handle_webhook
+# 每个请求都起一个线程（见 _deferred_dispatch），并发回调会在检查与赋值之间
+# 各建一个实例、后者覆盖前者。实测 8 线程并发调用，platform_class() 被执行
+# 8 次，缓存最终只剩 1 个——7 次构造被丢弃。适配器构造里带签名密钥解析等
+# 开销，重复构造纯属浪费。改为双检锁，与 src/agent/events.py 同口径。
+_platform_instances_lock = threading.Lock()
 
 
 def get_platform(platform_name: str) -> Optional['BotPlatform']:
@@ -38,15 +44,22 @@ def get_platform(platform_name: str) -> Optional['BotPlatform']:
     Returns:
         平台适配器实例，或 None
     """
-    if platform_name not in _platform_instances:
-        platform_class = ALL_PLATFORMS.get(platform_name)
-        if platform_class:
-            _platform_instances[platform_name] = platform_class()
-        else:
-            logger.warning(f"[BotHandler] 未知平台: {platform_name}")
-            return None
+    cached = _platform_instances.get(platform_name)
+    if cached is not None:
+        return cached
 
-    return _platform_instances[platform_name]
+    platform_class = ALL_PLATFORMS.get(platform_name)
+    if not platform_class:
+        logger.warning(f"[BotHandler] 未知平台: {platform_name}")
+        return None
+
+    with _platform_instances_lock:
+        # 双检：等锁期间可能已有别的线程建好了
+        cached = _platform_instances.get(platform_name)
+        if cached is None:
+            cached = platform_class()
+            _platform_instances[platform_name] = cached
+    return cached
 
 
 def handle_webhook(
