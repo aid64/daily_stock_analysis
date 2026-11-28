@@ -426,9 +426,14 @@ def value_positions(
 ) -> ValuationResult:
     """按报价估值；REPO 等固定价值资产按本金（批次成本价×数量）估值。
 
-    symbol_asset_class：symbol → AssetClass 映射（由注册表/服务层提供）；
-    缺失映射的 symbol 按成本价估值并标 unvalued='no_asset_class'，
-    保证"未知资产不静默当股票"。
+    symbol_asset_class：symbol → AssetClass 映射（由注册表/服务层提供）。
+    缺失映射的 symbol 标 unvalued='no_asset_class' 且 **不计入 market_value**，
+    保证"未知资产不静默当股票"——代价是它的市值从 equity 里消失，
+    调用方必须检查 fully_valued / unvalued 才能发现，不能只看 equity。
+    实测：1 手成本 5000 的未知标的，cash=1000 时 equity 返回 1000.00（非 6000.00）。
+
+    2026-11-27 修文档：原注释写「按成本价估值」，与实现不符。实现一直是跳过，
+    注释会让人以为 equity 已含该持仓而不再看 unvalued。
     """
     policies = asset_policies or DEFAULT_ASSET_POLICIES
     per_symbol: dict[str, int] = {}
