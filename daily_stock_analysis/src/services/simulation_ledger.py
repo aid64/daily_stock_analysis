@@ -29,8 +29,16 @@ _LEDGER_PATH = (
     / "ledger.json"
 )
 
-# 与 quant_research trade/broker.py PaperBroker 默认/真实费率对齐的基线
-# （ mandate 未声明 fees 时使用；真实费率 = 华泰万0.845 + 最低5，不免五）
+# 费率基线（mandate 未声明 fees 时使用）。真实费率 = 华泰万0.845 + 最低5，不免五。
+#
+# 2026-11-27 修文档：原注释写「与 quant_research trade/broker.py PaperBroker
+# 默认/真实费率对齐」，但两者**并不相同**——PaperBroker 默认 commission=0.0001
+# （万1），这里是 0.0000845（万0.845），差 18.3%。其余三项（min_commission 5、
+# stamp_duty 0.0005 仅卖出、transfer_fee 0.00002 双边）一致。
+#
+# 实测差额：名义 ≤5 万时被 5 元最低佣金吸收，两者费用完全相同；名义 10 万差
+# 1.55 元、50 万差 7.75 元。对比盘单槽资金约 1.24 万，所以当前实际影响为 0；
+# 但资金规模上来后差异会显现，届时需先决定以哪一侧为准再改，不能默认「已对齐」。
 BASELINE_FEES = {
     "commission": 0.0000845,
     "min_commission": 5.0,
