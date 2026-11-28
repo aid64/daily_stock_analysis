@@ -149,10 +149,23 @@ def get_market_for_stock(code: str) -> Optional[str]:
 
 
 def is_market_open(market: str, check_date: date) -> bool:
-    """
-    Check if the given market is open on the given date.
+    """Check if the given market is open on the given date.
 
-    Fail-open: returns True if exchange-calendars unavailable or date out of range.
+    Fail-open: returns True if exchange-calendars is unavailable or the date falls
+    outside the calendar, because refusing to analyse is worse than analysing on a
+    holiday. The one exception is the weekend: a Saturday or Sunday is never a
+    session in any supported market, so that answer is available without a
+    calendar.
+
+    2026-11-27 修：XSHG 只覆盖到 2026-12-31（实测 first=2006-11-29
+    last=2026-12-31）。越界后 is_session 抛异常，原实现无条件 fail-open
+    return True，于是**周末也被判成交易日**：
+
+        范围内 2026-12-05(周六) -> False
+        越界后 2027-01-16(周六) -> True   ← 缺陷
+
+    越界是确定的、可预见的（日期一到就发生），不该把「今天是不是周末」这种
+    与日历无关的信息也丢掉。现在越界时先判 weekday，再决定是否 fail-open。
 
     Args:
         market: 'cn' | 'hk' | 'us'
@@ -162,17 +175,18 @@ def is_market_open(market: str, check_date: date) -> bool:
         True if trading day (or fail-open), False otherwise
     """
     if not _XCALS_AVAILABLE:
-        return True
+        return check_date.weekday() < 5
     ex = MARKET_EXCHANGE.get(market)
     if not ex:
-        return True
+        return check_date.weekday() < 5
     try:
         cal = xcals.get_calendar(ex)
         session = datetime(check_date.year, check_date.month, check_date.day)
         return cal.is_session(session)
     except Exception as e:
         logger.warning("trading_calendar.is_market_open fail-open: %s", e)
-        return True
+        # 日历查不到时仍能确定周末不是交易日。
+        return check_date.weekday() < 5
 
 
 def get_market_now(

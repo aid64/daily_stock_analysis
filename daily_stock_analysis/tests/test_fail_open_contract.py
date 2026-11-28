@@ -24,7 +24,10 @@ ALLOWED = {
     "agent/codex_tool_process.py": {"_pid_alive", "_process_group_alive"},
     "agent/skills/aggregator.py": {"_use_outcome_autoweight"},
     "core/market_review_lock.py": {"_is_process_alive", "_is_windows_process_alive"},
-    "core/trading_calendar.py": {"is_market_open"},
+    # core/trading_calendar.py::is_market_open 已移除：它不再是裸 `return True`。
+    # 2026-11-27 改为 `return check_date.weekday() < 5`——越界时仍 fail-open，
+    # 但保留周末判定（XSHG 只到 2026-12-31，越界后周末曾被误判为交易日）。
+    # 因此本扫描器（只认 Constant True）不再匹配它，这是预期的。
     "llm/local_cli_backend.py": {"_has_sensitive_url_params", "_is_sensitive_diagnostic_url"},
     "search_service.py": {"_is_within_days"},
     "services/agent_backend_status_service.py": {"_probe_process_group_alive"},
@@ -85,6 +88,26 @@ def test_allowed_entries_still_exist() -> None:
             if name not in actual:
                 missing.append(f"{suffix}::{name}")
     assert not missing, f"stale ALLOWED entries: {missing}"
+
+
+def test_trading_calendar_keeps_weekend_semantics_outside_range() -> None:
+    """is_market_open still fails open past the calendar, but not on weekends.
+
+    XSHG only covers through 2026-12-31. Past that, is_session raises and the
+    function used to return a bare True, which made Saturdays and Sundays look
+    like trading days. Weekend-ness does not need a calendar, so it is kept.
+    """
+    from datetime import date
+
+    from src.core import trading_calendar as tc
+
+    # In range: the calendar answers, and a weekend is a weekend.
+    assert tc.is_market_open("cn", date(2026, 12, 5)) is False
+    # Out of range: still fail-open on weekdays...
+    assert tc.is_market_open("cn", date(2027, 1, 15)) is True
+    # ...but a weekend stays closed.
+    assert tc.is_market_open("cn", date(2027, 1, 16)) is False
+    assert tc.is_market_open("cn", date(2027, 1, 17)) is False
 
 
 def test_scan_finds_something() -> None:
