@@ -57,12 +57,18 @@ class ErrorHandlerMiddleware(BaseHTTPMiddleware):
             )
             
             # 返回统一格式的错误响应
+            # 2026-11-27 修：原先按 logger.isEnabledFor(DEBUG) 决定是否回传 str(e)。
+            # setup_logging 把 root logger 设为 DEBUG（见 src/logging_config.py 第 122 行），
+            # 而本模块 logger 继承 root，于是线上 isEnabledFor(DEBUG) 恒为 True——
+            # 每个 500 响应都把异常原文带回给客户端，其中常含绝对路径、库名、
+            # SQL 片段或内部字段名。日志级别是运维开关，不该决定对外暴露什么。
+            # 下面 general_exception_handler 一直是 detail=None，这里与它对齐。
             return JSONResponse(
                 status_code=500,
                 content={
                     "error": "internal_error",
                     "message": "服务器内部错误，请稍后重试",
-                    "detail": str(e) if logger.isEnabledFor(logging.DEBUG) else None
+                    "detail": None
                 }
             )
 
