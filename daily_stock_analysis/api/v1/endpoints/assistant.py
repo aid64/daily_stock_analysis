@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import asyncio
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 router = APIRouter()
@@ -217,8 +217,17 @@ def fill_order_sheet(body: Dict[str, Any]) -> Dict[str, Any]:
         ) from exc
 
 
+# 2026-11-27 修：limit 原先只有 max(1, limit) 下限，没有上限——实测
+# ?limit=1000 与 ?limit=100000 都返回全部 57 个目录。当前目录少所以无害，
+# 但操作单目录按日累积，一年后就是 250+ 个，再叠加每日多份则更快。
+# 与 /agent/chat/* 保持一致，加上 ge=1 与 le 上限。
+_MAX_ORDER_SHEET_LIMIT = 100
+
+
 @router.get("/order-sheets")
-def assistant_order_sheets(limit: int = 10) -> Dict[str, Any]:
+def assistant_order_sheets(
+    limit: int = Query(10, ge=1, le=_MAX_ORDER_SHEET_LIMIT),
+) -> Dict[str, Any]:
     """近期操作单列表（状态机概览）"""
     from src.services.order_sheet_service import SHEETS_DIR
 
