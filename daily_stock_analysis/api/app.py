@@ -424,6 +424,14 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         _warn_if_open_cors_without_auth()
         allowed_origins = ["*"]
     
+    # 2026-11-27 修：中间件执行顺序与注册顺序相反（后注册的先执行）。
+    # 原先先注册 CORS、后注册 Auth，于是 Auth 在最外层——它直接返回的 401
+    # 不经过 CORS 中间件，响应里没有 Access-Control-Allow-Origin。
+    # 浏览器因此把「未登录」报成 CORS 错误，前端拿不到 401 状态码，
+    # 无法正确跳登录页。实测：原顺序 HAS_CORS=False，调换后 HAS_CORS=True。
+    # 改为先注册 Auth、后注册 CORS，让 CORS 包在最外层给所有响应加头。
+    add_auth_middleware(app)
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
@@ -431,8 +439,6 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-
-    add_auth_middleware(app)
     
     # ============================================================
     # 注册路由
