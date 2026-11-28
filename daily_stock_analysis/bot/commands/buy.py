@@ -223,14 +223,20 @@ def _risk_context_note(symbol: str, order_quantity: int, price: float,
     except Exception as exc:  # noqa: BLE001 - 提示失败静默跳过
         logger.warning("买入风险提示（单票占比）计算失败（跳过）: %r", exc)
     try:
-        from src.services.strategies.e2_timing import compute_e2_percentile
+        from src.services.strategies.e2_timing import (
+            E2_DEFENSIVE_THRESHOLD,
+            compute_e2_percentile,
+        )
 
         e2_pct, e2_as_of = compute_e2_percentile()
-        if e2_pct is not None and float(e2_pct) > 0.80:
+        # 2026-11-27 修：原先阈值写死 0.80，提示文案也写死「>80%」。
+        # E2_DEFENSIVE_THRESHOLD 是唯一真源，改阈值时这里不会跟着变，
+        # 会出现「阈值已调但提示仍说 80%」的静默失配。改用常量。
+        if e2_pct is not None and float(e2_pct) > E2_DEFENSIVE_THRESHOLD:
             lines.append(
                 f"  风险提示：E2 转债估值分位 {float(e2_pct) * 100:.1f}%"
-                f"（{e2_as_of}）处于防守区（>80%）——组合现金结论为防守，"
-                "本单请格外谨慎")
+                f"（{e2_as_of}）处于防守区（>{E2_DEFENSIVE_THRESHOLD:.0%}）"
+                "——组合现金结论为防守，本单请格外谨慎")
     except Exception as exc:  # noqa: BLE001 - 提示失败静默跳过
         logger.warning("买入风险提示（E2）获取失败（跳过）: %r", exc)
     return "\n".join(lines)

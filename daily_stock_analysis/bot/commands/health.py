@@ -214,13 +214,17 @@ def _timing_line() -> str:
         # 66.88%（as_of 11-27），差 25.47 个百分点，只因为多/少一天。
         # 本函数 docstring 写着「与操作单 timing_note 同一算法同源」，实际不同源。
         # 改为直接调用权威实现，消除重复。
-        from src.services.strategies.e2_timing import compute_e2_percentile
+        from src.services.strategies.e2_timing import (
+            E2_DEFENSIVE_THRESHOLD,
+            compute_e2_percentile,
+        )
 
         pct_raw, as_of = compute_e2_percentile()
         if pct_raw is None:
             return "⚠ E2 择时: PIT 价格中位数为空，无法计算估值分位"
         pct = float(pct_raw)
-        if pct > 0.80:
+        # 2026-11-27 修：原先写死 0.80，与 E2_DEFENSIVE_THRESHOLD 是两份真源。
+        if pct > E2_DEFENSIVE_THRESHOLD:
             return (f"⚠ E2 择时: 估值分位 {pct:.1%}（截至 {as_of}）"
                     "→ 建议减半仓")
         return f"✓ E2 择时: 估值分位 {pct:.1%}（截至 {as_of}）→ 正常仓位"
