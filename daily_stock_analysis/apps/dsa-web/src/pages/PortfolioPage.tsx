@@ -195,6 +195,8 @@ const PortfolioPage: React.FC = () => {
   const [accountCreating, setAccountCreating] = useState(false);
   const [accountCreateError, setAccountCreateError] = useState<string | null>(null);
   const [accountCreateSuccess, setAccountCreateSuccess] = useState<string | null>(null);
+  // 编辑态：非 null 时表单预填该账户，提交走 PUT 而不是 POST。
+  const [editingAccountId, setEditingAccountId] = useState<number | null>(null);
   const [accountForm, setAccountForm] = useState({
     name: '',
     broker: 'Demo',
@@ -835,6 +837,42 @@ const PortfolioPage: React.FC = () => {
     }
   };
 
+  const handleUpdateAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (editingAccountId == null) return;
+    const name = accountForm.name.trim();
+    if (!name) {
+      setAccountCreateError('账户名称不能为空。');
+      setAccountCreateSuccess(null);
+      return;
+    }
+    try {
+      setAccountCreating(true);
+      setAccountCreateError(null);
+      setAccountCreateSuccess(null);
+      // PUT 用 exclude_unset 语义：只发改动字段，其余保持库里原值。
+      // 这与创建不同——创建时没给的字段会用后端默认值。
+      const updated = await portfolioApi.updateAccount(editingAccountId, {
+        name,
+        broker: accountForm.broker.trim() || undefined,
+        market: accountForm.market,
+        baseCurrency: accountForm.baseCurrency.trim() || undefined,
+      });
+      await loadAccounts();
+      setSelectedAccount(updated.id);
+      setShowCreateAccount(false);
+      setEditingAccountId(null);
+      setWriteWarning(null);
+      setAccountCreateSuccess('账户信息已更新。');
+    } catch (err) {
+      const parsed = getParsedApiError(err);
+      setAccountCreateError(parsed.message || '更新账户失败，请稍后重试。');
+      setAccountCreateSuccess(null);
+    } finally {
+      setAccountCreating(false);
+    }
+  };
+
   const handleRefresh = async () => {
     await Promise.all([loadAccounts(), loadSnapshotAndRisk(), loadEvents(), loadBrokers()]);
     setPortfolioSignalsRefreshKey((current) => current + 1);
@@ -1016,6 +1054,28 @@ const PortfolioPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={() => {
+                    // 用当前选中账户回填表单，走 PUT 而不是 POST。
+                    const target = accounts.find((a) => a.id === selectedAccount);
+                    if (!target) return;
+                    setEditingAccountId(target.id);
+                    setAccountForm({
+                      name: target.name ?? '',
+                      broker: target.broker ?? '',
+                      market: target.market ?? 'cn',
+                      baseCurrency: target.baseCurrency ?? 'CNY',
+                    });
+                    setShowCreateAccount(false);
+                    setAccountCreateError(null);
+                    setAccountCreateSuccess(null);
+                  }}
+                  disabled={typeof selectedAccount !== 'number'}
+                  className="btn-secondary text-sm flex-1"
+                >
+                  编辑账户
+                </button>
+                <button
+                  type="button"
                   onClick={openAccountDeleteDialog}
                   disabled={!canDeleteSelectedAccount}
                   className="btn-secondary text-sm flex-1 border-red-400/40 text-red-100 hover:bg-red-500/15 disabled:border-white/10 disabled:text-secondary"
@@ -1057,16 +1117,17 @@ const PortfolioPage: React.FC = () => {
         />
       ) : null}
 
-      {(showCreateAccount || !hasAccounts) ? (
+      {(showCreateAccount || editingAccountId != null || !hasAccounts) ? (
         <Card padding="md">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-foreground">新建账户</h2>
+            <h2 className="text-sm font-semibold text-foreground">{editingAccountId != null ? '编辑账户' : '新建账户'}</h2>
             {hasAccounts ? (
               <button
                 type="button"
                 className="btn-secondary text-xs px-3 py-1"
                 onClick={() => {
                   setShowCreateAccount(false);
+                  setEditingAccountId(null);
                   setAccountCreateError(null);
                   setAccountCreateSuccess(null);
                 }}
@@ -1081,7 +1142,7 @@ const PortfolioPage: React.FC = () => {
             <InlineAlert
               variant="danger"
               className="mt-2 rounded-lg px-2 py-1 text-xs shadow-none"
-              title="创建账户失败"
+              title={editingAccountId != null ? '更新账户失败' : '创建账户失败'}
               message={accountCreateError}
             />
           ) : null}
@@ -1089,11 +1150,11 @@ const PortfolioPage: React.FC = () => {
             <InlineAlert
               variant="success"
               className="mt-2 rounded-lg px-2 py-1 text-xs shadow-none"
-              title="创建账户成功"
+              title={editingAccountId != null ? '更新账户成功' : '创建账户成功'}
               message={accountCreateSuccess}
             />
           ) : null}
-          <form className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-2" onSubmit={handleCreateAccount}>
+          <form className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-2" onSubmit={editingAccountId != null ? handleUpdateAccount : handleCreateAccount}>
             <input
               className={`${PORTFOLIO_INPUT_CLASS} md:col-span-2`}
               placeholder="账户名称（必填）"
@@ -1125,7 +1186,7 @@ const PortfolioPage: React.FC = () => {
               <option value="tw">市场：台股（tw）</option>
             </select>
             <button type="submit" className="btn-secondary text-sm" disabled={accountCreating}>
-              {accountCreating ? '创建中...' : '创建账户'}
+              {editingAccountId != null ? (accountCreating ? '保存中...' : '保存修改') : (accountCreating ? '创建中...' : '创建账户')}
             </button>
           </form>
         </Card>

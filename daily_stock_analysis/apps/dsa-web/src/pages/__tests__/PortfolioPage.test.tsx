@@ -26,6 +26,7 @@ const {
   parseCsvImport,
   commitCsvImport,
   createAccount,
+  updateAccount,
   deleteAccount,
   analyzePosition,
   listDecisionSignals,
@@ -48,6 +49,7 @@ const {
   parseCsvImport: vi.fn(),
   commitCsvImport: vi.fn(),
   createAccount: vi.fn(),
+  updateAccount: vi.fn(),
   deleteAccount: vi.fn(),
   analyzePosition: vi.fn(),
   listDecisionSignals: vi.fn(),
@@ -80,6 +82,7 @@ vi.mock('../../api/portfolio', () => ({
     parseCsvImport,
     commitCsvImport,
     createAccount,
+    updateAccount,
     deleteAccount,
     analyzePosition,
   },
@@ -325,6 +328,7 @@ describe('PortfolioPage FX refresh', () => {
       errors: [],
     });
     createAccount.mockResolvedValue({ id: 1 });
+  updateAccount.mockResolvedValue({ id: 1, name: '改过的账户', market: 'cn', baseCurrency: 'CNY' });
     deleteAccount.mockResolvedValue({ deleted: 1 });
     analyzePosition.mockResolvedValue({
       taskId: 'task-portfolio-1',
@@ -1081,6 +1085,38 @@ describe('PortfolioPage FX refresh', () => {
     expect(getSnapshot).toHaveBeenCalledTimes(snapshotCallsAfterSwitch);
     expect(getRisk).toHaveBeenCalledTimes(riskCallsAfterSwitch);
     expect(screen.queryByText('汇率已刷新，共更新 1 对。')).not.toBeInTheDocument();
+  });
+
+  it('edits the selected account through the toolbar instead of creating a new one', async () => {
+    getAccounts.mockResolvedValue(makeAccounts([{ id: 1, name: 'Main' }]));
+
+    render(<PortfolioPage />);
+    await waitForInitialLoad();
+
+    // 编辑按钮只在 updateAccount 接入页面后存在。禁用条件是选中项不是数字账户，
+    // 所以先把账户选择器切到该账户。
+    const accountSelect = screen.getAllByRole('combobox')[0];
+    fireEvent.change(accountSelect, { target: { value: '1' } });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '编辑账户' })).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByRole('button', { name: '编辑账户' }));
+
+    // Form is prefilled with the selected account rather than left blank.
+    const nameInput = await screen.findByDisplayValue('Main');
+    expect(nameInput).toBeInTheDocument();
+
+    fireEvent.change(nameInput, { target: { value: '改过的账户' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+
+    await waitFor(() => {
+      expect(updateAccount).toHaveBeenCalled();
+    });
+    const [accountId, payload] = updateAccount.mock.calls[0];
+    expect(accountId).toBe(1);
+    expect(payload).toMatchObject({ name: '改过的账户' });
+    // Editing must not create a duplicate account.
+    expect(createAccount).not.toHaveBeenCalled();
   });
 
   it('deactivates the selected account from the account toolbar and reloads accounts', async () => {
