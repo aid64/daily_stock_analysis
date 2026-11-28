@@ -195,6 +195,14 @@ class EventArbitrageMonitorService:
             project_root / "data" / "cache" / "event_arbitrage_state.json"
         )
         self._seen: Optional[Dict[str, str]] = None  # fingerprint -> notice_date
+        # 2026-11-27 加：已扫完的公告日期 -> 抓到的原始 records。
+        #
+        # _fetch_announcements() 每次调用 ak.stock_notice_report() 拉全市场公告，
+        # 实测单次 87-93 秒。scan_dates 默认是 [今天-1, 今天]，于是每轮都付
+        # 两份全量成本（实测 187 秒），而「昨天」的公告在当天结束前就已固定。
+        # 这里只缓存「已经过去的日子」：今天的公告仍在滚动更新，每轮必重拉。
+        # 进程内缓存，跨重启不保留——重启后补一次历史可接受。
+        self._closed_day_cache: Dict[str, List[Dict[str, Any]]] = {}
 
     @staticmethod
     def _default_price_fetcher(code: str) -> Optional[float]:
@@ -252,8 +260,14 @@ class EventArbitrageMonitorService:
     # 公告获取与过滤
     # ------------------------------------------------------------------
 
-    def _fetch_announcements(self, date_str: str) -> List[Dict[str, Any]]:
-        """拉取指定日期的全市场公告（东财接口）。失败返回空表（不抛异常）。"""
+    def _fetch_announcements(self, date_str: str, *, cache_closed_day: bool = False) -> List[Dict[str, Any]]:
+        """拉取指定日期的全市场公告（东财接口）。失败返回空表（不抛异常）。
+
+        cache_closed_day=True 时，命中 self._closed_day_cache 直接返回副本。
+        只对已经过去的日子生效——今天的公告还在更新，缓存会漏掉新公告。
+        """
+        if cache_closed_day and date_str in self._closed_day_cache:
+            return [dict(r) for r in self._closed_day_cache[date_str]]
         import akshare as ak
 
         try:
@@ -295,8 +309,18 @@ class EventArbitrageMonitorService:
 
     def _collect_events(self, scan_dates: List[str]) -> List[_EventItem]:
         events: List[_EventItem] = []
+        today_str = self.now_provider().strftime("%Y%m%d")
         for date_str in scan_dates:
-            for record in self._fetch_announcements(date_str):
+            # 只有今天还在滚动更新；更早的日子一次抓完就固定了。
+            is_closed_day = date_str != today_str
+            records = self._fetch_announcements(
+                date_str, cache_closed_day=is_closed_day)
+            if is_closed_day and date_str not in self._closed_day_cache:
+                # 深拷贝一层：records 是 dict 列表，调用方（_collect_events）只读，
+                # 但 list(records) 只复制外层，内部 dict 仍与缓存共享引用。
+                # 测试实测：外部 clear() 会把缓存一起清空。
+                self._closed_day_cache[date_str] = [dict(r) for r in records]
+            for record in records:
                 title = record["公告标题"]
                 keyword = self._match_keyword(title)
                 if keyword is None:
