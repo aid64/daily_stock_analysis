@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -74,6 +76,27 @@ class _BondReminder:
         return f"{self.bond_code}:{self.stage}:{date.today().isoformat()}"
 
 
+# 2026-11-27 加：发行表跨调用缓存。
+#
+# _fetch_calendar() 每次调用都会跑 ak.bond_zh_cov()，拉约 1050 只转债的全量
+# 发行表。实测单次 24-26 秒，且完全无缓存——新建实例、复用实例都一样。
+# 而 upcoming_reminders() 只查未来 2 天的提醒，却要付这份全量成本。
+# 它被 strategy_engine.cb_new_issue 调用，后者又在 build_account_decision 的
+# 主链路上，所以每次 /操作单 都要等 25 秒，换来的常常是 0 条提醒。
+#
+# 缓存按「进程内 + TTL」实现：发行表一天最多变一次（申购日期是静态的），
+# 15 分钟足够新鲜，也不会让后台任务拿到隔夜数据。
+_CALENDAR_CACHE_TTL_SECONDS = 15 * 60
+_calendar_cache: Dict[str, Any] = {}
+_calendar_cache_lock = threading.Lock()
+
+
+def _reset_calendar_cache() -> None:
+    """清空发行表缓存（测试与手动刷新用）。"""
+    with _calendar_cache_lock:
+        _calendar_cache.clear()
+
+
 class BondNewIssueCalendarService:
     """转债打新日历：发行表扫描 → 三段判定 → 去重 → 推送。"""
 
@@ -83,9 +106,11 @@ class BondNewIssueCalendarService:
         notifier: Optional[Any] = None,
         state_path: Optional[Path] = None,
         now_provider: Optional[Callable[[], date]] = None,
+        use_calendar_cache: bool = True,
     ) -> None:
         self.notifier = notifier
         self.now_provider = now_provider or date.today
+        self._use_calendar_cache = bool(use_calendar_cache)
         project_root = Path(__file__).resolve().parents[2]
         self.state_path = Path(state_path) if state_path else (
             project_root / "data" / "cache" / "bond_new_issue_state.json"
@@ -129,6 +154,30 @@ class BondNewIssueCalendarService:
     # ------------------------------------------------------------------
 
     def _fetch_calendar(self) -> List[Dict[str, Any]]:
+        """拉取全量转债发行表，带进程级 TTL 缓存。
+
+        缓存命中直接返回副本；未命中才走 _fetch_calendar_uncached()。
+        并发下用模块锁保护：两个线程同时未命中时只有一个真正拉网。
+
+        use_cache=False 时完全绕过缓存，供测试注入固定数据用——发行表内容
+        与 now_provider 无关，但测试会在同一进程里连续用不同 DataFrame 调
+        run_once()，共享缓存会让后一个测试读到前一个的假数据。
+        """
+        if not self._use_calendar_cache:
+            return self._fetch_calendar_uncached()
+        now = time.monotonic()
+        with _calendar_cache_lock:
+            cached = _calendar_cache.get("records")
+            fetched_at = _calendar_cache.get("fetched_at", 0.0)
+            if cached is not None and (now - fetched_at) < _CALENDAR_CACHE_TTL_SECONDS:
+                return list(cached)
+        records = self._fetch_calendar_uncached()
+        with _calendar_cache_lock:
+            _calendar_cache["records"] = list(records)
+            _calendar_cache["fetched_at"] = time.monotonic()
+        return records
+
+    def _fetch_calendar_uncached(self) -> List[Dict[str, Any]]:
         """拉取全量转债发行表（akshare 主源，tushare 备源）。失败返回空表（不抛异常）。"""
         import akshare as ak
 

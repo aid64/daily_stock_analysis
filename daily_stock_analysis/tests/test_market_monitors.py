@@ -382,10 +382,14 @@ class BondNewIssueRunOnceTestCase(unittest.TestCase):
         )
 
     def _make_service(self) -> BondNewIssueCalendarService:
+        # use_calendar_cache=False：这些用例在同一个进程里连续用不同的
+        # mock DataFrame 调 run_once()，而发行表缓存是模块级、按 TTL 生效的。
+        # 共享缓存会让第二个用例读到第一个用例的假数据（实测 3 个用例失败）。
         return BondNewIssueCalendarService(
             notifier=self.notifier,
             state_path=self.state_path,
             now_provider=lambda: self.today,
+            use_calendar_cache=False,
         )
 
     @patch("akshare.bond_zh_cov")
