@@ -231,8 +231,24 @@ def _tool_process_entry(
 
 
 def _pid_alive(pid: int) -> bool:
+    """Whether *pid* is a running process.
+
+    2026-11-27 修：原先直接 os.kill(pid, 0)，没有任何平台判断。Windows 上
+    对**不存在的 pid** 调它会抛 OSError(WinError 87 / 参数错误)，而不是
+    ProcessLookupError，于是这个函数在清理路径（见 _run 的 finally）里炸掉，
+    而不是老老实实返回 False。实测：_pid_alive(999999999) -> OSError。
+
+    改为与 src/core/market_review_lock.py、scripts/compare_deck_runner.py 一致：
+    Windows 走 ctypes OpenProcess + GetExitCodeProcess（259 = STILL_ACTIVE），
+    其它平台才用 os.kill(pid, 0)。
+
+    注：os.kill(pid, 0) 对**存活** pid 在 Windows 上不会误杀（实测子进程仍在），
+    真正的问题是「查不到时抛异常」这一条。
+    """
     if pid <= 0:
         return False
+    if os.name == "nt":
+        return _windows_pid_alive(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -240,6 +256,30 @@ def _pid_alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _windows_pid_alive(pid: int) -> bool:
+    """Windows liveness probe; returns False for a pid that does not exist."""
+    try:
+        import ctypes
+    except ImportError:  # pragma: no cover - ctypes ships with CPython
+        return True
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        process_query_limited_information = 0x1000
+        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+        if not handle:
+            # ERROR_INVALID_PARAMETER (87) means the pid does not exist.
+            return ctypes.get_last_error() != 87
+        try:
+            exit_code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return True
+            return exit_code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return True
 
 
 def _process_group_alive(process_group_id: int) -> bool:
