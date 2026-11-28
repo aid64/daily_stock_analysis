@@ -59,6 +59,26 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# 2026-11-27 修：CSV 导入端点原先直接 file.file.read() 全文读入，没有任何大小
+# 上限。实测 20MB 上传被完整接受，峰值内存 60MB，且随上传大小线性增长。
+# 同一份代码里 /stocks/extract-from-image 有 5MB 硬限制（read(MAX)+read(1) 探测），
+# 这里漏了。券商导出的 CSV 通常 <1MB，5MB 足够宽松。
+_MAX_CSV_IMPORT_BYTES = 5 * 1024 * 1024
+
+
+def _read_upload_bounded(file: UploadFile, limit: int = _MAX_CSV_IMPORT_BYTES) -> bytes:
+    """读取上传文件，超出 limit 直接 400，不把整个 body 读进内存。"""
+    data = file.file.read(limit)
+    if file.file.read(1):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "file_too_large",
+                "message": f"CSV 超过 {limit // (1024 * 1024)}MB 限制",
+            },
+        )
+    return data
+
 
 def _bad_request(exc: Exception) -> HTTPException:
     return api_error(400, "validation_error", str(exc))
@@ -576,8 +596,8 @@ def parse_csv_import(
     file: UploadFile = File(...),
 ) -> PortfolioImportParseResponse:
     importer = PortfolioImportService()
+    content = _read_upload_bounded(file)
     try:
-        content = file.file.read()
         parsed = importer.parse_trade_csv(broker=broker, content=content)
         return PortfolioImportParseResponse(
             broker=parsed["broker"],
@@ -620,8 +640,8 @@ def commit_csv_import(
     file: UploadFile = File(...),
 ) -> PortfolioImportCommitResponse:
     importer = PortfolioImportService()
+    content = _read_upload_bounded(file)
     try:
-        content = file.file.read()
         parsed = importer.parse_trade_csv(broker=broker, content=content)
         result = importer.commit_trade_records(
             account_id=account_id,
