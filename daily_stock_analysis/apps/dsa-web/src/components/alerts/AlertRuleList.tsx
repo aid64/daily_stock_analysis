@@ -104,6 +104,7 @@ interface AlertRuleListProps {
   onToggleEnabled: (rule: AlertRuleItem) => void;
   onDelete: (rule: AlertRuleItem) => void;
   onTest: (rule: AlertRuleItem) => void;
+  onEdit?: (rule: AlertRuleItem) => void;
   busyRule?: AlertRuleBusyState | null;
 }
 
@@ -122,6 +123,7 @@ export const AlertRuleList: React.FC<AlertRuleListProps> = ({
   onToggleEnabled,
   onDelete,
   onTest,
+  onEdit,
   busyRule = null,
 }) => {
   const { language } = useUiLanguage();
@@ -218,6 +220,16 @@ export const AlertRuleList: React.FC<AlertRuleListProps> = ({
                   <td className="px-3 py-3 text-xs text-secondary-text">{formatDateTime(rule.updatedAt ?? rule.createdAt)}</td>
                   <td className="px-3 py-3">
                     <div className="flex justify-end gap-2">
+                      {onEdit ? (
+                        <Button
+                          size="xsm"
+                          variant="outline"
+                          onClick={() => onEdit(rule)}
+                          disabled={isRuleBusy(rule)}
+                        >
+                          {text.edit}
+                        </Button>
+                      ) : null}
                       <Button
                         size="xsm"
                         variant="outline"

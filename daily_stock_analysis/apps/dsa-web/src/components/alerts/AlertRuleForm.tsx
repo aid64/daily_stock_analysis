@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { portfolioApi } from '../../api/portfolio';
 import type {
   AlertRuleCreateRequest,
+  AlertRuleItem,
+  AlertRuleUpdateRequest,
   AlertSeverity,
   AlertTargetScope,
   AlertType,
@@ -103,6 +105,13 @@ const MAX_REQUESTED_DAYS = 365;
 
 interface AlertRuleFormProps {
   onSubmit: (payload: AlertRuleCreateRequest) => Promise<boolean | void> | boolean | void;
+  /**
+   * 编辑模式：传入既有规则时表单预填该规则，提交走 onSubmitUpdate 而不是 onSubmit。
+   * 后端 PATCH /alerts/rules/{id} 一直支持部分更新，但 UI 此前只有创建表单，
+   * 改一个阈值只能删掉整条规则重建。
+   */
+  initialRule?: AlertRuleItem | null;
+  onSubmitUpdate?: (payload: AlertRuleUpdateRequest) => Promise<boolean | void> | boolean | void;
   isSubmitting?: boolean;
 }
 
@@ -124,7 +133,12 @@ function optionsForScope(scope: AlertTargetScope, language: UiLanguage) {
   return scope === 'portfolio_account' ? ALERT_PORTFOLIO_TYPE_OPTIONS[language] : ALERT_SYMBOL_TYPE_OPTIONS[language];
 }
 
-export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmitting = false }) => {
+export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({
+  onSubmit,
+  initialRule = null,
+  onSubmitUpdate,
+  isSubmitting = false,
+}) => {
   const { language } = useUiLanguage();
   const text = ALERT_FORM_TEXT[language];
   const [name, setName] = useState('');
@@ -156,6 +170,51 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
   const [marketLightStatuses, setMarketLightStatuses] = useState<MarketLightStatus[]>(['red', 'yellow']);
   const [minDrop, setMinDrop] = useState('10');
   const [formError, setFormError] = useState<string | null>(null);
+  const isEdit = initialRule != null;
+
+  // 编辑模式：把既有规则填回表单。只在 initialRule 变化时跑，不覆盖用户输入。
+  useEffect(() => {
+    if (!initialRule) return;
+    const rule = initialRule;
+    const params = (rule.parameters ?? {}) as Record<string, unknown>;
+    const str = (v: unknown): string => (v == null ? '' : String(v));
+    setName(rule.name ?? '');
+    setTargetScope(rule.targetScope);
+    setAlertType(rule.alertType);
+    setSeverity(rule.severity);
+    setEnabled(rule.enabled);
+    // 目标按 scope 分流：单标的是代码，自选股固定 default，大盘是区域，组合是账户
+    if (rule.targetScope === 'single_symbol') {
+      setTarget(rule.target ?? '');
+    } else if (rule.targetScope === 'portfolio_account' || rule.targetScope === 'portfolio_holdings') {
+      setPortfolioTarget(rule.target ?? 'all');
+    } else if (rule.targetScope === 'market') {
+      setMarketRegion((rule.target as MarketRegion) ?? 'cn');
+    }
+    if (params.direction != null) {
+      const d = String(params.direction);
+      if (d === 'above' || d === 'below') setPriceDirection(d);
+      if (d === 'up' || d === 'down') setChangeDirection(d);
+      if (d === 'bullish_cross' || d === 'bearish_cross') setCrossDirection(d);
+    }
+    if (params.mode != null) setStopLossMode(params.mode as PortfolioStopLossMode);
+    if (Array.isArray(params.statuses) && params.statuses.length > 0) {
+      setMarketLightStatuses(params.statuses as MarketLightStatus[]);
+    }
+    if (params.price != null) setPrice(str(params.price));
+    if (params.changePct != null) setChangePct(str(params.changePct));
+    if (params.multiplier != null) setMultiplier(str(params.multiplier));
+    if (params.window != null) setWindow(str(params.window));
+    if (params.period != null) setPeriod(str(params.period));
+    if (params.threshold != null) setThreshold(str(params.threshold));
+    if (params.fastPeriod != null) setFastPeriod(str(params.fastPeriod));
+    if (params.slowPeriod != null) setSlowPeriod(str(params.slowPeriod));
+    if (params.signalPeriod != null) setSignalPeriod(str(params.signalPeriod));
+    if (params.kPeriod != null) setKPeriod(str(params.kPeriod));
+    if (params.dPeriod != null) setDPeriod(str(params.dPeriod));
+    if (params.minDrop != null) setMinDrop(str(params.minDrop));
+    setFormError(null);
+  }, [initialRule]);
 
   useEffect(() => {
     if (!isPortfolioScope(targetScope)) return undefined;
@@ -390,7 +449,7 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
     if (parameters == null) return;
 
     setFormError(null);
-    const submitted = await onSubmit({
+    const basePayload = {
       name: name.trim() || undefined,
       targetScope,
       target: resolvedTarget,
@@ -398,7 +457,12 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
       parameters,
       severity,
       enabled,
-    });
+    };
+    // 编辑模式走 PATCH 的部分更新：只发改动过的字段由后端 exclude_unset 处理，
+    // 这里仍然给全量是为了让「清空某个参数」也能生效。
+    const submitted = isEdit && onSubmitUpdate
+      ? await onSubmitUpdate(basePayload as AlertRuleUpdateRequest)
+      : await onSubmit(basePayload);
     if (submitted === false) return;
     setName('');
     setTarget('');
@@ -776,8 +840,8 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
             onChange={(event) => setEnabled(event.target.checked)}
             disabled={isSubmitting}
           />
-          <Button type="submit" isLoading={isSubmitting} loadingText={text.creating}>
-            {text.create}
+          <Button type="submit" isLoading={isSubmitting} loadingText={isEdit ? text.saving : text.creating}>
+            {isEdit ? text.save : text.create}
           </Button>
         </div>
         {formError ? <p role="alert" className="text-sm text-danger">{formError}</p> : null}

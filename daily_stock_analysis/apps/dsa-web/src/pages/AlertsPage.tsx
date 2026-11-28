@@ -18,6 +18,7 @@ import type {
   AlertRuleCreateRequest,
   AlertRuleItem,
   AlertRuleTestResponse,
+  AlertRuleUpdateRequest,
   AlertTriggerItem,
   AlertType,
 } from '../types/alerts';
@@ -124,6 +125,8 @@ const AlertsPage: React.FC = () => {
   const [createSuccess, setCreateSuccess] = useState<string | null>(null);
   const [busyRule, setBusyRule] = useState<AlertRuleBusyState | null>(null);
   const [testResult, setTestResult] = useState<AlertRuleTestResponse | null>(null);
+  // 编辑态：非 null 时表单预填该规则，提交走 PATCH。
+  const [editingRule, setEditingRule] = useState<AlertRuleItem | null>(null);
   const rulesRequestIdRef = useRef(0);
 
   const loadRules = useCallback(async (pageOverride?: number) => {
@@ -233,6 +236,25 @@ const AlertsPage: React.FC = () => {
     }
   };
 
+  const handleUpdateRule = async (payload: AlertRuleUpdateRequest) => {
+    if (!editingRule) return false;
+    setCreateLoading(true);
+    setCreateError(null);
+    setCreateSuccess(null);
+    try {
+      const updated = await alertsApi.updateRule(editingRule.id, payload);
+      setCreateSuccess(`已更新告警规则「${updated.name}」`);
+      setEditingRule(null);
+      await loadRules();
+      return true;
+    } catch (error) {
+      setCreateError(getParsedApiError(error));
+      return false;
+    } finally {
+      setCreateLoading(false);
+    }
+  };
+
   const handleDeleteRule = async (rule: AlertRuleItem) => {
     setBusyRule({ id: rule.id, action: 'delete' });
     try {
@@ -282,7 +304,12 @@ const AlertsPage: React.FC = () => {
       {rulesError ? <ApiErrorAlert error={rulesError} onDismiss={() => setRulesError(null)} /> : null}
 
       <div className="grid items-stretch gap-5 xl:grid-cols-[380px_minmax(0,1fr)]">
-        <AlertRuleForm onSubmit={handleCreateRule} isSubmitting={createLoading} />
+        <AlertRuleForm
+          onSubmit={handleCreateRule}
+          initialRule={editingRule}
+          onSubmitUpdate={handleUpdateRule}
+          isSubmitting={createLoading}
+        />
         <div className="flex h-full min-h-0 flex-col gap-4">
           <AlertRuleList
             className="flex h-full min-h-0 flex-col"
@@ -305,6 +332,11 @@ const AlertsPage: React.FC = () => {
             onToggleEnabled={(rule) => void handleToggleEnabled(rule)}
             onDelete={(rule) => void handleDeleteRule(rule)}
             onTest={(rule) => void handleTestRule(rule)}
+            onEdit={(rule) => {
+              setEditingRule(rule);
+              setCreateError(null);
+              setCreateSuccess(null);
+            }}
             busyRule={busyRule}
           />
           {testResult ? (

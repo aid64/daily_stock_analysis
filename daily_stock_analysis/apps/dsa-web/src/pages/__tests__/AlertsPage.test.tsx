@@ -9,6 +9,7 @@ const {
   enableRule,
   disableRule,
   testRule,
+  updateRule,
   listTriggers,
   listNotifications,
 } = vi.hoisted(() => ({
@@ -18,6 +19,7 @@ const {
   enableRule: vi.fn(),
   disableRule: vi.fn(),
   testRule: vi.fn(),
+  updateRule: vi.fn(),
   listTriggers: vi.fn(),
   listNotifications: vi.fn(),
 }));
@@ -30,6 +32,7 @@ vi.mock('../../api/alerts', () => ({
     enableRule,
     disableRule,
     testRule,
+    updateRule,
     listTriggers,
     listNotifications,
   },
@@ -102,6 +105,7 @@ beforeEach(() => {
     message: '600519 price above 1800',
   });
   createRule.mockResolvedValue(rule);
+  updateRule.mockResolvedValue({ ...rule, name: '更新后的规则' });
   disableRule.mockResolvedValue({ ...rule, enabled: false });
   enableRule.mockResolvedValue(rule);
   deleteRule.mockResolvedValue({ deleted: 1 });
@@ -210,6 +214,30 @@ describe('AlertsPage', () => {
     expect(await screen.findByText('加载失败')).toBeInTheDocument();
     expect(screen.getByLabelText('标的代码')).toHaveValue('aapl');
     expect(screen.getByLabelText('价格阈值')).toHaveValue(200);
+  });
+
+  it('opens the rule in the form for editing and submits a PATCH', async () => {
+    render(<AlertsPage />);
+    await screen.findByText('茅台价格突破');
+
+    // The edit button only exists now that updateRule is wired through the page.
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+
+    // Form is prefilled with the existing rule rather than reset to defaults.
+    const nameInput = await screen.findByDisplayValue('茅台价格突破');
+    expect(nameInput).toBeInTheDocument();
+
+    fireEvent.change(nameInput, { target: { value: '改过的名字' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+
+    await waitFor(() => {
+      expect(updateRule).toHaveBeenCalled();
+    });
+    const [ruleId, payload] = updateRule.mock.calls[0];
+    expect(ruleId).toBe(1);
+    expect(payload).toMatchObject({ name: '改过的名字', target: '600519' });
+    // createRule must NOT be called - editing is not creating.
+    expect(createRule).not.toHaveBeenCalled();
   });
 
   it('clamps rules pagination when a mutation leaves the current page empty', async () => {
