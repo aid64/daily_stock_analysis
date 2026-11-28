@@ -171,7 +171,13 @@ def fetch_us_snapshot(
                 result = future.result()
                 if result:
                     rows.append(result)
-        except FuturesTimeoutError:
+        except TimeoutError:
+            # 2026-11-27 修：原先写 except FuturesTimeoutError，但
+            # concurrent.futures 从未有过这个名字（实测
+            # hasattr(cf, "FuturesTimeoutError") == False），as_completed 超时抛的是
+            # 内建 TimeoutError。于是超时那一刻 except 子句本身抛 NameError，
+            # 下面的「跳过未完成标的」日志与降级全部走不到——超时保护形同虚设，
+            # 异常直接冒泡成整轮失败。flake8 F821 一直能抓到，只是没人跑。
             _left = [t for f, t in futures.items() if not f.done()]
             logger.warning(
                 "US snapshot timed out after %.0fs; %d/%d ticker(s) skipped: %s",
