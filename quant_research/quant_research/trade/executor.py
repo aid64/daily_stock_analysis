@@ -299,8 +299,8 @@ class Executor:
             except BrokerError as e:
                 self.logger.error("下单失败 %s %s: %s", o.side.value, o.symbol, e)
 
-        # 6) 对账
-        self.reconcile()
+        # 6) 对账：拿 alloc 的目标持仓与实际账户比对，差异记 warning
+        self.reconcile(expected=dict(alloc.target_quantity))
 
         return TradeAction(
             _ts(now), "rebalance",
@@ -310,12 +310,40 @@ class Executor:
 
     # ── 对账 ─────────────────────────────────────
 
-    def reconcile(self) -> None:
-        """核对账户持仓与目标是否一致（实盘轮询成交状态）"""
+    def reconcile(self, expected: Optional[dict[str, int]] = None) -> dict[str, dict[str, int]]:
+        """核对账户实际持仓与期望持仓，返回差异。
+
+        2026-11-27 修：原先这个方法只打一条 debug 日志就返回，完全没有比对。
+        rebalance() 第 6 步注释写着「对账」并调用它，调用方会以为持仓已经核实
+        过——实际什么都没查。实盘里「下单成功」不等于「成交」，不回读账户就
+        无法发现部分成交/废单。
+
+        Args:
+            expected: 期望持仓 {symbol: qty}；None 时只做账户快照记录。
+
+        Returns:
+            {symbol: {"expected": n, "actual": n}}，仅含不一致的标的。
+        """
         account = self.broker.get_account()
-        self.logger.debug("对账：现金 %.2f，持仓 %s",
-                          account.cash,
-                          {p.symbol: p.quantity for p in account.positions})
+        actual = {p.symbol: p.quantity for p in account.positions if p.quantity != 0}
+        self.logger.debug("对账：现金 %.2f，持仓 %s", account.cash, actual)
+
+        if expected is None:
+            return {}
+
+        diffs: dict[str, dict[str, int]] = {}
+        for sym in set(expected) | set(actual):
+            want = int(expected.get(sym, 0))
+            got = int(actual.get(sym, 0))
+            if want != got:
+                diffs[sym] = {"expected": want, "actual": got}
+
+        if diffs:
+            # 实盘「委托已下」不等于「已成交」：部分成交、废单、涨跌停都会留下
+            # 差异。这里用 warning 而不是 error——差异是事实，不代表流程失败，
+            # 但必须让人看见。
+            self.logger.warning("对账发现 %d 处持仓不一致：%s", len(diffs), diffs)
+        return diffs
 
     # ── 状态查询 ─────────────────────────────────
 
