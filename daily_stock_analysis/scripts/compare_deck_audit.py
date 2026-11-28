@@ -55,6 +55,15 @@ def _is_exchange_trading_day(d: date) -> bool:
         return d.weekday() < 5
 
 
+# 日历临期阈值：剩余天数不超过此值就在审计里报 WARN。
+#
+# 取 60 天而不是 30：exchange-calendars 的数据随包发版，实际更新要经历
+# 「发现到期 -> 升级依赖 -> 重新部署」三步，30 天窗口偏紧。而且实测当前
+# last_session=2026-12-31 / today=2026-11-29 时 gap=32 天——阈值 30 会让这个
+# 真实场景继续报 PASS，正好差两天，等于白改。
+_CALENDAR_EXPIRY_WARN_DAYS = 60
+
+
 def _calendar_last_session():
     # 交易所日历覆盖末端：取不到时返回 (None, 原因)，由调用方决定如何报告。
     try:
@@ -828,8 +837,18 @@ def main() -> int:
             _cal_head = "覆盖末端 %s / 今日 %s / %s %d 天" % (
                 _cal_last.isoformat(), _cal_today.isoformat(),
                 "剩余" if _cal_gap >= 0 else "已越界", abs(_cal_gap))
+            # 2026-11-27 修：原先只有 gap<0（已过期）才 WARN，剩余期一律 PASS。
+            # 实测 today=2026-11-29 / last=2026-12-31 时 gap=32 天却报 PASS——
+            # 等它变成 WARN 时缺陷已经生效了，审计也就失去了预警作用。
+            # 现在按剩余天数分档：越界=WARN，临期=WARN，其余 PASS。
             if _cal_gap < 0:
                 check("日历覆盖", "WARN", "交易日历已过期，缺口告警会把法定假日当交易日；" + _cal_head)
+            elif _cal_gap <= _CALENDAR_EXPIRY_WARN_DAYS:
+                check(
+                    "日历覆盖", "WARN",
+                    "交易日历即将过期（剩余 %d 天，阈值 %d 天），到期后缺口告警会把法定假日当交易日；%s"
+                    % (_cal_gap, _CALENDAR_EXPIRY_WARN_DAYS, _cal_head),
+                )
             else:
                 check("日历覆盖", "PASS", _cal_head)
     except Exception as exc:
