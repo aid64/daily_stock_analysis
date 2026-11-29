@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from queue import Queue
 import threading
@@ -32,7 +33,18 @@ def parse_source_timeout_seconds(
     cleaned = raw.strip().lower()
     if cleaned in {"", "0", "false", "off", "none", "disabled"}:
         return None
-    timeout = float(cleaned)
+    # 2026-11-28 修：原先直接 float(cleaned)，两个问题都实测过：
+    #   "abc" / "30s" -> ValueError，整个筛选流程在读取配置时崩掉；
+    #   "inf"         -> float 成功且 > 0，于是返回 inf，而 worker.join(inf)
+    #                    抛 OverflowError，超时守卫反而变成崩溃点。
+    # 环境变量是外部输入，写错一个字不该让功能不可用——非法值回退默认，
+    # 非有限值按「禁用守卫」处理（与 0/false 一致）。
+    try:
+        timeout = float(cleaned)
+    except ValueError:
+        return float(default)
+    if not math.isfinite(timeout):
+        return None
     return timeout if timeout > 0 else None
 
 
