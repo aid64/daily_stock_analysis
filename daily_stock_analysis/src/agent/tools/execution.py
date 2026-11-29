@@ -418,7 +418,18 @@ def execute_runner_tool_call(
         if cache_key and non_retriable_tool_results is not None and _is_non_retriable_tool_result(res):
             non_retriable_tool_results[cache_key] = res_str
     except Exception as e:
-        res_str = json.dumps({"error": str(e)})
+        # 2026-11-28 修：原先只写 str(e)。两个实测问题：
+        #   raise ValueError()      -> {"error": ""}      空信息，下游无从判断；
+        #   raise KeyError("k")     -> {"error": "'k'"}  只剩引号包裹的键名，
+        #                             KeyError 这个类型完全丢失。
+        # 模型拿到 {"error": ""} 只会重试同一个调用；带上类型才能区分
+        # 「参数缺键」与「内部故障」。
+        detail = str(e).strip()
+        error_type = type(e).__name__
+        res_str = json.dumps({
+            "error": f"{error_type}: {detail}" if detail else error_type,
+            "error_type": error_type,
+        })
         ok = False
         logger.warning("Tool '%s' failed: %s", tool_call.name, e)
     dur = round(time.time() - t0, 2)
