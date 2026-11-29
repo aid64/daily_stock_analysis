@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from typing import Any, List
 
@@ -166,7 +167,15 @@ def _item_names(value: Any, *, limit: int) -> List[str]:
         if not name:
             continue
         change_pct = item.get("change_pct")
-        if isinstance(change_pct, (int, float)):
+        # 2026-11-28 修：isinstance(int, float) 对 bool 也为真（True -> +1.00%），
+        # 且不排除非有限值——实测 nan/inf 会渲染成 "AI(+nan%)"/"AI(+inf%)"，
+        # 这些字符串直接进入 LLM prompt。两者都当作「没有涨跌幅」处理。
+        usable_pct = (
+            isinstance(change_pct, (int, float))
+            and not isinstance(change_pct, bool)
+            and math.isfinite(float(change_pct))
+        )
+        if usable_pct:
             names.append(f"{name}({change_pct:+.2f}%)")
         else:
             names.append(name)
