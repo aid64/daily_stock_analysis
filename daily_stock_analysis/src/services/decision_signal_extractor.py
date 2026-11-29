@@ -287,6 +287,14 @@ def _score_from_result(value: Any) -> Optional[int]:
         score = int(float(value))
     except (TypeError, ValueError):
         return None
+    except OverflowError:
+        # 2026-11-28 修：float("inf") 能通过 float() 但 int() 抛 OverflowError，
+        # 而这里原先只捕获 TypeError/ValueError。实测 `_score_from_result(float("inf"))`
+        # 直接抛 OverflowError；该函数被 build_decision_signal_payload_from_report（第 70 行）
+        # 与 resolve_decision_signal_action_fields（第 186 行）在函数体顶层调用，
+        # 后者又被 pipeline._refresh_decision_action_for_final_result 无保护调用——
+        # 一个 inf 分数会让整条分析流水线中断，而不是仅仅丢掉这个分数。
+        return None
     return score if 0 <= score <= 100 else None
 
 
