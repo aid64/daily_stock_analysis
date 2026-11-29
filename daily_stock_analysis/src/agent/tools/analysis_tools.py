@@ -444,7 +444,11 @@ def _handle_analyze_pattern(stock_code: str, days: int = 60) -> dict:
     recent_lows_idx = sorted(range(n), key=lambda i: l[i])[:5]
     if len(recent_lows_idx) >= 2:
         lo1, lo2 = sorted(recent_lows_idx[:2])
-        if lo2 - lo1 >= 5 and abs(l[lo1] - l[lo2]) / max(l[lo1], l[lo2]) < 0.03:
+        # 2026-11-28 修：原式为 `abs(...) / max(l[lo1], l[lo2])`。两个低点都为 0
+        # （停牌或数据缺失时取值为 0）会让 max() 返回 0，抛 ZeroDivisionError，
+        # 整个形态识别工具随之失败。加显式非零判断。
+        _lo_scale = max(l[lo1], l[lo2])
+        if lo2 - lo1 >= 5 and _lo_scale > 0 and abs(l[lo1] - l[lo2]) / _lo_scale < 0.03:
             mid_high = max(h[lo1:lo2 + 1])
             if mid_high > l[lo1] * 1.03:
                 patterns_detected.append({
