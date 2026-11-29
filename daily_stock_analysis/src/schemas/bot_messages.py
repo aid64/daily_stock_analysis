@@ -89,10 +89,27 @@ class BotMessage:
                 '帮助': 'help',
                 '状态': 'status',
             }
+            # 2026-11-28 修：原先 `text.startswith(cn_cmd)` 直接匹配，中文没有词边界，
+            # 于是「分析一下大盘」被解析成 analyze + ["一下大盘"]、「分析报告在哪」
+            # 变成 analyze + ["报告在哪"]——用户想看的「大盘」被当成一只不存在的股票，
+            # 下游 _resolve_analysis_input 返回「无法识别标的」。
+            # 收紧为：命令词之后必须是结尾、空白或标点，不能紧跟其它汉字。
+            # 无参命令（大盘/帮助/状态）在 execute 里根本不读 args，
+            # 「大盘怎么样」「状态如何」原本就是正确的用法，不能被边界检查挡掉。
+            # 只有需要真实参数的命令（分析/批量）才要求命令词后有分隔。
+            _ARG_TAKING = {"analyze", "batch"}
             for cn_cmd, en_cmd in chinese_commands.items():
-                if text.startswith(cn_cmd):
-                    args = text[len(cn_cmd):].strip().split()
-                    return en_cmd, args
+                if not text.startswith(cn_cmd):
+                    continue
+                rest = text[len(cn_cmd):]
+                if en_cmd in _ARG_TAKING and rest and not (
+                    rest[0].isspace() or rest[0] in "，,。.！!？?、；;："
+                ):
+                    # 「分析报告在哪」「批量导入」这类，命令词只是更长短语的前缀，
+                    # 后面跟的不是参数而是一句中文，交给 NL 路由更合适。
+                    continue
+                args = rest.strip().split()
+                return en_cmd, args
             return None, []
 
         # 去除前缀
