@@ -203,6 +203,9 @@ class EventArbitrageMonitorService:
         # 这里只缓存「已经过去的日子」：今天的公告仍在滚动更新，每轮必重拉。
         # 进程内缓存，跨重启不保留——重启后补一次历史可接受。
         self._closed_day_cache: Dict[str, List[Dict[str, Any]]] = {}
+        # 上一次 _fetch_announcements 是否因异常失败（区别于「确实没有公告」）。
+        # 调用方据此决定要不要把空结果写进 _closed_day_cache。
+        self._last_fetch_failed: bool = False
 
     @staticmethod
     def _default_price_fetcher(code: str) -> Optional[float]:
@@ -276,7 +279,14 @@ class EventArbitrageMonitorService:
             logger.warning(
                 "[EventArbitrageMonitor] %s 公告拉取失败: %s", date_str, exc
             )
+            # 2026-11-28 修：失败与「当天确实没公告」原先都返回 []，调用方据此
+            # 把 [] 写进 _closed_day_cache，于是一次网络故障就把那天永久标记为
+            # 「无公告」，之后网络恢复也不再重试——实测第 2 轮拿到真实公告却
+            # 因缓存命中返回 []，事件套利对该日彻底失明。
+            # 置位标记让调用方知道「这轮没拿到」而不是「这轮是空的」。
+            self._last_fetch_failed = True
             return []
+        self._last_fetch_failed = False
         if df is None or len(df) == 0:
             return []
         records: List[Dict[str, Any]] = []
@@ -315,7 +325,11 @@ class EventArbitrageMonitorService:
             is_closed_day = date_str != today_str
             records = self._fetch_announcements(
                 date_str, cache_closed_day=is_closed_day)
-            if is_closed_day and date_str not in self._closed_day_cache:
+            if (
+                is_closed_day
+                and date_str not in self._closed_day_cache
+                and not self._last_fetch_failed
+            ):
                 # 深拷贝一层：records 是 dict 列表，调用方（_collect_events）只读，
                 # 但 list(records) 只复制外层，内部 dict 仍与缓存共享引用。
                 # 测试实测：外部 clear() 会把缓存一起清空。
