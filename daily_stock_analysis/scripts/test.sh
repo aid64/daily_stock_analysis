@@ -183,7 +183,11 @@ test_code_recognition() {
     header "测试场景: 代码识别"
     info "测试股票代码识别逻辑..."
 
-    python3 << 'PYTEST'
+    # 2026-11-28 修：这个 heredoc 会打印 ✅/❌。Windows 上 Python 默认用 GBK 编码
+    # 控制台输出，遇到这两个字符直接 UnicodeEncodeError 崩掉，于是本地
+    # `./scripts/ci_gate.sh deterministic` 必失败（CI 是 UTF-8 所以看不见）。
+    # 实测：`UnicodeEncodeError: 'gbk' codec can't encode character '\u2705'`。
+    PYTHONIOENCODING=utf-8 python3 << 'PYTEST'
 import sys
 sys.path.insert(0, '.')
 from data_provider.akshare_fetcher import _is_hk_code, _is_us_code
@@ -224,7 +228,7 @@ test_yfinance_convert() {
     header "测试场景: YFinance 代码转换"
     info "测试YFinance代码转换逻辑..."
 
-    python3 << 'PYTEST'
+    PYTHONIOENCODING=utf-8 python3 << 'PYTEST'
 import sys
 sys.path.insert(0, '.')
 from data_provider.yfinance_fetcher import YfinanceFetcher
