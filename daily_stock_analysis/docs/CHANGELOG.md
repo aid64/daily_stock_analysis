@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [修复] `FillCommand` 的别名表里包含命令名自身：`name="fill"` 且 `aliases=["成交回填", "回填", "fill"]`，`Dispatcher.register` 因此写入 `self._aliases["fill"] = "fill"` 这条自引用记录。功能不受影响（`get()` 先查 `_commands`），但别名表携带一条无意义条目，任何依赖「别名与命令名互斥」的后续改动都会踩空。移除该别名，并新增 `tests/test_bot_command_registry_invariants.py` 固化三条不变量：别名不得等于自身命令名、任意两个命令不得共享命令名或别名、每个命令必须有名称与描述。
 - [修复] `ToolParameter.required` 声明了却从未执行：`agent/tools/registry.ToolRegistry.execute` 直接 `handler(**kwargs)`，缺必填参数时抛的是 Python 原生 `TypeError: handler() missing 1 required positional argument: 'stock_code'`，传未知参数时是 `TypeError: ... unexpected keyword argument 'bogus'`——两条都暴露内部函数签名，也不告诉模型该补哪个声明参数、可接受哪些。改为先按 `ToolParameter` 声明校验，抛出带参数名的 `ValueError`；未声明参数的工具行为不变。
 - [修复] 形态识别工具在全零价格序列上崩溃：`agent/tools/analysis_tools` 的双底判定写作 `abs(l[lo1] - l[lo2]) / max(l[lo1], l[lo2]) < 0.03`，两个低点都为 0（停牌、数据缺失补零、供应商返回空帧）时 `max()` 返回 0，抛 `ZeroDivisionError` 让整个工具失败，而不是报「无形态」。加显式非零判断后，全零序列正常返回（检测出十字星与零波幅箱体，这是 flat OHLC 的合理结论）。
 - [修复] `agent/tools/data_tools._normalize_history_days` 对 `inf` 抛 `OverflowError`：该函数专门消化 LLM 给的不可信 `days` 参数，`None`/`bool`/`"abc"`/列表/字典/`nan`/负数/超上限 13 种情况都能正确回退或裁剪，唯独 `float("inf")` 能通过 `int()` 的语义检查之外抛 `OverflowError`（`except` 只写了 `TypeError`/`ValueError`），导致整个工具调用失败。补齐 `OverflowError` 后 `inf`/`-inf` 与其它非法值一致回退默认 60 天。

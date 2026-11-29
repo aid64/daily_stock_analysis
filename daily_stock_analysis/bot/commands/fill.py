@@ -35,7 +35,7 @@ class FillCommand(BotCommand):
 
     @property
     def aliases(self) -> List[str]:
-        return ["成交回填", "回填", "fill"]
+        return ["成交回填", "回填"]
 
     @property
     def description(self) -> str:
