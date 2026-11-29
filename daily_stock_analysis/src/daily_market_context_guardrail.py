@@ -280,7 +280,7 @@ def _contains_negation_near_marker(context: str, negation_hints: tuple[str, ...]
 def _cap_conservative_sentiment_score(value: Any) -> int:
     try:
         score = int(float(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return _GUARDRAIL_SENTIMENT_SCORE
     return min(_GUARDRAIL_SENTIMENT_SCORE, max(0, score))
 

@@ -1282,7 +1282,7 @@ def get_signal_level(advice: Any, score: Any, language: Optional[str]) -> tuple[
 
     try:
         numeric_score = int(float(score))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         numeric_score = 50
 
     score_signal = signal_key_for_score(numeric_score)

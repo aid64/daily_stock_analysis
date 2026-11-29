@@ -192,7 +192,7 @@ def _coalesce_int(*values: Any) -> Optional[int]:
             continue
         try:
             return int(float(value))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
     return None
 

@@ -769,7 +769,7 @@ class DecisionSignalService:
                 continue
             try:
                 return int(float(value))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
         return default
 
@@ -946,7 +946,7 @@ class DecisionSignalService:
             return None
         try:
             minutes = int(float(value))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         return minutes if minutes >= 0 else None
 

@@ -329,7 +329,7 @@ def _infer_market(code: str) -> Optional[str]:
 def _score_from_value(value: Any) -> Optional[int]:
     try:
         score = int(float(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return score if 0 <= score <= 100 else None
 

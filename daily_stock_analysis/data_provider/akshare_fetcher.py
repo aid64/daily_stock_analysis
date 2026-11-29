@@ -2563,7 +2563,7 @@ class AkshareFetcher(BaseFetcher):
 
         try:
             return f"{int(float(text)):06d}"
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             digits = "".join(ch for ch in text if ch.isdigit())
             return digits.zfill(6) if digits else text
 
@@ -2582,7 +2582,7 @@ class AkshareFetcher(BaseFetcher):
             if pd.isna(value):
                 return 0
             return int(float(value))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return 0
 
     @staticmethod
