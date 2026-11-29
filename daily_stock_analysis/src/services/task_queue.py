@@ -479,15 +479,27 @@ class AnalysisTaskQueue:
             if target is not None and getattr(target, "asset_type", None) == "index":
                 targets_by_index[idx] = target
 
+        # 2026-11-28 修：原先 `if normalized:` 会静默丢掉空/纯空白代码，而
+        # targets_by_index 的下标是相对**原始** stock_codes 的。少 append 一项
+        # 之后，下面 `targets_by_index.get(idx)` 全部错位——实测
+        # stock_codes=["", "600519", "000001"] + targets_by_index={1: csi930955}
+        # 得到 canonical_codes=["csi930955", "000001"]，于是 000001 被挂上了
+        # 本该属于 600519 的指数目标，任务会按错误的资产类型跑完整条流水线。
+        # 单条 submit_task 第 416 行有显式拒绝，批量这条路径没有；这里补齐，
+        # 并让每个元素保持与 stock_codes 一一对应（保留空串占位，稍后拒绝）。
         canonical_codes = []
+        blank_positions: List[int] = []
         for idx, code in enumerate(stock_codes):
             target = targets_by_index.get(idx)
             if target is not None:
                 canonical_codes.append(target.canonical_id)
             else:
                 normalized = resolve_index_stock_code_for_analysis(code)
-                if normalized:
-                    canonical_codes.append(normalized)
+                if not normalized:
+                    blank_positions.append(idx)
+                canonical_codes.append(normalized)
+        if blank_positions:
+            raise ValueError("股票代码不能为空或仅包含空白字符")
 
         with self._data_lock:
             for idx, stock_code in enumerate(canonical_codes):

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [修复] 批量提交里的空代码会让后续所有目标错位：`submit_tasks_batch` 用 `if normalized: canonical_codes.append(...)` 构造规范码表，而空/纯空白代码解析为 `""` 被静默丢弃，`canonical_codes` 因此比 `stock_codes` 短；随后 `targets_by_index.get(idx)` 的下标是相对规范码表的，于是整体偏移一格。实测 `stock_codes=["", "600519", "000001"]` + `targets_by_index={1: csi930955}` 得到 `canonical_codes=["csi930955", "000001"]`，`000001` 被挂上本该属于 `600519` 的指数目标，会按错误资产类型跑完整条流水线。单条 `submit_task` 第 416 行早有显式拒绝，批量路径没有；现补齐并保持一一对应。
 - [修复] 上一条新增的 CHANGELOG 覆盖率门禁在 CI 里形同虚设：它只读 `git status --porcelain`，而 CI checkout 出来的工作区永远是干净的——实测 `bash scripts/ci_gate.sh syntax` 输出「no uncommitted code changes; nothing to check」，即从未真正检查过任何一次提交。补上「与基线分支 diff」这条路径（CI 用 `GITHUB_BASE_REF`，本地可用 `CHANGELOG_COVERAGE_BASE_REF` 覆盖），实测同一命令在 `GITHUB_BASE_REF=main` 下报出 769 个变更文件。
 - [修复] 上一条修复自身的状态泄漏：`_last_fetch_failed` 作为实例属性有两个问题——① 缓存命中路径直接 `return`，不重置它；② 它是跨调用共享的可变状态，`_collect_events` 逐个日期循环时会互相污染。改为 `_fetch_announcements` 返回 `(records, failed)` 二元组，状态只活在单次调用的栈上；同时补测「缓存命中永不报失败」与「一个日期失败不影响下一个日期」。
 - [修复] 一次网络故障把某日公告永久标记为「无公告」：`event_arbitrage_monitor._fetch_announcements` 在异常时返回 `[]`，与「当天确实没公告」返回值完全相同，`_collect_events` 据此把 `[]` 写进 `_closed_day_cache`。实测：第 1 轮网络失败 → 缓存 `[]`；第 2 轮网络恢复、拿到真实公告 → 因缓存命中仍返回 `[]`，该日事件套利彻底失明且不再重试。改为记录 `_last_fetch_failed` 标记，调用方只在成功时写缓存；缓存对真正成功的结果仍然生效。
