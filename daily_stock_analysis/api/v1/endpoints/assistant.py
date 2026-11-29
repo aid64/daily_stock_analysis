@@ -102,7 +102,14 @@ def runtime_status() -> Dict[str, Any]:
     uptime = _time.time() - started_at if started_at else None
     try:
         from bot.platforms.feishu_stream import get_feishu_stream_client
-        feishu_alive = get_feishu_stream_client() is not None
+        # 2026-11-28 修：原先判据是 `is not None`，而 get_feishu_stream_client()
+        # 在实例为 None 时会**惰性创建**，所以这个判据恒为 True——即便
+        # start_background() 从未被调用、后台线程根本不存在。实测：全新进程里
+        # 调一次该函数，_stream_client 从 None 变成实例，is_running=False、
+        # _background_thread=None，而 runtime_status 依然报 feishu_alive=True。
+        # 改为问客户端自己「是否真的在跑」。
+        _fs_client = get_feishu_stream_client()
+        feishu_alive = bool(_fs_client is not None and _fs_client.is_running)
     except Exception:  # noqa: BLE001
         feishu_alive = False
     pipeline = {}

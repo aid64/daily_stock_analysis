@@ -727,8 +727,17 @@ class FeishuStreamClient:
 
     @property
     def is_running(self) -> bool:
-        """是否正在运行"""
-        return self._running
+        """是否真的在跑（不是「实例存在」）。
+
+        2026-11-28 修：原先只看 self._running 这个意图标志。start_background()
+        才会把它置 True，但 stop() 之后后台线程仍在 self._ws_client.start() 里
+        阻塞（lark ws.Client 只有 start()，没有 stop/close/disconnect），
+        所以 _running=False 并不代表已经停下来。改为同时检查后台线程是否存活。
+        """
+        if not self._running:
+            return False
+        thread = self._background_thread
+        return bool(thread is not None and thread.is_alive())
 
 
 # 全局客户端实例
