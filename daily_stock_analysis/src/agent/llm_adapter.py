@@ -98,6 +98,10 @@ def _resolve_litellm_exception(name: str) -> type[BaseException]:
 # Unified response types
 # ============================================================
 
+class LLMResponseShapeError(RuntimeError):
+    """The provider returned a response this adapter cannot interpret."""
+
+
 @dataclass
 class ToolCall:
     """A single tool call requested by the LLM."""
@@ -910,7 +914,26 @@ class LLMToolAdapter:
         model_list: Optional[List[Dict[str, Any]]] = None,
     ) -> LLMResponse:
         """Parse litellm OpenAI-compatible response into LLMResponse."""
-        choice = response.choices[0]
+        # 2026-11-28 修：原先直接 response.choices[0]，对畸形响应毫无防护。实测：
+        #   choices=[]      -> IndexError: list index out of range
+        #   choices=None    -> TypeError: NoneType is not subscriptable
+        #   缺 choices 属性 -> AttributeError
+        # 这些都被 call_completion 的 except Exception 吞掉，最终错误信息变成
+        # 「All LLM models failed. Last error: list index out of range」——
+        # 运维看不出是「供应商返回了空 choices」还是「代码写错了」。
+        # 这里显式检查并抛出带模型名的可诊断错误。
+        choices = getattr(response, "choices", None)
+        if not choices:
+            raise LLMResponseShapeError(
+                f"LLM response for {model!r} carried no choices "
+                f"(type={type(response).__name__})"
+            )
+        choice = choices[0]
+        message = getattr(choice, "message", None)
+        if message is None:
+            raise LLMResponseShapeError(
+                f"LLM response for {model!r} had a choice without a message"
+            )
         tool_calls: List[ToolCall] = []
 
         provider_blocks, provider_text = _extract_provider_blocks(choice)
@@ -919,17 +942,17 @@ class LLMToolAdapter:
         # MiniMax-M3 may return content_blocks at choice level or inside message
         # Check both possible locations for content_blocks to ensure consistency
         # Concatenate ALL text blocks to avoid truncating multi-block responses
-        text_content = choice.message.content
+        text_content = getattr(message, "content", None)
         if isinstance(text_content, list):
             text_content = provider_text
         if text_content is None:
             text_content = provider_text
 
         # DeepSeek/Qwen thinking mode; not in standard OpenAI type, accessed via getattr
-        reasoning_content = getattr(choice.message, "reasoning_content", None)
+        reasoning_content = getattr(message, "reasoning_content", None)
 
-        if choice.message.tool_calls:
-            for tc in choice.message.tool_calls:
+        if getattr(message, "tool_calls", None):
+            for tc in message.tool_calls:
                 args: Dict[str, Any] = {}
                 if tc.function.arguments:
                     try:
