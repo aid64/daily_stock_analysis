@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import math
 import json
 import logging
 from datetime import date, datetime, timedelta
@@ -222,10 +223,15 @@ def render_weekly(report: Dict[str, Any], *, weeks: int = 4) -> str:
     for week, w in list((report.get("weeks") or {}).items())[-weeks:]:
         tags = "、".join(f"{label}×{w.get(k, 0)}" for k, label in tag_names.items()
                          if w.get(k, 0) > 0) or "无"
+        # 2026-11-28 修：这些键原先用 w['...'] 直接索引。report 来自
+        # collect_shadow_metrics 的输出文件，历史版本或手工编辑的产物可能缺字段；
+        # 实测 week 缺键时 render_weekly 抛 KeyError: 'sheets'，而它的调用方
+        # （通知摘要、bot /对比）没有任何异常保护——一份缺字段的影子报告会让
+        # 整条通知发不出去。改为 .get(..., 0)，缺字段按 0 呈现。
         lines.append(
-            f"· {week}: 单 {w['sheets']}，腿 {w['legs']}"
-            f"（成交 {w['filled_legs']} / 部分 {w['partial_legs']}"
-            f" / 放弃 {w['cancelled_legs']} / 漏回填 {w['unmatched_legs']}）"
+            f"· {week}: 单 {w.get('sheets', 0)}，腿 {w.get('legs', 0)}"
+            f"（成交 {w.get('filled_legs', 0)} / 部分 {w.get('partial_legs', 0)}"
+            f" / 放弃 {w.get('cancelled_legs', 0)} / 漏回填 {w.get('unmatched_legs', 0)}）"
             f" · 执行率 {fmt_pct(w.get('execution_rate'))}"
             f" · 滑点 {fmt_pct(w.get('avg_slippage_pct'))}"
             f" · 偏差 {tags}")
@@ -235,4 +241,11 @@ def render_weekly(report: Dict[str, Any], *, weeks: int = 4) -> str:
 
 
 def fmt_pct(value: Any) -> str:
-    return f"{value * 100:.1f}%" if isinstance(value, (int, float)) else "—"
+    # 2026-11-28 修：原先只判 isinstance(int, float)，于是 nan/inf 会渲染成
+    # "nan%"/"inf%"。这些值来自上游除法的浮点结果，会原样显示给用户。
+    # 非有限值与「无数据」同义，统一显示占位符。
+    if not isinstance(value, (int, float)):
+        return "—"
+    if isinstance(value, float) and not math.isfinite(value):
+        return "—"
+    return f"{value * 100:.1f}%"
