@@ -305,6 +305,11 @@ const AlertsPage: React.FC = () => {
 
       <div className="grid items-stretch gap-5 xl:grid-cols-[380px_minmax(0,1fr)]">
         <AlertRuleForm
+          // 2026-11-28：表单初值改为在挂载时由 deriveInitialFormState 计算，
+          // 因此切换编辑对象必须重新挂载，否则初值不会重算。原先靠一个
+          // useEffect 在 initialRule 变化时逐字段 setState，React 19 的
+          // set-state-in-effect 规则判其为 error 并让 npm run lint 退出码 1。
+          key={editingRule?.id ?? 'new'}
           onSubmit={handleCreateRule}
           initialRule={editingRule}
           onSubmitUpdate={handleUpdateRule}

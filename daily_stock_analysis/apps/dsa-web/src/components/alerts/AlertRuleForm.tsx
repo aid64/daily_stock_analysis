@@ -103,6 +103,62 @@ const MARKET_LIGHT_STATUS_OPTIONS: Array<{ value: MarketLightStatus; label: stri
 
 const MAX_REQUESTED_DAYS = 365;
 
+/**
+ * 把既有规则折算成表单初值。
+ *
+ * 2026-11-28 修：这些值原先由一个 useEffect 在 initialRule 变化时逐个 setState 写入，
+ * React 19 的 react-hooks/set-state-in-effect 规则把这种做法判为 error（effect 内同步
+ * setState 会触发级联渲染），而 web-gate 的 `npm run lint` 是阻断项——实测整个前端
+ * lint 因此退出码 1。改为纯函数 + useState 惰性初值：初值在挂载时算一次，父组件用
+ * key 让编辑对象变化时重新挂载，语义与原来一致且没有 effect 内 setState。
+ */
+function deriveInitialFormState(rule: AlertRuleItem | null) {
+  const params = ((rule?.parameters ?? {}) as Record<string, unknown>);
+  const str = (v: unknown): string => (v == null ? '' : String(v));
+  const scope: AlertTargetScope = rule?.targetScope ?? 'single_symbol';
+  const direction = params.direction == null ? null : String(params.direction);
+  return {
+    name: rule?.name ?? '',
+    targetScope: scope,
+    target: scope === 'single_symbol' ? (rule?.target ?? '') : '',
+    portfolioTarget:
+      scope === 'portfolio_account' || scope === 'portfolio_holdings'
+        ? (rule?.target ?? 'all')
+        : 'all',
+    marketRegion: scope === 'market' ? ((rule?.target as MarketRegion) ?? 'cn') : 'cn',
+    alertType: rule?.alertType ?? 'price_cross',
+    severity: rule?.severity ?? 'warning',
+    enabled: rule?.enabled ?? true,
+    priceDirection:
+      direction === 'above' || direction === 'below'
+        ? direction
+        : ('above' as 'above' | 'below'),
+    changeDirection:
+      direction === 'up' || direction === 'down' ? direction : ('up' as 'up' | 'down'),
+    crossDirection:
+      direction === 'bullish_cross' || direction === 'bearish_cross'
+        ? direction
+        : ('bullish_cross' as 'bullish_cross' | 'bearish_cross'),
+    stopLossMode: (params.mode as PortfolioStopLossMode) ?? 'near',
+    marketLightStatuses:
+      Array.isArray(params.statuses) && params.statuses.length > 0
+        ? (params.statuses as MarketLightStatus[])
+        : (['red', 'yellow'] as MarketLightStatus[]),
+    price: str(params.price),
+    changePct: str(params.changePct),
+    multiplier: str(params.multiplier),
+    window: params.window != null ? str(params.window) : '20',
+    period: params.period != null ? str(params.period) : '12',
+    threshold: str(params.threshold),
+    fastPeriod: params.fastPeriod != null ? str(params.fastPeriod) : '12',
+    slowPeriod: params.slowPeriod != null ? str(params.slowPeriod) : '26',
+    signalPeriod: params.signalPeriod != null ? str(params.signalPeriod) : '9',
+    kPeriod: params.kPeriod != null ? str(params.kPeriod) : '3',
+    dPeriod: params.dPeriod != null ? str(params.dPeriod) : '3',
+    minDrop: params.minDrop != null ? str(params.minDrop) : '10',
+  };
+}
+
 interface AlertRuleFormProps {
   onSubmit: (payload: AlertRuleCreateRequest) => Promise<boolean | void> | boolean | void;
   /**
@@ -141,80 +197,37 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({
 }) => {
   const { language } = useUiLanguage();
   const text = ALERT_FORM_TEXT[language];
-  const [name, setName] = useState('');
-  const [targetScope, setTargetScope] = useState<AlertTargetScope>('single_symbol');
-  const [target, setTarget] = useState('');
-  const [portfolioTarget, setPortfolioTarget] = useState('all');
-  const [marketRegion, setMarketRegion] = useState<MarketRegion>('cn');
+  const initial = useMemo(() => deriveInitialFormState(initialRule), [initialRule]);
+  const [name, setName] = useState(initial.name);
+  const [targetScope, setTargetScope] = useState<AlertTargetScope>(initial.targetScope);
+  const [target, setTarget] = useState(initial.target);
+  const [portfolioTarget, setPortfolioTarget] = useState(initial.portfolioTarget);
+  const [marketRegion, setMarketRegion] = useState<MarketRegion>(initial.marketRegion);
   const [accounts, setAccounts] = useState<PortfolioAccountItem[]>([]);
   const [accountsError, setAccountsError] = useState<string | null>(null);
-  const [alertType, setAlertType] = useState<AlertType>('price_cross');
-  const [severity, setSeverity] = useState<AlertSeverity>('warning');
-  const [enabled, setEnabled] = useState(true);
-  const [priceDirection, setPriceDirection] = useState<'above' | 'below'>('above');
-  const [changeDirection, setChangeDirection] = useState<'up' | 'down'>('up');
+  const [alertType, setAlertType] = useState<AlertType>(initial.alertType);
+  const [severity, setSeverity] = useState<AlertSeverity>(initial.severity);
+  const [enabled, setEnabled] = useState(initial.enabled);
+  const [priceDirection, setPriceDirection] = useState<'above' | 'below'>(initial.priceDirection);
+  const [changeDirection, setChangeDirection] = useState<'up' | 'down'>(initial.changeDirection);
   const [thresholdDirection, setThresholdDirection] = useState<'above' | 'below'>('above');
-  const [crossDirection, setCrossDirection] = useState<'bullish_cross' | 'bearish_cross'>('bullish_cross');
-  const [stopLossMode, setStopLossMode] = useState<PortfolioStopLossMode>('near');
-  const [price, setPrice] = useState('');
-  const [changePct, setChangePct] = useState('');
-  const [multiplier, setMultiplier] = useState('');
-  const [window, setWindow] = useState('20');
-  const [period, setPeriod] = useState('12');
-  const [threshold, setThreshold] = useState('');
-  const [fastPeriod, setFastPeriod] = useState('12');
-  const [slowPeriod, setSlowPeriod] = useState('26');
-  const [signalPeriod, setSignalPeriod] = useState('9');
-  const [kPeriod, setKPeriod] = useState('3');
-  const [dPeriod, setDPeriod] = useState('3');
-  const [marketLightStatuses, setMarketLightStatuses] = useState<MarketLightStatus[]>(['red', 'yellow']);
-  const [minDrop, setMinDrop] = useState('10');
+  const [crossDirection, setCrossDirection] = useState<'bullish_cross' | 'bearish_cross'>(initial.crossDirection);
+  const [stopLossMode, setStopLossMode] = useState<PortfolioStopLossMode>(initial.stopLossMode);
+  const [price, setPrice] = useState(initial.price);
+  const [changePct, setChangePct] = useState(initial.changePct);
+  const [multiplier, setMultiplier] = useState(initial.multiplier);
+  const [window, setWindow] = useState(initial.window);
+  const [period, setPeriod] = useState(initial.period);
+  const [threshold, setThreshold] = useState(initial.threshold);
+  const [fastPeriod, setFastPeriod] = useState(initial.fastPeriod);
+  const [slowPeriod, setSlowPeriod] = useState(initial.slowPeriod);
+  const [signalPeriod, setSignalPeriod] = useState(initial.signalPeriod);
+  const [kPeriod, setKPeriod] = useState(initial.kPeriod);
+  const [dPeriod, setDPeriod] = useState(initial.dPeriod);
+  const [marketLightStatuses, setMarketLightStatuses] = useState<MarketLightStatus[]>(initial.marketLightStatuses);
+  const [minDrop, setMinDrop] = useState(initial.minDrop);
   const [formError, setFormError] = useState<string | null>(null);
   const isEdit = initialRule != null;
-
-  // 编辑模式：把既有规则填回表单。只在 initialRule 变化时跑，不覆盖用户输入。
-  useEffect(() => {
-    if (!initialRule) return;
-    const rule = initialRule;
-    const params = (rule.parameters ?? {}) as Record<string, unknown>;
-    const str = (v: unknown): string => (v == null ? '' : String(v));
-    setName(rule.name ?? '');
-    setTargetScope(rule.targetScope);
-    setAlertType(rule.alertType);
-    setSeverity(rule.severity);
-    setEnabled(rule.enabled);
-    // 目标按 scope 分流：单标的是代码，自选股固定 default，大盘是区域，组合是账户
-    if (rule.targetScope === 'single_symbol') {
-      setTarget(rule.target ?? '');
-    } else if (rule.targetScope === 'portfolio_account' || rule.targetScope === 'portfolio_holdings') {
-      setPortfolioTarget(rule.target ?? 'all');
-    } else if (rule.targetScope === 'market') {
-      setMarketRegion((rule.target as MarketRegion) ?? 'cn');
-    }
-    if (params.direction != null) {
-      const d = String(params.direction);
-      if (d === 'above' || d === 'below') setPriceDirection(d);
-      if (d === 'up' || d === 'down') setChangeDirection(d);
-      if (d === 'bullish_cross' || d === 'bearish_cross') setCrossDirection(d);
-    }
-    if (params.mode != null) setStopLossMode(params.mode as PortfolioStopLossMode);
-    if (Array.isArray(params.statuses) && params.statuses.length > 0) {
-      setMarketLightStatuses(params.statuses as MarketLightStatus[]);
-    }
-    if (params.price != null) setPrice(str(params.price));
-    if (params.changePct != null) setChangePct(str(params.changePct));
-    if (params.multiplier != null) setMultiplier(str(params.multiplier));
-    if (params.window != null) setWindow(str(params.window));
-    if (params.period != null) setPeriod(str(params.period));
-    if (params.threshold != null) setThreshold(str(params.threshold));
-    if (params.fastPeriod != null) setFastPeriod(str(params.fastPeriod));
-    if (params.slowPeriod != null) setSlowPeriod(str(params.slowPeriod));
-    if (params.signalPeriod != null) setSignalPeriod(str(params.signalPeriod));
-    if (params.kPeriod != null) setKPeriod(str(params.kPeriod));
-    if (params.dPeriod != null) setDPeriod(str(params.dPeriod));
-    if (params.minDrop != null) setMinDrop(str(params.minDrop));
-    setFormError(null);
-  }, [initialRule]);
 
   useEffect(() => {
     if (!isPortfolioScope(targetScope)) return undefined;

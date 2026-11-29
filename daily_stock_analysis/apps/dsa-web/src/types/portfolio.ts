@@ -1,5 +1,10 @@
 import type { DecisionSignalItem } from './decisionSignals';
 
+/** 账户所属市场。2026-11-28：原先 PortfolioAccountItem.market 是内联联合类型，
+ * 而 PortfolioAccountUpdateRequest 引用了不存在的 PortfolioMarket，tsc 报 TS2304
+ * 让 npm run build 失败。提取为具名类型，两处共用。 */
+export type PortfolioMarket = 'cn' | 'hk' | 'us' | 'jp' | 'kr' | 'tw';
+
 export type PortfolioCostMethod = 'fifo' | 'avg';
 export type PortfolioSide = 'buy' | 'sell';
 export type PortfolioCashDirection = 'in' | 'out';
@@ -10,7 +15,7 @@ export interface PortfolioAccountItem {
   ownerId?: string | null;
   name: string;
   broker?: string | null;
-  market: 'cn' | 'hk' | 'us' | 'jp' | 'kr' | 'tw';
+  market: PortfolioMarket;
   baseCurrency: string;
   isActive: boolean;
   createdAt?: string | null;
@@ -24,7 +29,7 @@ export interface PortfolioAccountListResponse {
 export interface PortfolioAccountCreateRequest {
   name: string;
   broker?: string;
-  market: 'cn' | 'hk' | 'us' | 'jp' | 'kr' | 'tw';
+  market: PortfolioMarket;
   baseCurrency: string;
   ownerId?: string;
 }

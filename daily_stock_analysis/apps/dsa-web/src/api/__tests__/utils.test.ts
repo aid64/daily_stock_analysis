@@ -29,8 +29,12 @@ describe('toCamelCase - field conversion', () => {
         decision_signal_summary: { stock_code: '600519', final_action: 'buy' },
       }],
     };
-    const out = toCamelCase<{ items: Array<Record<string, any>> }>(raw);
-    const item = out.items[0];
+    const out = toCamelCase<{ items: Array<Record<string, unknown>> }>(raw);
+    const item = out.items[0] as {
+      ruleId: number;
+      observedValue: number;
+      decisionSignalSummary: { stockCode: string; finalAction: string };
+    };
     expect(item.ruleId).toBe(7);
     expect(item.observedValue).toBe(1.5);
     expect(item.decisionSignalSummary.stockCode).toBe('600519');
@@ -45,7 +49,12 @@ describe('toCamelCase - field conversion', () => {
       alert_type: 'price_cross', severity: 'warning', enabled: true, source: 'user',
       parameters: { change_pct: 3.5, fast_period: 12, slow_period: 26, k_period: 9 },
     };
-    const out = toCamelCase<any>(raw);
+    const out = toCamelCase<{
+      parameters: {
+        changePct: number; fastPeriod: number; slowPeriod: number; kPeriod: number;
+        change_pct?: number;
+      };
+    }>(raw);
     expect(out.parameters.changePct).toBe(3.5);
     expect(out.parameters.fastPeriod).toBe(12);
     expect(out.parameters.slowPeriod).toBe(26);
@@ -71,7 +80,7 @@ describe('toCamelCase - data keys are rewritten too', () => {
     // are also rewritten: '600519.SH' -> '600519Sh', '2026-11-27' -> '20261127'.
     // Any consumer that looks up out.bySymbol['600519.SH'] gets undefined.
     const raw = { by_symbol: { '600519.SH': 10, '2026-11-27': 20 } };
-    const out = toCamelCase<any>(raw);
+    const out = toCamelCase<{ bySymbol: Record<string, number> }>(raw);
     const keys = Object.keys(out.bySymbol);
     expect(keys).toContain('600519Sh');
     expect(keys).toContain('20261127');
