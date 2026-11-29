@@ -4699,17 +4699,33 @@ class SearchService:
             Dict of results
         """
         results = {}
-        
+
+        # 2026-11-28 修：原先直接 `results[code] = response`，而 code 取自
+        # stock.get('code', '')。实测三条输入（空 code / 600519 / 缺 code 字段）
+        # 只产出 2 个 key：空串与缺字段都落到 ""，后写覆盖前写，一条结果被静默
+        # 吞掉；同时空代码仍会真的发起一次搜索，白耗一次配额。
+        # 改为跳过空代码并记 warning，让调用方看见「这条没搜」而不是以为搜过了。
+        skipped = 0
         for i, stock in enumerate(stocks):
+            code = str(stock.get('code') or '').strip()
+            name = str(stock.get('name') or '').strip()
+            if not code:
+                skipped += 1
+                logger.warning(
+                    "[批量搜索] 跳过第 %d 条：缺少股票代码（name=%r）", i, name
+                )
+                continue
             if i > 0:
                 time.sleep(delay_between)
-            
-            code = stock.get('code', '')
-            name = stock.get('name', '')
-            
+
             response = self.search_stock_news(code, name, max_results_per_stock)
             results[code] = response
-        
+        if skipped:
+            logger.warning(
+                "[批量搜索] 共跳过 %d 条无代码输入（输入 %d 条，返回 %d 条）",
+                skipped, len(stocks), len(results),
+            )
+
         return results
 
     def search_stock_price_fallback(
