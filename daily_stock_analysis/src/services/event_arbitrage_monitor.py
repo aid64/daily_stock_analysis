@@ -203,9 +203,7 @@ class EventArbitrageMonitorService:
         # 这里只缓存「已经过去的日子」：今天的公告仍在滚动更新，每轮必重拉。
         # 进程内缓存，跨重启不保留——重启后补一次历史可接受。
         self._closed_day_cache: Dict[str, List[Dict[str, Any]]] = {}
-        # 上一次 _fetch_announcements 是否因异常失败（区别于「确实没有公告」）。
-        # 调用方据此决定要不要把空结果写进 _closed_day_cache。
-        self._last_fetch_failed: bool = False
+
 
     @staticmethod
     def _default_price_fetcher(code: str) -> Optional[float]:
@@ -263,14 +261,27 @@ class EventArbitrageMonitorService:
     # 公告获取与过滤
     # ------------------------------------------------------------------
 
-    def _fetch_announcements(self, date_str: str, *, cache_closed_day: bool = False) -> List[Dict[str, Any]]:
-        """拉取指定日期的全市场公告（东财接口）。失败返回空表（不抛异常）。
+    def _fetch_announcements(
+        self, date_str: str, *, cache_closed_day: bool = False
+    ) -> Tuple[List[Dict[str, Any]], bool]:
+        """拉取指定日期的全市场公告（东财接口）。不抛异常。
+
+        Returns:
+            (records, failed)。failed=True 表示这次**因为异常没拿到**，
+            与「拿到了、当天确实没有公告」的 ((), False) 区分开。
 
         cache_closed_day=True 时，命中 self._closed_day_cache 直接返回副本。
         只对已经过去的日子生效——今天的公告还在更新，缓存会漏掉新公告。
+
+        2026-11-28 修：原先失败与「无公告」都返回 []，调用方据此把 [] 写进
+        _closed_day_cache，一次网络故障就把那天永久标记为空、之后不再重试。
+        第一版修复用实例属性 self._last_fetch_failed 传递状态，但那有两个问题：
+        缓存命中路径直接 return 不重置它；而且它是跨调用共享的可变状态，
+        _collect_events 逐个日期循环时会互相污染。改为返回值，状态只活在
+        一次调用的栈上。
         """
         if cache_closed_day and date_str in self._closed_day_cache:
-            return [dict(r) for r in self._closed_day_cache[date_str]]
+            return [dict(r) for r in self._closed_day_cache[date_str]], False
         import akshare as ak
 
         try:
@@ -279,16 +290,9 @@ class EventArbitrageMonitorService:
             logger.warning(
                 "[EventArbitrageMonitor] %s 公告拉取失败: %s", date_str, exc
             )
-            # 2026-11-28 修：失败与「当天确实没公告」原先都返回 []，调用方据此
-            # 把 [] 写进 _closed_day_cache，于是一次网络故障就把那天永久标记为
-            # 「无公告」，之后网络恢复也不再重试——实测第 2 轮拿到真实公告却
-            # 因缓存命中返回 []，事件套利对该日彻底失明。
-            # 置位标记让调用方知道「这轮没拿到」而不是「这轮是空的」。
-            self._last_fetch_failed = True
-            return []
-        self._last_fetch_failed = False
+            return [], True
         if df is None or len(df) == 0:
-            return []
+            return [], False
         records: List[Dict[str, Any]] = []
         for _, row in df.iterrows():
             records.append(
@@ -301,7 +305,7 @@ class EventArbitrageMonitorService:
                     "网址": str(row.get("网址", "") or ""),
                 }
             )
-        return records
+        return records, False
 
     @staticmethod
     def _is_noise(title: str) -> bool:
@@ -323,12 +327,12 @@ class EventArbitrageMonitorService:
         for date_str in scan_dates:
             # 只有今天还在滚动更新；更早的日子一次抓完就固定了。
             is_closed_day = date_str != today_str
-            records = self._fetch_announcements(
+            records, fetch_failed = self._fetch_announcements(
                 date_str, cache_closed_day=is_closed_day)
             if (
                 is_closed_day
                 and date_str not in self._closed_day_cache
-                and not self._last_fetch_failed
+                and not fetch_failed
             ):
                 # 深拷贝一层：records 是 dict 列表，调用方（_collect_events）只读，
                 # 但 list(records) 只复制外层，内部 dict 仍与缓存共享引用。

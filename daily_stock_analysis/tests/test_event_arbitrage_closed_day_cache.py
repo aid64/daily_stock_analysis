@@ -38,13 +38,15 @@ class _CountingService(EventArbitrageMonitorService):
         super().__init__(now_provider=lambda: TODAY)
         self.calls: List[str] = []
 
-    def _fetch_announcements(self, date_str: str, *, cache_closed_day: bool = False) -> List[Dict[str, Any]]:
+    def _fetch_announcements(
+        self, date_str: str, *, cache_closed_day: bool = False
+    ) -> "tuple[List[Dict[str, Any]], bool]":
         if cache_closed_day and date_str in self._closed_day_cache:
-            return [dict(r) for r in self._closed_day_cache[date_str]]
+            return [dict(r) for r in self._closed_day_cache[date_str]], False
         self.calls.append(date_str)
         if date_str == "20261127":
-            return [_record("600001", "关于要约收购的提示性公告", "2026-11-27")]
-        return [_record("600002", "关于现金选择权的公告", "2026-11-28")]
+            return [_record("600001", "关于要约收购的提示性公告", "2026-11-27")], False
+        return [_record("600002", "关于现金选择权的公告", "2026-11-28")], False
 
 
 def test_closed_day_is_fetched_once() -> None:
@@ -81,12 +83,12 @@ def test_mutating_the_returned_records_does_not_poison_the_cache() -> None:
     svc = _CountingService()
     svc.run_once()
     before = len(svc._closed_day_cache["20261127"])
-    returned = svc._fetch_announcements("20261127", cache_closed_day=True)
+    returned, _failed = svc._fetch_announcements("20261127", cache_closed_day=True)
     returned.clear()
-    returned2 = svc._fetch_announcements("20261127", cache_closed_day=True)
+    returned2, _f2 = svc._fetch_announcements("20261127", cache_closed_day=True)
     assert len(returned2) == before, "mutating a returned list must not empty the cache"
     # And the cached dicts themselves must not be the ones handed out.
     if returned2:
         returned2[0]["公告标题"] = "被调用方改掉了"
-        again = svc._fetch_announcements("20261127", cache_closed_day=True)
+        again, _f3 = svc._fetch_announcements("20261127", cache_closed_day=True)
         assert again[0]["公告标题"] != "被调用方改掉了"

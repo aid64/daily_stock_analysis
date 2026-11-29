@@ -11,8 +11,11 @@ Measured before the fix:
   round 1, network down  -> [] , cache["20261127"] = []
   round 2, network back, one real announcement -> []   (cache hit)
 
-Event arbitrage was blind to that date from then on. The fetch now records
-whether it failed, and the caller skips the cache write when it did.
+The first fix passed the outcome through an instance attribute
+(self._last_fetch_failed). That was wrong twice over: the cache-hit path returned
+early without resetting it, and instance state shared across calls lets one date
+contaminate the next inside the _collect_events loop. The flag now travels in the
+return value, so it only lives on one call stack.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ import pytest
 from src.services.event_arbitrage_monitor import EventArbitrageMonitorService
 
 ROW = {
-    "代码": "000899", "名称": "测试", "公告标题": "重大合同",
+    "代码": "000899", "名称": "测试", "公告标题": "要约收购",
     "公告类型": "A", "公告日期": "20261127", "网址": "http://example.invalid/x",
 }
 
@@ -34,7 +37,6 @@ ROW = {
 def _monitor() -> EventArbitrageMonitorService:
     m = EventArbitrageMonitorService.__new__(EventArbitrageMonitorService)
     m._closed_day_cache = {}
-    m._last_fetch_failed = False
     m.now_provider = lambda: datetime(2026, 11, 28)
     return m
 
@@ -48,61 +50,88 @@ def _ak(*, side_effect=None, rows=None):
     return patch.dict("sys.modules", {"akshare": fake})
 
 
-def test_network_failure_sets_the_flag() -> None:
+def test_network_failure_reports_failed() -> None:
     m = _monitor()
     with _ak(side_effect=Exception("HTTPSConnectionPool failed")):
-        assert m._fetch_announcements("20261127", cache_closed_day=True) == []
-    assert m._last_fetch_failed is True
+        records, failed = m._fetch_announcements("20261127", cache_closed_day=True)
+    assert records == []
+    assert failed is True
 
 
-def test_empty_success_clears_the_flag() -> None:
-    # A day with genuinely no announcements is not a failure.
+def test_empty_success_is_not_a_failure() -> None:
     m = _monitor()
-    m._last_fetch_failed = True
     with _ak(rows=[]):
-        assert m._fetch_announcements("20261127", cache_closed_day=True) == []
-    assert m._last_fetch_failed is False
+        records, failed = m._fetch_announcements("20261127", cache_closed_day=True)
+    assert records == []
+    assert failed is False
 
 
-def test_real_announcements_clear_the_flag() -> None:
+def test_real_announcements_are_not_a_failure() -> None:
     m = _monitor()
     with _ak(rows=[ROW]):
-        out = m._fetch_announcements("20261127", cache_closed_day=True)
-    assert len(out) == 1
-    assert m._last_fetch_failed is False
+        records, failed = m._fetch_announcements("20261127", cache_closed_day=True)
+    assert len(records) == 1
+    assert failed is False
+
+
+def test_cache_hit_never_reports_failure() -> None:
+    """The first fix leaked True here; a cache hit is a success by definition."""
+    m = _monitor()
+    m._closed_day_cache["20261127"] = [dict(ROW)]
+    fake = MagicMock()
+    fake.stock_notice_report.side_effect = AssertionError("must not refetch")
+    with patch.dict("sys.modules", {"akshare": fake}):
+        records, failed = m._fetch_announcements("20261127", cache_closed_day=True)
+    assert len(records) == 1
+    assert failed is False
 
 
 def test_failure_does_not_populate_the_cache() -> None:
-    """The regression: a failed fetch used to poison the closed-day cache."""
     m = _monitor()
     with _ak(side_effect=Exception("HTTPSConnectionPool failed")):
-        records = m._fetch_announcements("20261127", cache_closed_day=True)
-    # This mirrors the guard in _collect_events.
-    if not m._last_fetch_failed:
+        records, failed = m._fetch_announcements("20261127", cache_closed_day=True)
+    if not failed:
         m._closed_day_cache["20261127"] = [dict(r) for r in records]
     assert "20261127" not in m._closed_day_cache
 
 
 def test_recovery_after_failure_returns_real_data() -> None:
-    """End to end: fail, then succeed, and the success must not be masked."""
     m = _monitor()
     with _ak(side_effect=Exception("HTTPSConnectionPool failed")):
-        first = m._fetch_announcements("20261127", cache_closed_day=True)
-    if not m._last_fetch_failed:
+        first, failed = m._fetch_announcements("20261127", cache_closed_day=True)
+    if not failed:
         m._closed_day_cache["20261127"] = [dict(r) for r in first]
     with _ak(rows=[ROW]):
-        second = m._fetch_announcements("20261127", cache_closed_day=True)
+        second, failed2 = m._fetch_announcements("20261127", cache_closed_day=True)
+    assert failed2 is False
     assert len(second) == 1, "the real announcement was dropped by a stale cache"
 
 
-def test_successful_fetch_is_cached_and_reused() -> None:
-    # The cache must still work for its actual purpose.
+def test_one_failed_date_does_not_affect_the_next() -> None:
+    """The instance-attribute version leaked state across the scan loop."""
     m = _monitor()
-    with _ak(rows=[ROW]):
-        first = m._fetch_announcements("20261127", cache_closed_day=True)
-    m._closed_day_cache["20261127"] = [dict(r) for r in first]
+
+    def _report(symbol=None, date=None):
+        if date == "20261126":
+            raise Exception("network down")
+        return pd.DataFrame([{
+            "代码": "000899", "名称": "t", "公告标题": "要约收购",
+            "公告类型": "A", "公告日期": date, "网址": "http://example.invalid/x",
+        }])
+
     fake = MagicMock()
-    fake.stock_notice_report.side_effect = AssertionError("must not refetch")
+    fake.stock_notice_report.side_effect = _report
     with patch.dict("sys.modules", {"akshare": fake}):
-        second = m._fetch_announcements("20261127", cache_closed_day=True)
-    assert len(second) == 1
+        events = m._collect_events(["20261126", "20261125"])
+    # 11-26 failed so it must not be cached; 11-25 succeeded and must be cached.
+    assert "20261126" not in m._closed_day_cache
+    assert "20261125" in m._closed_day_cache
+    assert len(events) == 1
+
+
+def test_no_instance_state_remains() -> None:
+    m = _monitor()
+    assert not hasattr(m, "_last_fetch_failed"), (
+        "the failure flag went back to being instance state, which leaks across"
+        " dates and is not reset on the cache-hit path"
+    )
