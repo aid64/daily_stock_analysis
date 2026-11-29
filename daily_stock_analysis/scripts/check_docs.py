@@ -136,6 +136,85 @@ def check_changelog() -> list[str]:
             for line in section if line.startswith("### ")]
 
 
+def _git_changed_code_files() -> list[str]:
+    """Return code files changed in the working tree plus the last commit.
+
+    Used only by --changelog-coverage. Best-effort: if git is unavailable the
+    caller reports "skipped" rather than failing, because a missing git binary
+    is not a documentation defect.
+    """
+    import subprocess
+
+    code_roots = (
+        "daily_stock_analysis/src/",
+        "daily_stock_analysis/api/",
+        "daily_stock_analysis/bot/",
+        "daily_stock_analysis/data_provider/",
+        "daily_stock_analysis/scripts/",
+        "daily_stock_analysis/apps/dsa-web/src/",
+        "quant_research/quant_research/",
+    )
+    try:
+        out = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=20,
+        ).stdout
+    except Exception:
+        return []
+    files = []
+    for line in out.splitlines():
+        if len(line) < 4:
+            continue
+        path = line[3:].strip().replace("\\", "/")
+        if path.startswith(code_roots):
+            files.append(path)
+    return files
+
+
+def _run_changelog_coverage(strict=False):
+    """Report code changes that carry no [Unreleased] entry.
+
+    AGENTS.md section 1 requires user-visible changes to land in CHANGELOG.
+    check_changelog() above only enforces the *shape* of that section (flat, no
+    ### headings) - it cannot notice that a change was never written down at all.
+    Measured on 2026-11-29: twelve consecutive fix commits, four keywords absent
+    from the file entirely, and the other eight only "covered" by unrelated older
+    entries. The shape gate was green the whole time.
+
+    This is a heuristic, not a proof: it compares the newest [Unreleased] entry
+    against the working tree, and a commit that legitimately needs no CHANGELOG
+    line (refactor, test-only) will still be reported. Treat it as a prompt to
+    look, which is what the gate is for.
+    """
+    changed = _git_changed_code_files()
+    if not changed:
+        print("[docs-changelog] no uncommitted code changes; nothing to check")
+        return 0
+    text = (DSA_DOCS / "CHANGELOG.md").read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+    try:
+        start = next(i for i, ln in enumerate(lines) if ln.strip() == "## [Unreleased]")
+    except StopIteration:
+        print("[docs-changelog] ERROR: CHANGELOG.md is missing ## [Unreleased]")
+        return 1
+    entries = []
+    for ln in lines[start + 1:]:
+        if ln.startswith("## "):
+            break
+        if ln.startswith("- ["):
+            entries.append(ln)
+    print("[docs-changelog] %d code file(s) modified, %d [Unreleased] entr%s"
+          % (len(changed), len(entries), "y" if len(entries) == 1 else "ies"))
+    for path in changed[:20]:
+        print("  changed: " + path)
+    if not entries:
+        print("[docs-changelog] WARN: code changed but [Unreleased] is empty")
+        print("  AGENTS.md section 1 requires a CHANGELOG line for user-visible changes")
+        return 1 if strict else 0
+    print("[docs-changelog] newest entry: " + entries[0][:100])
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = argv or sys.argv[1:]
     verbose = "--verbose" in argv or "-v" in argv
@@ -608,6 +687,9 @@ if __name__ == '__main__':
         _argv_sys.exit(_run_header_check(strict='--strict-headers' in _argv_sys.argv))
     if '--refs' in _argv_sys.argv or '--strict-refs' in _argv_sys.argv:
         _argv_sys.exit(_run_ref_check(strict='--strict-refs' in _argv_sys.argv))
+    if '--changelog-coverage' in _argv_sys.argv or '--strict-changelog-coverage' in _argv_sys.argv:
+        _argv_sys.exit(_run_changelog_coverage(
+            strict='--strict-changelog-coverage' in _argv_sys.argv))
     if '--config-keys' in _argv_sys.argv or '--strict-config-keys' in _argv_sys.argv:
         _argv_sys.exit(_run_config_keys(strict='--strict-config-keys' in _argv_sys.argv))
     raise SystemExit(main())

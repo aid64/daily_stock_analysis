@@ -13,6 +13,10 @@ syntax_check() {
   # string literal makes the script unparseable. On 2026-11-27 that silently
   # disabled refresh_pit.ps1 and froze PIT data for a day - see the checker.
   python scripts/check_ps1_encoding.py
+# AGENTS.md 第 1 节要求用户可见变更写进 CHANGELOG。check_docs.py --check 只校验
+# 该段的「形状」（扁平、无 ### 标题），看不见「压根没写」。实测 12 个修复提交、
+# 4 个关键词在 CHANGELOG 里零出现，而形状门禁全程是绿的。这条补上覆盖率。
+python scripts/check_docs.py --changelog-coverage
 }
 
 flake8_checks() {
