@@ -17,6 +17,7 @@ working tree happens to be dirty.
 from __future__ import annotations
 
 import os
+import pytest
 import subprocess
 import sys
 from pathlib import Path
@@ -75,3 +76,41 @@ def test_docstring_records_why_it_exists() -> None:
     start = text.index("def _run_changelog_coverage(")
     window = text[start:start + 2000]
     assert "AGENTS.md" in window, "the check must cite the rule it enforces"
+
+
+def test_base_ref_path_exists_for_ci() -> None:
+    """In CI the checkout is clean, so git status alone finds nothing.
+
+    Measured: `bash scripts/ci_gate.sh syntax` printed "no uncommitted code
+    changes; nothing to check" on a clean tree - which is exactly what CI always
+    has. The gate was green without ever inspecting a change.
+    """
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert "GITHUB_BASE_REF" in text, (
+        "the CI code path disappeared; the gate is back to checking only an "
+        "always-clean working tree"
+    )
+
+
+def test_base_ref_override_is_supported() -> None:
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert "CHANGELOG_COVERAGE_BASE_REF" in text
+
+
+def test_ci_mode_finds_changes_against_a_real_ref() -> None:
+    # Only meaningful in a repo with history; skip otherwise.
+    probe = subprocess.run(
+        ["git", "rev-parse", "--verify", "HEAD~1"],
+        cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=30,
+    )
+    if probe.returncode != 0:
+        pytest.skip("no parent commit to diff against")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--changelog-coverage"],
+        cwd=str(DSA), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=120,
+        env={**os.environ, "PYTHONIOENCODING": "utf8",
+             "CHANGELOG_COVERAGE_BASE_REF": "HEAD~1"},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "code file(s) modified" in result.stdout

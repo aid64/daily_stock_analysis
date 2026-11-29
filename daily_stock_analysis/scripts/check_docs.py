@@ -12,6 +12,7 @@ Enforces the rules in docs/DOCUMENTATION-STANDARD.md:
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -154,19 +155,50 @@ def _git_changed_code_files() -> list[str]:
         "daily_stock_analysis/apps/dsa-web/src/",
         "quant_research/quant_research/",
     )
-    try:
-        out = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=str(ROOT), capture_output=True, text=True, timeout=20,
+    def _run(args: list[str]) -> str:
+        return subprocess.run(
+            args, cwd=str(ROOT), capture_output=True, text=True, timeout=20,
         ).stdout
+
+    # Working-tree changes first: that is the local-developer case.
+    try:
+        out = _run(["git", "status", "--porcelain"])
     except Exception:
         return []
-    files = []
+
+    paths: list[str] = []
     for line in out.splitlines():
-        if len(line) < 4:
+        if len(line) >= 4:
+            paths.append(line[3:].strip())
+
+    # 2026-11-28 修：CI 里 checkout 出来的工作区永远是干净的，`git status`
+    # 恒为空，于是这个门禁在 CI 中从未真正检查过任何东西——实测
+    # `bash scripts/ci_gate.sh syntax` 输出「no uncommitted code changes」。
+    # 补上「与基线分支的差异」这条路径：CI 提供 GITHUB_BASE_REF 时用它，
+    # 本地可用 CHANGELOG_COVERAGE_BASE_REF 覆盖，两者都没有再退回工作区。
+    base_ref = (
+        os.environ.get("CHANGELOG_COVERAGE_BASE_REF")
+        or os.environ.get("GITHUB_BASE_REF")
+        or ""
+    ).strip()
+    if base_ref:
+        for candidate in (f"origin/{base_ref}", base_ref):
+            try:
+                diff = _run(["git", "diff", "--name-only", f"{candidate}...HEAD"])
+            except Exception:
+                continue
+            if diff.strip():
+                paths.extend(diff.splitlines())
+                break
+
+    files: list[str] = []
+    seen: set[str] = set()
+    for raw in paths:
+        path = raw.replace("\\", "/")
+        if not path or path in seen:
             continue
-        path = line[3:].strip().replace("\\", "/")
         if path.startswith(code_roots):
+            seen.add(path)
             files.append(path)
     return files
 
