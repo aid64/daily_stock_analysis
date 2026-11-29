@@ -2695,8 +2695,14 @@ def test_realtime_quotes_times_out_instead_of_hanging(monkeypatch):
     out = mod.realtime_quotes(["600000", "600001"])
     elapsed = _time.time() - t0
 
-    # 两只标的 → deadline = max(20, 8*2) = 20s；必须远小于卡住的 30s
-    assert elapsed < 25, f"未超时: {elapsed:.1f}s"
+    # 两只标的 → deadline = max(20, 8*2) = 20s，加 2s 有界 drain，实测稳定在
+    # 22.0s。原先断言 elapsed < 25 只剩 3s 余量：全量跑时 CPU 争抢会把它推过线
+    # （2026-11-28 实测：单独跑 22.4s 通过，同批 250 个用例跑时失败）。
+    # 这里改成「相对卡住时长」判定：卡住的是 30s，只要明显短于它即证明超时生效，
+    # 不再依赖 25s 这个刚好卡在实测值上方的绝对值。
+    assert elapsed < 28, f"未超时: {elapsed:.1f}s"
+    # 同时保留下界检查：不能因为超时逻辑失效而瞬间返回。
+    assert elapsed > 15, f"提前返回, 超时路径可能未执行: {elapsed:.1f}s"
     assert out["600000"]["source"] == "unavailable", out
     assert out["600001"]["source"] == "unavailable", out
 
