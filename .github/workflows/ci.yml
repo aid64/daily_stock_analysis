@@ -30,7 +30,7 @@ jobs:
             backend_contract_assets:
               # These docs and fixtures are executable contracts consumed by
               # offline backend tests, so Markdown/docs-only changes still run them.
-              - '{daily_stock_analysis/THIRD_PARTY_NOTICES.md,daily_stock_analysis/docs/CHANGELOG.md,daily_stock_analysis/docs/INDEX.md,daily_stock_analysis/docs/INDEX_EN.md,daily_stock_analysis/docs/DEPLOY.md,daily_stock_analysis/docs/DEPLOY_EN.md,daily_stock_analysis/docs/alerts.md,daily_stock_analysis/docs/analysis-context-pack.md,daily_stock_analysis/docs/decision-signals.md,daily_stock_analysis/docs/full-guide.md,daily_stock_analysis/docs/full-guide_EN.md,daily_stock_analysis/docs/notifications.md,daily_stock_analysis/docs/architecture/**,daily_stock_analysis/docs/docker/zeabur-deployment.md,daily_stock_analysis/tests/fixtures/**}'
+              - '{daily_stock_analysis/THIRD_PARTY_NOTICES.md,daily_stock_analysis/docs/CHANGELOG.md,daily_stock_analysis/docs/INDEX.md,daily_stock_analysis/docs/INDEX_EN.md,daily_stock_analysis/docs/DEPLOY.md,daily_stock_analysis/docs/DEPLOY_EN.md,daily_stock_analysis/docs/alerts.md,daily_stock_analysis/docs/analysis-context-pack.md,daily_stock_analysis/docs/decision-signals.md,daily_stock_analysis/docs/full-guide.md,daily_stock_analysis/docs/full-guide_EN.md,daily_stock_analysis/docs/notifications.md,daily_stock_analysis/docs/strategy-catalog.md,daily_stock_analysis/docs/architecture/**,daily_stock_analysis/docs/docker/zeabur-deployment.md,daily_stock_analysis/tests/fixtures/**}'
             backend_web_contract:
               # Public assets are shared runtime inputs: Python loaders and
               # packaged deployments may consume them outside the Web app.
