@@ -45,6 +45,11 @@ logger = logging.getLogger(__name__)
 # === 标准化列名定义 ===
 STANDARD_COLUMNS = ['date', 'open', 'high', 'low', 'close', 'volume', 'amount', 'pct_chg']
 
+# 日线数据的必需列。缺任一列则该源本次返回不可用，由调用方切下一个源；
+# 不能让残缺数据（例如只剩 date+close）静默通过并被当成有效结果。
+# volume 列入必需：_clean_data / _calculate_indicators 与下游量比都依赖它。
+_REQUIRED_DAILY_COLUMNS = ('date', 'open', 'high', 'low', 'close', 'volume')
+
 
 def unwrap_exception(exc: Exception) -> Exception:
     """
@@ -512,6 +517,21 @@ class BaseFetcher(ABC):
             df = self._normalize_data(raw_df, stock_code)
             
             # Step 3: 数据清洗
+            
+            # 2026-11-28 修：缺列校验。清洗阶段原先直接 df['volume'] /
+            # dropna(subset=['volume']) 抛 KeyError，被上层记成
+            # error_type=KeyError 并整源判失败（实测 2026-11-28 18:14:55
+            # AkshareFetcher/000899，46 秒请求白费）。但只在清洗里加守卫不够：
+            # 实测残缺到只剩 date+close 的数据会静默通过整条链路被当成有效结果，
+            # 那比崩溃更危险。这里显式判定，缺必需列即该源本次不可用。
+            _missing_required = [
+                c for c in _REQUIRED_DAILY_COLUMNS if c not in df.columns
+            ]
+            if _missing_required:
+                raise DataFetchError(
+                    f"[{self.name}] {stock_code} 返回数据缺少必需列: "
+                    + ", ".join(_missing_required)
+                )
             df = self._clean_data(df)
             
             # Step 4: 计算技术指标
@@ -556,10 +576,21 @@ class BaseFetcher(ABC):
                 df[col] = pd.to_numeric(df[col], errors='coerce')
         
         # 去除关键列为空的行
-        df = df.dropna(subset=['close', 'volume'])
+        # 2026-11-28 修：原先写死 subset=['close', 'volume']，某数据源返回的
+        # DataFrame 缺 volume 列时这里直接抛 KeyError，被上层记成
+        # error_type=KeyError, reason=['volume'] 并整源判失败。
+        # 实测（日志 2026-11-28 18:14:55）：AkshareFetcher 对 000899 走 em 路径
+        # 返回的列被 _normalize_data 过滤后只剩 close，于是 dropna 抛 KeyError，
+        # 46 秒的请求白费，还被当成「数据源失败 3/8」继续切下一个源。
+        # 改为只对实际存在的列 dropna：缺 volume 说明数据本身残缺，
+        # 该由调用方按「必需列缺失」处理，而不是在清洗阶段炸出 KeyError。
+        _key_cols = [c for c in ('close', 'volume') if c in df.columns]
+        if _key_cols:
+            df = df.dropna(subset=_key_cols)
         
         # 按日期升序排序
-        df = df.sort_values('date', ascending=True).reset_index(drop=True)
+        if 'date' in df.columns:
+            df = df.sort_values('date', ascending=True).reset_index(drop=True)
         
         return df
     
@@ -574,17 +605,21 @@ class BaseFetcher(ABC):
         df = df.copy()
         
         # 移动平均线
-        df['ma5'] = df['close'].rolling(window=5, min_periods=1).mean()
-        df['ma10'] = df['close'].rolling(window=10, min_periods=1).mean()
-        df['ma20'] = df['close'].rolling(window=20, min_periods=1).mean()
+        # 2026-11-28 修：close / volume 缺失时原先直接 KeyError。清洗阶段已不再
+        # 保证两列存在（缺列由调用方按必需列缺失处理），这里同步加守卫。
+        if 'close' in df.columns:
+            df['ma5'] = df['close'].rolling(window=5, min_periods=1).mean()
+            df['ma10'] = df['close'].rolling(window=10, min_periods=1).mean()
+            df['ma20'] = df['close'].rolling(window=20, min_periods=1).mean()
         
         # 量比：当日成交量 / 5日平均成交量
         # 注意：此处的 volume_ratio 是“日线成交量 / 前5日均量(shift 1)”的相对倍数，
         # 与部分交易软件口径的“分时量比（同一时刻对比）”不同，含义更接近“放量倍数”。
         # 该行为目前保留（按需求不改逻辑）。
-        avg_volume_5 = df['volume'].rolling(window=5, min_periods=1).mean()
-        df['volume_ratio'] = df['volume'] / avg_volume_5.shift(1)
-        df['volume_ratio'] = df['volume_ratio'].fillna(1.0)
+        if 'volume' in df.columns:
+            avg_volume_5 = df['volume'].rolling(window=5, min_periods=1).mean()
+            df['volume_ratio'] = df['volume'] / avg_volume_5.shift(1)
+            df['volume_ratio'] = df['volume_ratio'].fillna(1.0)
         
         # 保留2位小数
         for col in ['ma5', 'ma10', 'ma20', 'volume_ratio']:
