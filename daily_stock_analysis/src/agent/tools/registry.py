@@ -312,6 +312,32 @@ class ToolRegistry:
         if tool_def is None:
             raise KeyError(f"Tool '{name}' not found in registry. Available: {self.list_names()}")
 
+        # 2026-11-28 修：原先直接 handler(**kwargs)，ToolParameter 的 required 从未
+        # 被执行。实测缺必填参数时抛的是 Python 原生
+        #   TypeError: handler() missing 1 required positional argument: 'stock_code'
+        # 传未知参数时是
+        #   TypeError: handler() got an unexpected keyword argument 'bogus'
+        # 两条都不是给模型看的错误：暴露内部函数签名，也不告诉模型该补哪个声明参数。
+        # 这里按 ToolParameter 声明先校验，抛出可操作的 ValueError。
+        declared = {p.name: p for p in (tool_def.parameters or [])}
+        if declared:
+            missing = [
+                p.name for p in tool_def.parameters
+                if getattr(p, "required", False) and p.name not in kwargs
+            ]
+            if missing:
+                raise ValueError(
+                    f"Tool '{name}' is missing required parameter(s): "
+                    + ", ".join(missing)
+                )
+            unknown = [k for k in kwargs if k not in declared]
+            if unknown:
+                raise ValueError(
+                    f"Tool '{name}' received unknown parameter(s): "
+                    + ", ".join(sorted(unknown))
+                    + "; accepted: " + ", ".join(sorted(declared))
+                )
+
         return tool_def.handler(**kwargs)
 
 

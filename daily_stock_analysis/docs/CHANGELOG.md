@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [修复] `ToolParameter.required` 声明了却从未执行：`agent/tools/registry.ToolRegistry.execute` 直接 `handler(**kwargs)`，缺必填参数时抛的是 Python 原生 `TypeError: handler() missing 1 required positional argument: 'stock_code'`，传未知参数时是 `TypeError: ... unexpected keyword argument 'bogus'`——两条都暴露内部函数签名，也不告诉模型该补哪个声明参数、可接受哪些。改为先按 `ToolParameter` 声明校验，抛出带参数名的 `ValueError`；未声明参数的工具行为不变。
 - [修复] 形态识别工具在全零价格序列上崩溃：`agent/tools/analysis_tools` 的双底判定写作 `abs(l[lo1] - l[lo2]) / max(l[lo1], l[lo2]) < 0.03`，两个低点都为 0（停牌、数据缺失补零、供应商返回空帧）时 `max()` 返回 0，抛 `ZeroDivisionError` 让整个工具失败，而不是报「无形态」。加显式非零判断后，全零序列正常返回（检测出十字星与零波幅箱体，这是 flat OHLC 的合理结论）。
 - [修复] `agent/tools/data_tools._normalize_history_days` 对 `inf` 抛 `OverflowError`：该函数专门消化 LLM 给的不可信 `days` 参数，`None`/`bool`/`"abc"`/列表/字典/`nan`/负数/超上限 13 种情况都能正确回退或裁剪，唯独 `float("inf")` 能通过 `int()` 的语义检查之外抛 `OverflowError`（`except` 只写了 `TypeError`/`ValueError`），导致整个工具调用失败。补齐 `OverflowError` 后 `inf`/`-inf` 与其它非法值一致回退默认 60 天。
 - [修复] 工具失败的错误载荷丢失异常类型：`agent/tools/execution.execute_runner_tool_call` 的 `except Exception` 只写 `{"error": str(e)}`。实测 `raise ValueError()` 得到 `{"error": ""}`——模型看到失败却没有任何原因，只会重试同一个调用；`raise KeyError("k")` 得到 `{"error": "'k'"}`——`KeyError` 类型完全丢失，无法区分「参数缺键」与「内部故障」。改为同时写入 `error_type`，且 `error` 在无消息时退化为类型名，保证永不为空串。
