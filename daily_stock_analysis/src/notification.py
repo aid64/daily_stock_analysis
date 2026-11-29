@@ -238,13 +238,13 @@ class NotificationService(
         self._source_message = source_message
         self._context_channels: List[str] = []
 
-        # Markdown 转图片（Issue #289）
-        self._markdown_to_image_channels = set(
-            getattr(config, 'markdown_to_image_channels', []) or []
-        )
-        self._markdown_to_image_max_chars = getattr(
-            config, 'markdown_to_image_max_chars', 15000
-        )
+        # Markdown 转图片（Issue #289）在 P5 后已不再执行：静态渠道只剩飞书，
+        # 而飞书走文本/文件不走转图（见 _should_use_image_for_channel 与
+        # send_with_results 里的 image_bytes = None）。
+        # 2026-11-28 修：原先这里还赋值 self._markdown_to_image_channels /
+        # _markdown_to_image_max_chars，但全文没有任何读取点——两个属性是死的，
+        # 而 config.py 里对应的 MARKDOWN_TO_IMAGE_* 字段注释仍写着「设了也不生效
+        # 已修」，会让人以为配置有效。这里直接删掉属性，把事实留在注释里。
 
         # 仅分析结果摘要（Issue #262）：true 时只推送汇总，不含个股详情
         self._report_summary_only = getattr(config, 'report_summary_only', False)

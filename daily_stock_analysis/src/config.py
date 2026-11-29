@@ -1123,9 +1123,13 @@ class Config:
     # 仅分析结果摘要：true 时只推送汇总，不含个股详情（Issue #262）
     report_summary_only: bool = False
     report_show_llm_model: bool = True
-    # 通知转图（Issue #289）。2026-11-27 修：这两个字段原先根本不存在，
-    # notification.py 用 getattr(config, ..., []) 兜底成空列表 / 15000，
-    # 于是 .env 里的 MARKDOWN_TO_IMAGE_CHANNELS 永远是死的——设了也不生效。
+    # 通知转图（Issue #289）。2026-11-28 再修：这两个字段现在只是**配置入口**，
+    # 没有任何消费方——P5 之后静态渠道只剩飞书，飞书走文本/文件不转图，
+    # notification.py 的 _should_use_image_for_channel 恒返回 False，
+    # send_with_results 里 image_bytes 直接置 None。
+    # 2026-11-27 那次修的是「字段不存在导致 getattr 兜底」，但字段补上之后仍然
+    # 没有读取点，等于同一个「设了也不生效」换了位置。保留字段是为了让现有
+    # .env 不报未知键，实际不产生任何效果。
     markdown_to_image_channels: List[str] = field(default_factory=list)
     markdown_to_image_max_chars: int = 15000
     # 转图引擎（Issue #455）。2026-11-27 修：_parse_md2img_engine 早就写好了、

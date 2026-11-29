@@ -385,6 +385,7 @@
 | `TICKFLOW_KLINE_ADJUST` | TickFlow 日 K 复权模式：`none`、`forward`、`backward`、`forward_additive`、`backward_additive`。 | `none` | 可选 |
 | `TICKFLOW_BATCH_DAILY_ENABLED` | 是否启用 TickFlow 批量日 K 预取；权限不足会短期缓存失败状态，并继续走常规回退。 | `true` | 可选 |
 | `TICKFLOW_BATCH_SIZE` | TickFlow 日 K 与实时行情批量请求的单批最大标的数。 | `100` | 可选 |
+| `TICKFLOW_MIN_CALL_INTERVAL_SEC` | TickFlow 行情调用的最小间隔（秒）。默认 `0` 不排队；TickFlow 行情配额为 10 次/分钟，设为 `6.05` 会强制串行排队以避免 429。只在配置了 `TICKFLOW_API_KEY` 时生效。 | `0` | 可选 |
 | `TICKFLOW_MAX_RETRIES` | TickFlow SDK 内部重试次数。SDK 默认 3 次且对 429 限速也重试，退避 1s/2s/4s；deck runner 侧已有总超时兜底，SDK 层再重试只是延长单次调用，故默认降到 `1`；设 `0` 表示不重试。 | `1` | 可选 |
 | `FUTU_HK_REALTIME_SOURCE_PRIORITY` | 港股实时行情独立优先级，可选 `futu`、`longbridge`、`akshare`、`yfinance`，按逗号分隔；失败自动回退。 | `futu,longbridge,akshare,yfinance` | 可选 |
 | `LONGBRIDGE_OAUTH_CLIENT_ID` | Longbridge OAuth client_id；留空且无 Legacy Access Token 时会兼容使用 `LONGBRIDGE_APP_KEY` | - | 可选 |
