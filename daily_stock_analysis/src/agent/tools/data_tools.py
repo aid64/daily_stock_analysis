@@ -87,7 +87,11 @@ def _normalize_history_days(days: Any) -> Tuple[int, Dict[str, Any]]:
         if isinstance(days, bool):
             raise ValueError("bool is not a valid days value")
         effective_days = int(days)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # 2026-11-28 修：原先只捕获 TypeError/ValueError。float("inf") 能通过
+        # float 语义却在 int() 抛 OverflowError——实测 inf/-inf 直接炸掉整个
+        # 工具调用，而 nan/None/True/"abc" 都能正常回退。这个函数的职责就是
+        # 消化 LLM 给的不可信参数，任何输入都不该让它抛异常。
         effective_days = _DAILY_HISTORY_DEFAULT_DAYS
         warning = (
             f"Invalid days value {requested_days!r}; "
