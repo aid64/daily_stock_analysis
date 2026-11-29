@@ -1,22 +1,22 @@
 """
-A blank code in a batch must not shift every later target by one.
+A blank code in a batch must not shift later targets - and must not fail the batch.
 
-submit_tasks_batch builds canonical_codes from stock_codes, then indexes
-targets_by_index with the position in canonical_codes. The old loop was:
+submit_tasks_batch builds canonical_codes from stock_codes, then looks up
+targets_by_index by position in canonical_codes. The old loop dropped blank codes,
+so canonical_codes came out shorter and every later target moved up one position:
 
-    normalized = resolve_index_stock_code_for_analysis(code)
-    if normalized:
-        canonical_codes.append(normalized)
+  stock_codes = ["", "600519", "000001"], targets_by_index = {1: csi930955}
+  canonical_codes = ["csi930955", "000001"]
+  -> 000001 inherited the index target meant for 600519
 
-A blank or whitespace-only code resolves to "" and was silently dropped, so
-canonical_codes became shorter than stock_codes and every later target landed on
-the wrong code. Measured with ["", "600519", "000001"] and targets_by_index={1:
-csi930955}: canonical_codes came out ["csi930955", "000001"], so 000001 inherited
-the index target meant for 600519 and would run the whole pipeline as an index.
+My first fix kept the alignment but rejected the whole batch with ValueError. That
+broke an existing contract: test_analysis_api_contract.py asserts blanks are
+IGNORED, and rejecting means one stray blank line in a pasted list kills every code
+in it. The full suite caught it - the targeted run did not, because the contract test
+lives in a file I never ran.
 
-submit_task already rejected blanks (ValueError at line 416); the batch path did
-not. It does now, and canonical_codes keeps one entry per input so indices stay
-aligned even if the policy changes later.
+Now: canonical_codes keeps one entry per input so positions stay aligned, and the
+loop skips blank codes instead of rejecting the batch.
 """
 
 from __future__ import annotations
@@ -29,9 +29,9 @@ from src.services.task_queue import AnalysisTaskQueue
 class _IndexTarget:
     """Minimal stand-in for a parsed index target.
 
-    The real object carries more fields the pipeline reads (display_code among
-    them); without them the worker raises and the task never appears in
-    `accepted`, which would make an alignment assertion look like a product bug.
+    The real object carries fields the pipeline reads (display_code among them);
+    without them the worker raises and the task never reaches `accepted`, which
+    would make an alignment assertion look like a product bug.
     """
 
     canonical_id = "csi930955"
@@ -48,32 +48,45 @@ def queue():
     q.shutdown()
 
 
-def test_blank_code_is_rejected_in_batch(queue) -> None:
-    with pytest.raises(ValueError) as excinfo:
-        queue.submit_tasks_batch(["", "600519"])
-    assert "不能为空" in str(excinfo.value)
+def test_blank_code_is_skipped_not_rejected(queue) -> None:
+    """The existing contract: blanks are ignored, the rest still submit."""
+    accepted, duplicates = queue.submit_tasks_batch(["600519", "   "])
+    assert [t.stock_code for t in accepted] == ["600519"]
+    assert duplicates == []
 
 
-def test_whitespace_only_code_is_rejected(queue) -> None:
-    with pytest.raises(ValueError):
-        queue.submit_tasks_batch(["   ", "600519"])
+def test_leading_blank_does_not_reject_the_batch(queue) -> None:
+    accepted, _ = queue.submit_tasks_batch(["", "600519"])
+    assert [t.stock_code for t in accepted] == ["600519"]
 
 
 def test_blank_code_does_not_shift_targets(queue) -> None:
-    """The regression: a blank at index 0 must not move target 1 onto code 1."""
-    with pytest.raises(ValueError):
-        queue.submit_tasks_batch(
-            ["", "600519", "000001"],
-            analysis_targets=[None, _IndexTarget(), None],
-        )
+    """The regression: a blank at index 0 must not move target 1 onto code 1.
+
+    A code carrying an index target is stored under the target canonical id
+    (csi930955), not the raw input - that is existing behaviour. What matters here
+    is that the blank did not shift the mapping: index 1 keeps its index target and
+    index 2 (000001) stays a plain stock with no target.
+    """
+    accepted, _ = queue.submit_tasks_batch(
+        ["", "600519", "000001"],
+        analysis_targets=[None, _IndexTarget(), None],
+    )
+    codes = [t.stock_code for t in accepted]
+    assert "csi930955" in codes, f"index target lost: {codes}"
+    assert "000001" in codes, f"stock after the blank was lost: {codes}"
+    by_code = {t.stock_code: t for t in accepted}
+    assert by_code["csi930955"].analysis_target is not None
+    # 000001 must NOT have inherited the index target meant for 600519.
+    assert by_code["000001"].analysis_target is None
+    assert by_code["000001"].dedupe_key == "000001"
 
 
-def test_no_task_is_created_when_a_blank_is_present(queue) -> None:
-    before = len(queue.list_all_tasks(limit=100))
-    with pytest.raises(ValueError):
-        queue.submit_tasks_batch(["600519", "", "000001"])
-    after = len(queue.list_all_tasks(limit=100))
-    assert after == before, "a rejected batch must not leave tasks behind"
+def test_no_task_is_created_for_a_blank_code(queue) -> None:
+    accepted, _ = queue.submit_tasks_batch(["600519", "", "000001"])
+    codes = sorted(t.stock_code for t in accepted)
+    assert codes == ["000001", "600519"]
+    assert all(c for c in codes)
 
 
 def test_normal_batch_still_submits(queue) -> None:
@@ -83,12 +96,6 @@ def test_normal_batch_still_submits(queue) -> None:
 
 
 def test_targets_stay_aligned_without_blanks(queue) -> None:
-    """The target must land on the code at the same position, nothing else.
-
-    Asserted on the returned TaskInfo list by index, not by re-querying after
-    execution: these tasks actually run, and a worker failure would remove the
-    entry and turn an alignment check into a flaky pipeline test.
-    """
     accepted, _ = queue.submit_tasks_batch(
         ["600519", "000001"],
         analysis_targets=[_IndexTarget(), None],

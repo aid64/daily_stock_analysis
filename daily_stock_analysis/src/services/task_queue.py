@@ -485,24 +485,24 @@ class AnalysisTaskQueue:
         # stock_codes=["", "600519", "000001"] + targets_by_index={1: csi930955}
         # 得到 canonical_codes=["csi930955", "000001"]，于是 000001 被挂上了
         # 本该属于 600519 的指数目标，任务会按错误的资产类型跑完整条流水线。
-        # 单条 submit_task 第 416 行有显式拒绝，批量这条路径没有；这里补齐，
-        # 并让每个元素保持与 stock_codes 一一对应（保留空串占位，稍后拒绝）。
+        #
+        # 这里保留空串占位以维持一一对应，但不拒绝整批——批量路径的既有契约是
+        # 「忽略空代码」（test_batch_submit_ignores_blank_stock_codes 断言）。
+        # 第一版改成 raise ValueError 打断了一条混合请求：用户粘贴一列代码时
+        # 带一个空行，整批就全废，而不是跳过那一行。空代码在下面的循环里跳过。
         canonical_codes = []
-        blank_positions: List[int] = []
         for idx, code in enumerate(stock_codes):
             target = targets_by_index.get(idx)
             if target is not None:
                 canonical_codes.append(target.canonical_id)
             else:
-                normalized = resolve_index_stock_code_for_analysis(code)
-                if not normalized:
-                    blank_positions.append(idx)
-                canonical_codes.append(normalized)
-        if blank_positions:
-            raise ValueError("股票代码不能为空或仅包含空白字符")
+                canonical_codes.append(resolve_index_stock_code_for_analysis(code))
 
         with self._data_lock:
             for idx, stock_code in enumerate(canonical_codes):
+                if not stock_code:
+                    # 空/纯空白代码：跳过，但仍占用 idx 以保持与 targets_by_index 对齐。
+                    continue
                 analysis_target = targets_by_index.get(idx)
                 dedupe_key = _dedupe_task_key(stock_code, analysis_target)
                 if dedupe_key in self._analyzing_stocks:
