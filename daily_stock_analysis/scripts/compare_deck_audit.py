@@ -1241,7 +1241,15 @@ def main() -> int:
             with TASK_LOG.open("r", encoding="utf-8", errors="replace") as _rfb_fh:
                 _rfb_tail = _rfb_fh.readlines()[-_rfb_n:]
             _rfb_dated = any(_rfb_tag in _ln for _ln in _rfb_tail)
-            _rfb_hits = [_ln.strip() for _ln in _rfb_tail if "交易日历获取失败" in _ln and _rfb_tag in _ln]
+            _rfb_hits = [
+                _ln.strip() for _ln in _rfb_tail
+                # 2026-11-27 修：原先只匹配「交易日历获取失败」，漏掉了
+                # runner 里更常见的一层降级「本地交易日历不可用, 回退 tushare」。
+                # 那一层发生时日历已经不可用了，只是 tushare 兜住了，审计却报
+                # PASS，用户看不到降级发生过。两条都要算。
+                if ("交易日历获取失败" in _ln or "本地交易日历不可用" in _ln)
+                and _rfb_tag in _ln
+            ]
             _rfb_note = "尾部 %d 行，按日匹配=%s" % (len(_rfb_tail), _rfb_dated)
             _rfb_ok = True
     except OSError as _rfb_exc:
