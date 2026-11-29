@@ -83,6 +83,11 @@ def is_native_windows() -> bool:
 
 
 def _process_group_alive(process_group_id: int) -> bool:
+    # 2026-11-28 修：os.killpg 只在 POSIX 存在；Windows 上调用抛 AttributeError，
+    # 而这里只捕获 ProcessLookupError/PermissionError。实测 hasattr(os,"killpg")=False。
+    # 进程组是 POSIX 概念，Windows 由 process.poll() 判定存活即可。
+    if not hasattr(os, "killpg"):
+        return False
     try:
         os.killpg(process_group_id, 0)
     except ProcessLookupError:
@@ -1010,8 +1015,12 @@ class CodexAppServerTransport:
             group_alive = _process_group_alive(process_group_id)
             if not process_alive and not group_alive:
                 return
+            _has_killpg = hasattr(os, "killpg")
+            if not _has_killpg and process_alive:
+                process.terminate()
             try:
-                os.killpg(process_group_id, signal.SIGTERM)
+                if _has_killpg:
+                    os.killpg(process_group_id, signal.SIGTERM)
             except ProcessLookupError:
                 pass
             except PermissionError:
@@ -1029,7 +1038,10 @@ class CodexAppServerTransport:
             group_alive = _process_group_alive(process_group_id)
             if process.poll() is None or group_alive:
                 try:
-                    os.killpg(process_group_id, signal.SIGKILL)
+                    if _has_killpg:
+                        os.killpg(process_group_id, signal.SIGKILL)
+                    elif process.poll() is None:
+                        process.kill()
                 except ProcessLookupError:
                     pass
                 except PermissionError:

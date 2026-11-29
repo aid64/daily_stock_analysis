@@ -28,6 +28,13 @@ _PROBE_KILL_GRACE_SECONDS = 2.0
 
 
 def _probe_process_group_alive(process_group_id: int) -> bool:
+    # 2026-11-28 修：os.killpg 只在 POSIX 存在。Windows 上 os 模块没有这个属性，
+    # 调用直接抛 AttributeError，而这里只捕获 ProcessLookupError/PermissionError，
+    # 于是异常穿透到 _run_codex_probe 第 109 行——那一行无条件执行，意味着
+    # Windows 上每一次 codex 探测都会崩。实测 hasattr(os, "killpg") = False。
+    # 进程组是 POSIX 概念；Windows 走 process.poll()/kill() 分支即可。
+    if not hasattr(os, "killpg"):
+        return False
     try:
         os.killpg(process_group_id, 0)
     except ProcessLookupError:
@@ -40,8 +47,12 @@ def _probe_process_group_alive(process_group_id: int) -> bool:
 def _terminate_probe_process_group(process: subprocess.Popen) -> None:
     """Synchronously reclaim the CLI launcher and its native Codex child."""
     process_group_id = process.pid
+    _has_killpg = hasattr(os, "killpg")
+    if not _has_killpg and process.poll() is None:
+        process.terminate()
     try:
-        os.killpg(process_group_id, signal.SIGTERM)
+        if _has_killpg:
+            os.killpg(process_group_id, signal.SIGTERM)
     except ProcessLookupError:
         pass
     except PermissionError:
@@ -59,7 +70,10 @@ def _terminate_probe_process_group(process: subprocess.Popen) -> None:
 
     if process.poll() is None or _probe_process_group_alive(process_group_id):
         try:
-            os.killpg(process_group_id, signal.SIGKILL)
+            if _has_killpg:
+                os.killpg(process_group_id, signal.SIGKILL)
+            elif process.poll() is None:
+                process.kill()
         except ProcessLookupError:
             pass
         except PermissionError:

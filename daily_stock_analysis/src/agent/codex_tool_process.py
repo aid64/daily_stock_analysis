@@ -181,9 +181,16 @@ def _tool_process_entry(
     worker: ToolWorker,
 ) -> None:
     try:
-        os.setsid()
-        if os.getpgrp() != os.getpid():
-            raise RuntimeError("tool worker did not acquire its own process group")
+        # 2026-11-28 修：os.setsid / os.getpgrp 只在 POSIX 存在。Windows 上调用抛
+        # AttributeError，被下方 except Exception 捕获后变成 worker_error 帧——
+        # 不会崩，但每一个工具调用都失败，且错误信息是「module os has no attribute
+        # setsid」，看不出这是平台限制。实测 hasattr(os,"setsid") = False。
+        # 进程组隔离是 POSIX 概念；Windows 由 Job Object/子进程生命周期保证，
+        # 这里跳过隔离断言而不是让整条工具链失效。
+        if hasattr(os, "setsid"):
+            os.setsid()
+            if os.getpgrp() != os.getpid():
+                raise RuntimeError("tool worker did not acquire its own process group")
         _send_frame(connection, {"type": "ready"})
 
         request = json.loads(request_json)
@@ -284,6 +291,9 @@ def _windows_pid_alive(pid: int) -> bool:
 
 def _process_group_alive(process_group_id: int) -> bool:
     if process_group_id <= 0:
+        return False
+    # 进程组是 POSIX 概念；Windows 上 os.killpg 不存在，调用抛 AttributeError。
+    if not hasattr(os, "killpg"):
         return False
     try:
         os.killpg(process_group_id, 0)
@@ -545,7 +555,11 @@ class CodexToolProcessRunner:
             process_alive = process.is_alive()
 
             try:
-                owns_process_group = os.getpgid(owner.pid) == owner.pid
+                if not hasattr(os, "getpgid"):
+                    # Windows：没有进程组概念，交由 ready 握手 + 存活探测判定。
+                    owns_process_group = owner.ready and _process_group_alive(owner.pid)
+                else:
+                    owns_process_group = os.getpgid(owner.pid) == owner.pid
             except ProcessLookupError:
                 owns_process_group = owner.ready and _process_group_alive(owner.pid)
             except PermissionError:
