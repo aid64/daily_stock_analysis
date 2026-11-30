@@ -18,6 +18,7 @@
   非整手 / 超单笔上限。
 """
 
+import math
 import logging
 from datetime import date
 from typing import List, Optional, Tuple
@@ -63,7 +64,10 @@ def _to_positive_float(value) -> Optional[float]:
         number = float(value)
     except (TypeError, ValueError):
         return None
-    if number != number or number <= 0:   # NaN 检查（NaN != NaN）
+    # 2026-11-30 修：原先只查 NaN（number != number），inf 会通过——
+    # float("inf") > 0 为真且不满足 NaN 判定，于是 inf 被当作合法价格。
+    # 用 isfinite 一次覆盖 nan / inf / -inf。
+    if not math.isfinite(number) or number <= 0:
         return None
     return number
 
@@ -178,6 +182,14 @@ class BuyCommand(BotCommand):
             except ValueError:
                 return BotResponse.text_response(
                     f"数量/价格必须是数字，收到：{token}\n"
+                    "格式：/买入 代码 [数量] [价格]")
+            # 2026-11-30 修：原先直接 float(token) 就往下传。用户发
+            # `/买入 600519 nan` 会让 _do_buy 抛 ValueError: cannot convert float
+            # NaN to integer；`inf` 抛 OverflowError。面向用户的命令不该
+            # 把这种异常栈露出来。
+            if not math.isfinite(value):
+                return BotResponse.text_response(
+                    f"数量/价格必须是有限数字，收到：{token}\n"
                     "格式：/买入 代码 [数量] [价格]")
             if index == 1:
                 quantity = value
@@ -295,8 +307,8 @@ def _do_buy(symbol_raw: str, quantity: Optional[float] = None,
         price_source = f"{price_source}（最近收盘价）"
     else:
         price_source = "命令传入"
-        if price <= 0:
-            return "限价必须大于 0。"
+        if not math.isfinite(price) or price <= 0:
+            return "限价必须是大于 0 的有限数字。"
 
     snapshot = _account_snapshot()
     cash = _available_cash(snapshot)
@@ -323,7 +335,7 @@ def _do_buy(symbol_raw: str, quantity: Optional[float] = None,
         if order_quantity < affordable:
             cap_note = f"，受单笔上限 ¥{MAX_SINGLE_ORDER_VALUE:,.0f} 截断"
     else:
-        if quantity <= 0 or quantity != int(quantity):
+        if not math.isfinite(quantity) or quantity <= 0 or quantity != int(quantity):
             return f"数量必须是正整数（整手），收到：{quantity:g}"
         order_quantity = int(quantity)
         if order_quantity % lot != 0:
