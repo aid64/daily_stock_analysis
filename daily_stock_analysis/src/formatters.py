@@ -7,6 +7,7 @@
 提供各种内容格式化工具函数，用于将通用格式转换为平台特定格式。
 """
 
+import math
 import re
 from typing import Callable, List, Optional
 
@@ -379,7 +380,9 @@ def chunk_markdown_preserving_blocks(
     """
 
     measure = len_fn or len
-    if max_units < MIN_MAX_WORDS:
+    # 2026-11-30 修：nan < MIN 为 False，会绕过本检查，最终在切片处抛
+    # TypeError: slice indices must be integers。非有限值一并拒绝。
+    if not math.isfinite(max_units) or max_units < MIN_MAX_WORDS:
         raise ValueError(f"max_units={max_units} < {MIN_MAX_WORDS}, 可能陷入无限递归。")
     if measure(content) <= max_units:
         return [content]
@@ -598,7 +601,9 @@ def markdown_tables_to_key_value_rows(content: str, *, bullet: str = "•") -> s
 def _chunk_by_max_bytes(content: str, max_bytes: int) -> List[str]:
     if _bytes(content) <= max_bytes:
         return [content]
-    if max_bytes < MIN_MAX_BYTES:
+    # 2026-11-30 修：nan < MIN 为 False，会绕过本检查，最终在切片处抛
+    # TypeError: slice indices must be integers。非有限值一并拒绝。
+    if not math.isfinite(max_bytes) or max_bytes < MIN_MAX_BYTES:
         raise ValueError(f"max_bytes={max_bytes} < {MIN_MAX_BYTES}, 可能陷入无限递归。")
     
     sections: List[str] = []
@@ -992,7 +997,9 @@ def _chunk_by_max_words(content: str, max_words: int, special_char_len: int = 2)
     """
     if _effective_len(content, special_char_len) <= max_words:
         return [content]
-    if max_words < MIN_MAX_WORDS:
+    # 2026-11-30 修：nan < MIN 为 False，会绕过本检查，最终在切片处抛
+    # TypeError: slice indices must be integers。非有限值一并拒绝。
+    if not math.isfinite(max_words) or max_words < MIN_MAX_WORDS:
         raise ValueError(
             f"max_words={max_words} < {MIN_MAX_WORDS}, 可能陷入无限递归。"
         )
