@@ -918,7 +918,7 @@ def _as_non_negative_int(value: Any, default: int) -> int:
         return default
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return parsed if parsed >= 0 else default
 
@@ -926,7 +926,7 @@ def _as_non_negative_int(value: Any, default: int) -> int:
 def _clamp_int(value: Any, *, minimum: int, maximum: int) -> int:
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         parsed = minimum
     return max(minimum, min(maximum, parsed))
 

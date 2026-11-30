@@ -1409,7 +1409,7 @@ def _bound_hold_watch_sentiment_score(
 ) -> None:
     try:
         score = int(getattr(result, "sentiment_score", 50))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         score = 50
     adjusted_score = min(59, max(45, score))
     result.sentiment_score = adjusted_score
@@ -4482,7 +4482,7 @@ class GeminiAnalyzer:
                 parsed_window = int(context_window)
                 if parsed_window > 0:
                     news_window_days = parsed_window
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             news_window_days = None
 
         if news_window_days is None:

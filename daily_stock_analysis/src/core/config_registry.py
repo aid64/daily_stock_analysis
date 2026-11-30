@@ -4499,7 +4499,7 @@ def _infer_data_type(key: str, value_hint: Optional[str]) -> str:
     try:
         int(value_hint)
         return "integer"
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         pass
 
     try:

@@ -2904,7 +2904,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             return None
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
 
     @staticmethod

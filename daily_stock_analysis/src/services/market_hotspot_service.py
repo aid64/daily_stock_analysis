@@ -86,7 +86,7 @@ class MarketHotspotService:
         trade_date_text = self._format_trade_date(trade_date)
         try:
             limit = max(1, int(limit or 5))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             limit = 5
 
         uses_preloaded_rankings = sector_rankings is not None or concept_rankings is not None
@@ -680,7 +680,7 @@ class MarketHotspotService:
             return None
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
 
     @staticmethod

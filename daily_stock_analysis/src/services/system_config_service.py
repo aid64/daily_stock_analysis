@@ -2074,7 +2074,7 @@ class SystemConfigService:
             profile = normalize_news_strategy_profile(raw_profile)
             try:
                 max_age = max(1, int(current_map.get("NEWS_MAX_AGE_DAYS", "3") or "3"))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 max_age = 3
             effective_days = resolve_news_window_days(
                 news_max_age_days=max_age,
@@ -2093,7 +2093,7 @@ class SystemConfigService:
         if "MAX_WORKERS" in submitted_keys:
             try:
                 max_workers = max(1, int(current_map.get("MAX_WORKERS", "3") or "3"))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 max_workers = 3
             if reload_now:
                 warnings.append(

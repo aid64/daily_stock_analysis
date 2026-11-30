@@ -495,5 +495,5 @@ def _render_visible_messages(messages: Sequence[VisibleMessage]) -> str:
 def _coerce_int(value: Any, *, default: int) -> int:
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return int(default)

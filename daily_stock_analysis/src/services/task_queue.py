@@ -299,7 +299,7 @@ class AnalysisTaskQueue:
         """
         try:
             target = max(1, int(max_workers))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             if log:
                 logger.warning("[TaskQueue] 忽略非法 MAX_WORKERS 值: %r", max_workers)
             return "unchanged"

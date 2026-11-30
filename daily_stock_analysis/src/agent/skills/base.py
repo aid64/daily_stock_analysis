@@ -111,7 +111,7 @@ def _coerce_int(value: object, default: int = 100) -> int:
         return default
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
 
 

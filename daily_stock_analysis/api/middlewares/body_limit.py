@@ -93,7 +93,7 @@ class BodySizeLimitMiddleware:
             if name == b"content-length":
                 try:
                     return int(value)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     return None
         return None
 

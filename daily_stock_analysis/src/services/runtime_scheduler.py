@@ -198,7 +198,7 @@ def _agent_event_monitor_interval_seconds(config: Config) -> int:
     interval_minutes = getattr(config, "agent_event_monitor_interval_minutes", 5)
     try:
         interval_minutes = max(1, int(interval_minutes))
-    except (TypeError, ValueError):  # pragma: no cover - defensive branch
+    except (TypeError, ValueError, OverflowError):  # pragma: no cover - defensive branch
         logger.warning(
             "Invalid AGENT_EVENT_MONITOR_INTERVAL_MINUTES=%r; use fallback 5",
             interval_minutes,
@@ -244,7 +244,7 @@ def _market_monitor_interval_seconds(config: Config) -> int:
     interval_minutes = getattr(config, "market_monitor_interval_minutes", 60)
     try:
         interval_minutes = max(5, int(interval_minutes))
-    except (TypeError, ValueError):  # pragma: no cover - defensive branch
+    except (TypeError, ValueError, OverflowError):  # pragma: no cover - defensive branch
         logger.warning(
             "Invalid MARKET_MONITOR_INTERVAL_MINUTES=%r; use fallback 60",
             interval_minutes,

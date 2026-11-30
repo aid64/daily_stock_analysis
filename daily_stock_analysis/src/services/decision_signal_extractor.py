@@ -285,7 +285,7 @@ def _first_text(*values: Any) -> Optional[str]:
 def _score_from_result(value: Any) -> Optional[int]:
     try:
         score = int(float(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     except OverflowError:
         # 2026-11-28 修：float("inf") 能通过 float() 但 int() 抛 OverflowError，

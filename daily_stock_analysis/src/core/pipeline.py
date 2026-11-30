@@ -2444,7 +2444,7 @@ class StockAnalysisPipeline:
             return None
         try:
             score = int(getattr(trend_result, "signal_score", 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         return score if score > 0 else None
 
@@ -2641,7 +2641,7 @@ class StockAnalysisPipeline:
         score = getattr(trend_result, "signal_score", None)
         try:
             numeric_score = int(score)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             numeric_score = 50
         result.sentiment_score = numeric_score if numeric_score > 0 else 50
 

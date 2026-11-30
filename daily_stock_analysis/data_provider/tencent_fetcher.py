@@ -156,7 +156,7 @@ def _read_tencent_priority() -> int:
     raw_value = os.getenv("TENCENT_PRIORITY", "5")
     try:
         return int(str(raw_value).strip())
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         logger.warning(
             "TENCENT_PRIORITY=%r is not a valid integer; falling back to 5",
             raw_value,

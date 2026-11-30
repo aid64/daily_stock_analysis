@@ -372,7 +372,7 @@ def _as_int(value: Any) -> Optional[int]:
         if value is None or value == "":
             return None
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

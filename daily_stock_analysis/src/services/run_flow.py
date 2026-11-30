@@ -1409,7 +1409,7 @@ def _safe_int(value: Any) -> Optional[int]:
         return None
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return parsed if parsed >= 0 else None
 

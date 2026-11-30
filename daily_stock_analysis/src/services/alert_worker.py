@@ -600,7 +600,7 @@ class AlertWorker:
     def _record_trigger(self, runtime_rule: RuntimeAlertRule, result: Dict[str, Any], status: str) -> TriggerWriteResult:
         try:
             rule_id = int(result.get("rule_id") or 0) or None
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             rule_id = None
 
         fields = {
@@ -1074,7 +1074,7 @@ class AlertWorker:
             return None
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
 
     @staticmethod
@@ -1217,7 +1217,7 @@ class AlertWorker:
             return DEFAULT_DB_ALERT_COOLDOWN_SECONDS
         try:
             return max(0, int(policy.get("cooldown_seconds") or 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return 0
 
     def _now_datetime(self) -> datetime:

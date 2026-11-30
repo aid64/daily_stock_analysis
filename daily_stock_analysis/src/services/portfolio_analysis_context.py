@@ -71,7 +71,7 @@ def _account_id(account: Dict[str, Any]) -> Optional[int]:
     value = account.get("account_id", account.get("id"))
     try:
         return int(value) if value is not None else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

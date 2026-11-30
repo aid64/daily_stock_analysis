@@ -2558,7 +2558,7 @@ class AkshareFetcher(BaseFetcher):
                 minute = int(parts[1]) if len(parts) > 1 else 0
                 second = int(parts[2]) if len(parts) > 2 else 0
                 return f"{hour:02d}{minute:02d}{second:02d}"
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 return text
 
         try:

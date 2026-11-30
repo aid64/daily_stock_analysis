@@ -35,7 +35,7 @@ class NewsEvidenceAccumulator:
         """记录一次搜索工具真实返回的条数；零命中也必须记录（记 0）。"""
         try:
             value = int(count)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             value = 0
         if value < 0:
             value = 0

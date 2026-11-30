@@ -135,7 +135,7 @@ def _parse_int_config_value(value: Any, spec: _NumericConfigSpec) -> int:
         return spec.default
     try:
         parsed = int(raw_value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return spec.default
     if parsed < spec.minimum or parsed > spec.maximum:
         return spec.default
@@ -148,7 +148,7 @@ def _validate_int_config_value(*, backend_id: str, value: Any, spec: _NumericCon
         return None
     try:
         parsed = int(raw_value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return _numeric_config_error(backend_id=backend_id, spec=spec, value=value, reason="invalid_integer")
     if parsed < spec.minimum or parsed > spec.maximum:
         return _numeric_config_error(backend_id=backend_id, spec=spec, value=value, reason="out_of_range")

@@ -275,7 +275,7 @@ def parse_env_int(
     else:
         try:
             parsed = int(str(raw_value).strip())
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             logger.warning(
                 "%s=%r is not a valid integer; falling back to %s",
                 field_name,
@@ -396,7 +396,7 @@ def parse_agent_context_compression_int(
         return int(default)
     try:
         parsed = int(str(raw_value).strip())
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         logger.warning(
             "%s=%r is not a valid integer; falling back to preset default %s",
             field_name,

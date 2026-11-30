@@ -3480,8 +3480,17 @@ class DataFetcherManager:
             (result, error, total_duration_ms)
         """
         config = self._get_fundamental_config()
-        attempts = max(1, int(config.fundamental_retry_max))
-        remaining_seconds = max(0.0, float(timeout_seconds))
+        # 2026-11-30 修：int() 对 inf 抛 OverflowError，原先这里完全无保护——
+        # fundamental_retry_max 配成 inf/超大值会让整条基本面聚合链路中断。
+        # 与 _get_skill_concurrency 一致：非法值回退默认。
+        try:
+            attempts = max(1, int(config.fundamental_retry_max))
+        except (TypeError, ValueError, OverflowError):
+            attempts = 1
+        try:
+            remaining_seconds = max(0.0, float(timeout_seconds))
+        except (TypeError, ValueError, OverflowError):
+            remaining_seconds = 0.0
         total_cost_ms = 0
         last_error: Optional[str] = None
 
@@ -4822,7 +4831,7 @@ class DataFetcherManager:
         """获取概念/题材涨跌榜（自动切换数据源）。"""
         try:
             normalized_n = int(n)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             normalized_n = 5
         if normalized_n <= 0:
             normalized_n = 5

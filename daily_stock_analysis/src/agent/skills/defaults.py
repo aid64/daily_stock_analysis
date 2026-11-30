@@ -102,7 +102,7 @@ def _load_builtin_skill_catalog() -> tuple[object, ...]:
 def _coerce_priority(value: object, default: int = 100) -> int:
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
 
 

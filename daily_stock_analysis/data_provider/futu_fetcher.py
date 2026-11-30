@@ -78,7 +78,7 @@ class FutuFetcher(BaseFetcher):
         self._host = (getattr(config, "futu_opend_host", None) or env_host or "127.0.0.1").strip() or "127.0.0.1"
         try:
             self._port = int(getattr(config, "futu_opend_port", None) or env_port or 11111)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             self._port = 11111
 
     @staticmethod

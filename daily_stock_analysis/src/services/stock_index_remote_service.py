@@ -45,7 +45,7 @@ def _env_int(name: str, default: int) -> int:
         return default
     try:
         value = int(raw.strip())
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return value if value > 0 else default
 

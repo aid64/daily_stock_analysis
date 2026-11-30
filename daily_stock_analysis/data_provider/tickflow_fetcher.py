@@ -76,7 +76,7 @@ def _parse_env_int(name: str, default: int, minimum: int = 1) -> int:
         return default
     try:
         parsed = int(str(raw_value).strip())
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         logger.warning("Invalid %s=%r; falling back to %s", name, raw_value, default)
         return default
     return max(minimum, parsed)
@@ -318,7 +318,7 @@ class TickFlowFetcher(BaseFetcher):
             return _parse_env_int("TICKFLOW_PRIORITY", 2, minimum=0)
         try:
             return max(0, int(value))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             logger.warning("Invalid TickFlow priority=%r; falling back to 2", value)
             return 2
 
@@ -651,7 +651,7 @@ class TickFlowFetcher(BaseFetcher):
 
         try:
             requested_days = int(days)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             logger.info(
                 "[TickFlowFetcher] skip daily K-line prefetch because days is invalid: %r",
                 days,
@@ -1253,7 +1253,7 @@ class TickFlowFetcher(BaseFetcher):
         """Build SW1 industry rankings from TickFlow universes and A-share quotes."""
         try:
             limit = max(1, int(n))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             limit = 5
 
         now = monotonic()

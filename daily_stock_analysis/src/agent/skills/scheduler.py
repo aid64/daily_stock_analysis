@@ -171,6 +171,6 @@ def _clone_context_for_skill(ctx: AgentContext) -> AgentContext:
 def _clamp_int(value: Any, *, minimum: int, maximum: int) -> int:
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         parsed = minimum
     return max(minimum, min(maximum, parsed))

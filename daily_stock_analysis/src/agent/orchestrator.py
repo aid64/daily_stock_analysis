@@ -143,7 +143,7 @@ class AgentOrchestrator:
         raw_value = getattr(self.config, "agent_orchestrator_timeout_s", 0)
         try:
             return max(0, int(raw_value or 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return 0
 
     def _get_sub_agent_timeout_map(self) -> Dict[str, float]:
@@ -169,7 +169,7 @@ class AgentOrchestrator:
         raw_value = getattr(self.config, "agent_skill_concurrency", 3)
         try:
             parsed = int(raw_value or 3)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             parsed = 3
         return max(1, min(4, parsed))
 
@@ -1334,7 +1334,7 @@ class AgentOrchestrator:
         sentiment_score = payload.get("sentiment_score")
         try:
             sentiment_score = int(sentiment_score)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             sentiment_score = _estimate_sentiment_score(decision_type, confidence)
         if risk_applied:
             sentiment_score = _adjust_sentiment_score(sentiment_score, decision_type)

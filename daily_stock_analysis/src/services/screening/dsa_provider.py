@@ -75,7 +75,7 @@ def _resolve_max_candidates(provider: dict[str, Any], max_candidates: int | None
         if configured is None or configured == "":
             raise ValueError
         return int(configured)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return DSA_PROVIDER_MAX_CANDIDATES
 
 
