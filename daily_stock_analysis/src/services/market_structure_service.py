@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import logging
 from datetime import date
 from typing import Any, Dict, List, Optional
@@ -654,6 +655,10 @@ class MarketStructureService:
 
     @staticmethod
     def _phase_from_change(value: Optional[float]) -> ThemePhase:
+        # 2026-11-30 修：nan 会让 value > 0 为 False，被判成 "cooling"；
+        # inf 判成 "accelerating"。非有限值属于「无数据」。
+        if value is None or not math.isfinite(value):
+            return "unknown"
         if value is None:
             return "unknown"
         if value >= 3:
@@ -673,10 +678,15 @@ class MarketStructureService:
                     return None
                 if text.endswith("%"):
                     text = text[:-1].strip()
-                return float(text)
-            return float(value)
-        except (TypeError, ValueError):
+                number = float(text)
+            else:
+                number = float(value)
+        except (TypeError, ValueError, OverflowError):
             return None
+        # 2026-11-30 修：原先直接返回 float(...)，inf/nan 全部放行。
+        # 下游 _phase_from_change 会把 nan 判成 "cooling"、inf 判成
+        # "accelerating"——把「没有数据」变成一个具体的市场阶段结论。
+        return number if math.isfinite(number) else None
 
     @staticmethod
     def _safe_int(value: Any) -> Optional[int]:
