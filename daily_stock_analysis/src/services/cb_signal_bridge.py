@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import math
 import json
 import logging
 from pathlib import Path
@@ -27,6 +28,17 @@ DEFAULT_PLAN_PATH = (
     / "current_plan.json"
 )
 SUPPORTED_SCHEMAS = ("cb_current_plan_v1", "cb_current_plan_v2")
+
+
+def _finite_or_none(value: Any) -> Optional[float]:
+    """把契约里的数值转成有限 float；不可解析或非有限返回 None。"""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def canonical_symbol(symbol: str) -> str:
@@ -92,14 +104,25 @@ def cb_plan_to_targets(
     权重之和不必为 1（信号源可能含 buffer 零权重标的——零权重产出 0，
     即"清出"指令）。
     """
-    capital = float(capital_override or plan.get("capital_base") or 0)
+    # 2026-11-30 修：capital/weight/t1_close 都是跨项目契约里的数字，原先
+    # 直接 float(x or 0)。实测 capital/weight/t1_close 取 inf 或 nan 时，
+    # 第 109 行 int(...) 抛 ValueError: cannot convert float NaN to integer——
+    # 与本模块 docstring 承诺的「失败一律返回 None / 空并记日志，绝不拖垮命令」
+    # 相反。非有限值按无效处理，逐条跳过。
+    capital = _finite_or_none(capital_override or plan.get("capital_base"))
+    if capital is None or capital <= 0:
+        logger.warning("CB 信号契约 capital_base 无效: %r", plan.get("capital_base"))
+        return {}
     targets: Dict[str, int] = {}
     for symbol, payload in (plan.get("targets") or {}).items():
         try:
-            weight = float(payload.get("weight") or 0)
-            t1_close = float(payload.get("t1_close") or 0)
+            weight = _finite_or_none(payload.get("weight"))
+            t1_close = _finite_or_none(payload.get("t1_close"))
         except (TypeError, ValueError, AttributeError):
             logger.warning("跳过非法信号条目 %s", symbol)
+            continue
+        if weight is None or t1_close is None:
+            logger.warning("信号条目 %s 含非有限数值，跳过", symbol)
             continue
         if t1_close <= 0:
             logger.warning("信号条目 %s 无有效 T-1 收盘价，跳过", symbol)
