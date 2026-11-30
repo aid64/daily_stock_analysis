@@ -10,6 +10,7 @@ Responsibilities:
 3. Generate detailed reports in Markdown format
 """
 from __future__ import annotations
+import math
 import json
 import logging
 import re
@@ -339,7 +340,10 @@ class HistoryService:
                 if not value:
                     return None
             parsed = float(value)
-            return parsed if parsed == parsed else None
+            # 2026-11-30 修：原先用 parsed == parsed 只挡了 nan（inf == inf 为 True，
+            # inf 会漏过）。实测 "inf" / "Infinity" / "-inf" / "1e999" / float("inf")
+            # 全部返回 inf，随后被写进实时字段。
+            return parsed if math.isfinite(parsed) else None
         except (TypeError, ValueError):
             return None
 
@@ -1532,15 +1536,22 @@ class HistoryService:
         if value is None:
             return "N/A"
         if isinstance(value, (int, float)):
+            # 2026-11-30 修：f"{inf:.2f}" 输出 "inf"、f"{nan:.2f}" 输出 "nan"，
+            # 用户会直接看到这两个词。非有限值统一按缺失处理。
+            if not math.isfinite(value):
+                return "N/A"
             return f"{value:{fmt}}"
         if isinstance(value, str):
             value = value.strip()
             if not value or value in ("N/A", "-", "—", "None"):
                 return "N/A"
             try:
-                return f"{float(value):{fmt}}"
+                number = float(value)
             except (ValueError, TypeError):
                 return value
+            if not math.isfinite(number):
+                return "N/A"
+            return f"{number:{fmt}}"
         return str(value)
 
     @staticmethod
