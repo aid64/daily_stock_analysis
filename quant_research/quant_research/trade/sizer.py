@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 
@@ -88,7 +89,31 @@ def integer_lot_allocate(
     if base_value <= 0 or not targets:
         return AllocResult({}, {}, cash, base_value)
 
-    total_weight = sum(t.weight for t in targets) or 1.0
+    # 2026-11-30 修：权重原先完全不做校验，三个实测问题：
+    #   nan 权重 -> int(desired/lot_cost) 抛 ValueError: cannot convert float NaN
+    #   inf 权重 -> inf/inf = nan，同样 ValueError
+    #   负权重   -> 该标的 desired 为负被跳过，同时把 total_weight 拉小，
+    #               其余标的的目标被系统性放大/扭曲（-0.5 配 1.5 时 BBB 应得
+    #               150 股，实际只有 100 股）
+    # 权重是上游策略输出，越界时应该明确报错，而不是算出一份看起来正常、
+    # 实际错误的持仓表。
+    for t in targets:
+        if not math.isfinite(float(t.weight)):
+            raise ValueError(
+                f"target weight for {t.symbol!r} must be finite, got {t.weight!r}"
+            )
+        if t.weight < 0:
+            raise ValueError(
+                f"target weight for {t.symbol!r} must be non-negative, got {t.weight!r}"
+            )
+
+    total_weight = sum(t.weight for t in targets)
+    if total_weight <= 0:
+        # 全零权重 = 明确的目标是空仓，但绝不能「因为除零兜底成 1.0」而
+        # 悄悄清掉全部持仓。让调用方自己决定是否真要清仓。
+        raise ValueError(
+            "target weights sum to zero; pass an explicit empty target to liquidate"
+        )
     lot_of = {t.symbol: int(t.lot_size) for t in targets}
 
     # 1) 目标整数手（floor 到一手）
