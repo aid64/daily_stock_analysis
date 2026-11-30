@@ -41,9 +41,52 @@ class _IndexTarget:
     unsupported_reason = None
 
 
+class _RecordingExecutor:
+    """Record submissions without running them.
+
+    2026-11-30 修：这个 fixture 原先用真实 AnalysisTaskQueue + 真实线程池，
+    submit_tasks_batch 会把每个任务真正丢进 worker，_execute_task 跑完整分析
+    流水线（需要 LLM API Key）。单独跑 6 个用例要 1713 秒（28 分钟），全量
+    并发环境下则出现 5 failed / 6 error。
+
+    本文件测的是「批量提交后的对齐关系」——canonical_codes 与 targets_by_index
+    是否错位——这完全由 submit_tasks_batch 在建任务时的同步逻辑决定，与任务
+    是否真正执行无关。因此这里只记录、不执行。
+
+    两个错误方向都已排除：
+      - 立即返回已完成 Future：submit_tasks_batch 依赖 _execute_task 清理
+        _analyzing_stocks，立即返回会让 accepted 为空（4 个断言失败）。
+      - 同步调用 fn：_execute_task 完成时会 _cleanup_old_tasks()，把刚创建的
+        任务删掉，accepted 里的 task_info 随之失效（同样 4 个断言失败）。
+    正确做法是提交即返回未完成的 Future，不触发任何执行。
+    """
+
+    def __init__(self) -> None:
+        self.submitted: list = []
+
+    def submit(self, fn, *args, **kwargs):
+        from concurrent.futures import Future
+
+        self.submitted.append((fn, args, kwargs))
+        return Future()  # 未完成：不执行，也不触发清理
+
+    def shutdown(self, wait: bool = True) -> None:
+        return None
+
+
 @pytest.fixture
 def queue():
+    # AnalysisTaskQueue 是单例（__new__ 返回 cls._instance，__init__ 有
+    # _initialized 守卫），所以每个用例拿到的是同一个实例，_analyzing_stocks
+    # 会在用例之间残留。原测试靠真实 worker 执行完清理去重表，改用记录型
+    # executor 后必须自己清，否则第 3 个用例起提交同一代码会被判重复，
+    # accepted 为空（实测 4 个断言失败）。
     q = AnalysisTaskQueue(max_workers=1)
+    with q._data_lock:
+        q._tasks.clear()
+        q._analyzing_stocks.clear()
+        q._futures.clear()
+    q._executor = _RecordingExecutor()
     yield q
     q.shutdown()
 
