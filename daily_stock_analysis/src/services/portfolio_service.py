@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import json
 import logging
 from collections import defaultdict
@@ -204,6 +205,15 @@ class PortfolioService:
         side_norm = (side or "").strip().lower()
         if side_norm not in VALID_SIDES:
             raise ValueError("side must be buy or sell")
+        # 2026-11-30 修：原先只写 `quantity <= 0 or price <= 0` 与 `fee < 0`。
+        # nan 与任何数比较都是 False，于是 nan 全部通过校验：实测
+        # quantity/price/fee/tax 传入 nan 或 inf 时 record_trade 都放行，
+        # 而这些值会污染后续所有持仓与成本计算（inf 直接让金额变无穷）。
+        # 资金录入必须在入口拒绝非有限值。
+        for _name, _value in (("quantity", quantity), ("price", price),
+                              ("fee", fee), ("tax", tax)):
+            if not math.isfinite(float(_value)):
+                raise ValueError(f"{_name} must be a finite number")
         if quantity <= 0 or price <= 0:
             raise ValueError("quantity and price must be > 0")
         if fee < 0 or tax < 0:
@@ -296,6 +306,10 @@ class PortfolioService:
         direction_norm = (direction or "").strip().lower()
         if direction_norm not in VALID_CASH_DIRECTIONS:
             raise ValueError("direction must be in or out")
+        # 2026-11-30 修：与 record_trade 同一类问题——nan <= 0 为 False，
+        # nan/inf 金额会通过校验并污染现金账本与 payload_hash。
+        if not math.isfinite(float(amount)):
+            raise ValueError("amount must be a finite number")
         if amount <= 0:
             raise ValueError("amount must be > 0")
         with self.repo.portfolio_write_session() as session:
@@ -333,11 +347,22 @@ class PortfolioService:
         if action_type_norm not in VALID_CORPORATE_ACTIONS:
             raise ValueError("action_type must be cash_dividend or split_adjustment")
 
+        # 2026-11-30 修：与 record_trade / record_cash_ledger 同一类问题。
+        # nan < 0 与 nan <= 0 都是 False，非有限值会通过校验并进入除权计算
+        # （split_ratio=nan 会让持仓数量变成 nan，之后全盘失效）。
         if action_type_norm == "cash_dividend":
-            if cash_dividend_per_share is None or cash_dividend_per_share < 0:
+            if cash_dividend_per_share is None:
+                raise ValueError("cash_dividend_per_share must be >= 0 for cash_dividend")
+            if not math.isfinite(float(cash_dividend_per_share)):
+                raise ValueError("cash_dividend_per_share must be a finite number")
+            if cash_dividend_per_share < 0:
                 raise ValueError("cash_dividend_per_share must be >= 0 for cash_dividend")
         if action_type_norm == "split_adjustment":
-            if split_ratio is None or split_ratio <= 0:
+            if split_ratio is None:
+                raise ValueError("split_ratio must be > 0 for split_adjustment")
+            if not math.isfinite(float(split_ratio)):
+                raise ValueError("split_ratio must be a finite number")
+            if split_ratio <= 0:
                 raise ValueError("split_ratio must be > 0 for split_adjustment")
         with self.repo.portfolio_write_session() as session:
             account = self._require_active_account_in_session(session=session, account_id=account_id)
