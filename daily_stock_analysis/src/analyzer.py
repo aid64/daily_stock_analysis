@@ -604,7 +604,9 @@ def _safe_float(v: Any, default: float = 0.0) -> float:
         return default
     if isinstance(v, (int, float)):
         try:
-            return default if math.isnan(float(v)) else float(v)
+            # 2026-11-30 修：isnan 只挡 nan，inf 会通过。
+            _numeric = float(v)
+            return _numeric if math.isfinite(_numeric) else default
         except (ValueError, TypeError):
             return default
     try:
@@ -624,7 +626,8 @@ def _coerce_chip_metric(v: Any) -> Optional[float]:
             numeric = float(str(v).strip())
         except (TypeError, ValueError):
             return None
-    return None if math.isnan(numeric) else numeric
+    # 2026-11-30 修：isnan 只挡 nan，inf 会通过。
+    return numeric if math.isfinite(numeric) else None
 
 
 _BULLISH_TREND_HINTS: Tuple[str, ...] = (

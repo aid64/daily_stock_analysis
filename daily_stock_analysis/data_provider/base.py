@@ -14,6 +14,7 @@
 3. 指数退避重试机制
 """
 
+import math
 import logging
 import random
 import time
@@ -226,7 +227,8 @@ def _coerce_chip_metric(value: Any) -> Optional[float]:
         if value is None:
             return None
         numeric = float(value)
-        if np.isnan(numeric):
+        # 2026-11-30 修：np.isnan 只挡 nan，inf 会通过。
+        if not math.isfinite(numeric):
             return None
         return numeric
     except (TypeError, ValueError):

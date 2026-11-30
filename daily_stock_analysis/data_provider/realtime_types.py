@@ -62,7 +62,9 @@ def safe_float(val: Any, default: Optional[float] = None) -> Optional[float]:
         # 使用 math.isnan 而不是 pd.isna，避免强制依赖 pandas
         import math
         try:
-            if math.isnan(float(val)):
+            # 2026-11-30 修：isnan 只挡 nan，inf 会一路通过——这是实时行情的
+            # 公共数值入口。
+            if not math.isfinite(float(val)):
                 return default
         except (ValueError, TypeError):
             pass

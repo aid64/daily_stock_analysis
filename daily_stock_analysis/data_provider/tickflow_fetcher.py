@@ -297,7 +297,8 @@ class TickFlowFetcher(BaseFetcher):
             return None
         try:
             numeric = float(value)
-            if math.isnan(numeric):
+            # 2026-11-30 修：isnan 只挡 nan，inf 会通过。
+            if not math.isfinite(numeric):
                 return None
             return numeric
         except (TypeError, ValueError):
