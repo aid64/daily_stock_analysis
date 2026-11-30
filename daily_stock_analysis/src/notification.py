@@ -111,7 +111,9 @@ def _format_strategy_skill_items(items: Any, report_language: str = "zh") -> str
             continue
         suffix = f"/{localize_strategy_signal(signal, report_language)}" if signal else ""
         if isinstance(confidence, (int, float)):
-            suffix += f"/{confidence:.0%}"
+            # 2026-11-30 修：inf/nan 会输出 "inf%"/"nan%"。
+            if math.isfinite(confidence):
+                suffix += f"/{confidence:.0%}"
         formatted.append(f"{localize_strategy_skill(skill_id, report_language)}{suffix}")
     return "、".join(formatted) if formatted else none_text
 
@@ -121,7 +123,11 @@ def _append_strategy_synthesis_block(lines: List[str], strategy_synthesis: Any, 
     if not strategy_synthesis:
         return
     confidence = strategy_synthesis.get("confidence")
-    confidence_text = f"{confidence:.0%}" if isinstance(confidence, (int, float)) else "N/A"
+    confidence_text = (
+        f"{confidence:.0%}"
+        if isinstance(confidence, (int, float)) and math.isfinite(confidence)
+        else "N/A"
+    )
     lines.extend([
         f"### 🧩 {labels['strategy_synthesis_heading']}",
         "",
@@ -1299,13 +1305,21 @@ class NotificationService(
                             def _fmt_ratio(v):
                                 if not isinstance(v, (int, float)):
                                     return v
+                                # 2026-11-30 修：abs(inf) <= 1 为 False，
+                                # abs(nan) <= 1 也为 False，两者都会走
+                                # f"{v:.1f}%" 输出 "inf%"/"nan%"。
+                                if not math.isfinite(v):
+                                    return "N/A"
                                 return f"{v:.1%}" if abs(v) <= 1 else f"{v:.1f}%"
                             profit_ratio_raw = chip_data.get('profit_ratio', 'N/A')
                             profit_display = _fmt_ratio(profit_ratio_raw)
                             avg_cost_raw = chip_data.get('avg_cost', 'N/A')
-                            cost_display = (f"{float(avg_cost_raw):.2f}元"
-                                            if isinstance(avg_cost_raw, (int, float))
-                                            else avg_cost_raw)
+                            cost_display = (
+                                f"{float(avg_cost_raw):.2f}元"
+                                if isinstance(avg_cost_raw, (int, float))
+                                and math.isfinite(avg_cost_raw)
+                                else ("N/A" if isinstance(avg_cost_raw, (int, float))
+                                      else avg_cost_raw))
                             conc_raw = chip_data.get('concentration', 'N/A')
                             conc_display = _fmt_ratio(conc_raw)
                             report_lines.extend([
