@@ -484,6 +484,17 @@ def _join_bounded_context_sections(
     max_chars: int,
     degradation: list[str] | None,
 ) -> str:
+    # 2026-11-30 修：max_chars 原先直接参与 len(combined) <= max_chars 与
+    # int(max_chars)。实测 max_chars=nan 抛 ValueError: cannot convert float
+    # NaN to integer；max_chars="abc" 抛 TypeError: '<=' not supported between
+    # instances of 'int' and 'str'。预算来自配置，非法值应回退默认而非崩溃。
+    try:
+        max_chars = int(max_chars)
+    except (TypeError, ValueError, OverflowError):
+        max_chars = 4000
+    if max_chars < 0:
+        max_chars = 0
+
     sections = [section for section in sections if section.text.strip()]
     combined = "\n\n".join(section.text for section in sections).strip()
     if not combined:
