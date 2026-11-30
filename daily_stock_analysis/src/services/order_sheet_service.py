@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import math
 import json
 import logging
 import uuid
@@ -156,6 +157,24 @@ def generate_order_sheet(
         reasons: 账户决策引擎注入的按标的态度理由（卖出单 reason 覆盖）
         hold_reasons: 按标的持有理由覆盖（无报价等场景）
     """
+
+    # 2026-11-30 修：target_positions / current_positions / abandon_pct 原先直接
+    # 参与计算。实测 nan/inf 都会让 int() 抛 ValueError（nan 无法转整数），
+    # abandon_pct=nan 更隐蔽——放弃价变成 nan，比较恒为假，等于永不放弃，
+    # 订单照常生成。持仓数量与放弃比例必须是有限非负数。
+    for _label, _mapping in (
+        ("current_positions", current_positions),
+        ("target_positions", target_positions),
+    ):
+        for _sym, _qty in (_mapping or {}).items():
+            if not math.isfinite(float(_qty)):
+                raise ValueError(
+                    f"{_label}[{_sym!r}] must be finite, got {_qty!r}"
+                )
+    if not math.isfinite(float(abandon_pct)) or abandon_pct < 0:
+        raise ValueError(
+            f"abandon_pct must be a finite non-negative number, got {abandon_pct!r}"
+        )
     sheet_id = sheet_id or f"{trade_date.isoformat()}_{uuid.uuid4().hex[:8]}"
     reasons = reasons or {}
     hold_reasons = hold_reasons or {}
@@ -222,6 +241,16 @@ def generate_order_sheet(
     # 第二遍：买入——贪心顺序分配（价格升序优先买满，预算耗尽的进 holds）。
     # 不用等比缩：逐标的取整手会让等比份额向上溢出预算。
     if pending_buys:
+        # 2026-11-30 修：max(nan, 0.0) 在 Python 里返回 nan（nan > 0.0 为 False，
+        # max 保留首个参数），于是 budget 仍是 nan，下面 int(budget/price/lot)
+        # 抛 ValueError: cannot convert float NaN to integer。
+        # available_cash 来自账户快照，上游一旦算出 nan，整张操作单就生成失败。
+        # 非有限现金按 0 处理：宁可判「买不起」也不让整张单崩掉。
+        if not math.isfinite(float(available_cash)):
+            logger.warning(
+                "[OrderSheet] available_cash 非有限值 %r，按 0 处理", available_cash
+            )
+            available_cash = 0.0
         budget = max(available_cash, 0.0)
         for symbol, current, target, diff, price, lot in sorted(
                 pending_buys, key=lambda x: x[4]):  # 价格升序
