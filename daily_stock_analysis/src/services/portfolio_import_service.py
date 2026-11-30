@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import hashlib
 import io
 import logging
@@ -396,9 +397,16 @@ class PortfolioImportService:
         if not text or text.lower() == "nan":
             return None
         try:
-            return float(text)
+            number = float(text)
         except ValueError:
             return None
+        # 2026-11-30 修：原先只挡了字符串 "nan"，float("inf") / "Infinity" /
+        # "-inf" / "1e999" 都会成功返回 inf。实测这五种输入全部放行，而
+        # quantity=inf 能通过下面 `quantity <= 0` 的检查（inf <= 0 为 False），
+        # 直接污染持仓与成本计算。CSV 是外部输入，非有限值必须拒绝。
+        if not math.isfinite(number):
+            return None
+        return number
 
     @staticmethod
     def _parse_date(value: Any) -> Optional[date]:
