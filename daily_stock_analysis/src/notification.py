@@ -82,18 +82,22 @@ def _safe_float(value: Any) -> Optional[float]:
         return None
     if isinstance(value, (int, float)):
         try:
-            return float(value)
+            number = float(value)
         except (TypeError, ValueError):
             return None
+        # 2026-11-30 修：无 isfinite，inf/nan 直接返回。
+        return number if math.isfinite(number) else None
     text = str(value).strip().replace(",", "")
     if text.endswith("%"):
         text = text[:-1].strip()
     if not text:
         return None
     try:
-        return float(text)
-    except (TypeError, ValueError):
+        number = float(text)
+    except (TypeError, ValueError, OverflowError):
         return None
+    # 2026-11-30 修：字符串分支同样要判有限性。
+    return number if math.isfinite(number) else None
 
 
 def _format_strategy_skill_items(items: Any, report_language: str = "zh") -> str:

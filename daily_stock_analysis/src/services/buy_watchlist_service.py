@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import math
 import logging
 from dataclasses import dataclass, field
 from datetime import date
@@ -76,7 +77,8 @@ class BuyCandidate:
 def _to_float(value: Any) -> Optional[float]:
     try:
         f = float(value)
-        return f if f == f else None   # NaN 检查（NaN != NaN）
+        # 2026-11-30 修：f == f 只挡 nan（inf == inf 为 True）。
+        return f if math.isfinite(f) else None
     except (TypeError, ValueError):
         return None
 

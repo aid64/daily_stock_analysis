@@ -88,10 +88,13 @@ def _safe_float(value: Any) -> Optional[float]:
                 return None
             if text.endswith("%"):
                 text = text[:-1].strip()
-            return float(text)
-        return float(value)
-    except (TypeError, ValueError):
+            number = float(text)
+        else:
+            number = float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    # 2026-11-30 修：无 isfinite，inf/nan 直接返回。
+    return number if math.isfinite(number) else None
 
 
 def _safe_int(value: Any) -> Optional[int]:
