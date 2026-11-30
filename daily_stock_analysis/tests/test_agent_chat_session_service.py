@@ -101,6 +101,13 @@ def test_all_invalid_nonempty_selection_uses_implicit_default_without_state() ->
 
 
 def test_session_detail_preserves_missing_persisted_state() -> None:
+    # 2026-11-30 修：DatabaseManager 是单例（__new__ 返回 cls._instance，
+    # __init__ 有 _initialized 守卫），所以 `DatabaseManager(db_url="sqlite://
+    # /:memory:")` 在批量环境下返回的是前面测试已经建好的实例，而不是全新的
+    # 内存库——legacy-session 里可能已有别的测试写入的数据，断言随之失败。
+    # 单独跑 / 整文件跑都能过（1 passed / 4 passed），只有全量套件里失败。
+    # 这里先重置单例，拿到真正干净的库。
+    DatabaseManager.reset_instance()
     db = DatabaseManager(db_url="sqlite:///:memory:")
     service = AgentChatSessionService(db)
     db.save_conversation_message("legacy-session", "user", "legacy question")
