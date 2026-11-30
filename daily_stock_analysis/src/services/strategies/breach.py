@@ -8,6 +8,7 @@ BreachThresholds 可注入扰动。
 """
 from __future__ import annotations
 
+import math
 import logging
 from dataclasses import asdict, dataclass
 from datetime import date
@@ -71,10 +72,12 @@ def _load_daily_bars(symbol: str, days: int = 90) -> List[Tuple[str, float, floa
         for row in rows or []:
             try:
                 close = float(row.close)
-                if close <= 0:
+                if not math.isfinite(close) or close <= 0:
                     continue
-                bars.append((str(row.date), close,
-                             float(getattr(row, "volume", 0) or 0)))
+                volume = float(getattr(row, "volume", 0) or 0)
+                if not math.isfinite(volume):
+                    volume = 0.0
+                bars.append((str(row.date), close, volume))
             except (TypeError, ValueError):
                 continue
         return bars
@@ -104,9 +107,15 @@ def diagnose_breach(
         无有效数据或未破位时返回 None（调用方按原始规则处理）。
     """
     th = thresholds or _DEFAULT_BREACH_THRESHOLDS
-    if not stop_levels or price <= 0:
+    # 2026-11-30 修：price=inf 通过 `price <= 0`，depth_pct 变成 -inf；
+    # price=nan 变成 nan；stop_levels 含 inf 时 (inf-price)/inf 也是 nan。
+    # 这些值会进入诊断结果。非有限输入视为「无有效数据」，与既有语义一致。
+    if not stop_levels or not math.isfinite(price) or price <= 0:
         return None
-    deepest = min(stop_levels)
+    finite_stops = [s for s in stop_levels if math.isfinite(s)]
+    if not finite_stops:
+        return None
+    deepest = min(finite_stops)
 
     bars = _load_daily_bars(symbol) if bars is None else bars
     if not bars:
