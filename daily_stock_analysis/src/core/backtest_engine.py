@@ -189,7 +189,16 @@ class BacktestEngine:
                 "eval_status": "error",
             }
 
-        eval_days = int(config.eval_window_days)
+        # 2026-11-30 修：原先直接 int(config.eval_window_days)。eval_window_days
+        # 来自配置，nan 会抛 ValueError: cannot convert float NaN to integer，
+        # inf 会抛 OverflowError: cannot convert float infinity to integer——
+        # 两条都指向 Python 内部，看不出是哪个配置项有问题。
+        try:
+            eval_days = int(config.eval_window_days)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(
+                f"eval_window_days must be a positive integer, got {config.eval_window_days!r}"
+            ) from None
         if eval_days <= 0:
             raise ValueError("eval_window_days must be positive")
 
@@ -299,7 +308,16 @@ class BacktestEngine:
                 "unable_reason": "invalid_anchor_price",
             }
 
-        eval_days = int(config.eval_window_days)
+        # 2026-11-30 修：原先直接 int(config.eval_window_days)。eval_window_days
+        # 来自配置，nan 会抛 ValueError: cannot convert float NaN to integer，
+        # inf 会抛 OverflowError: cannot convert float infinity to integer——
+        # 两条都指向 Python 内部，看不出是哪个配置项有问题。
+        try:
+            eval_days = int(config.eval_window_days)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(
+                f"eval_window_days must be a positive integer, got {config.eval_window_days!r}"
+            ) from None
         if eval_days <= 0:
             raise ValueError("eval_window_days must be positive")
 
