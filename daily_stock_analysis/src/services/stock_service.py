@@ -9,6 +9,7 @@
 2. 提供实时行情和历史数据接口
 """
 
+import math
 import logging
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List
@@ -16,6 +17,24 @@ from typing import Optional, Dict, Any, List
 from src.repositories.stock_repo import StockRepository
 
 logger = logging.getLogger(__name__)
+
+
+def _finite_or_zero(value: Any) -> float:
+    """非有限/不可解析按 0（OHLC 用：缺失时保持数值形态）。"""
+    number = _finite_or_none(value)
+    return number if number is not None else 0.0
+
+
+def _finite_or_none(value: Any) -> Optional[float]:
+    """非有限/不可解析返回 None；真实的 0 保留为 0.0。"""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
 
 
 class StockService:
@@ -135,15 +154,19 @@ class StockService:
                 else:
                     date_str = str(date_val)
                 
+                # 2026-11-30 修两处：
+                # 1) 裸 float() 会把 inf/nan 直接放进 API 响应；
+                # 2) `if row.get("volume")` 让真实的 0 成交（停牌/无成交）
+                #    被当成缺失返回 None——0 和「没有数据」是两回事。
                 data.append({
                     "date": date_str,
-                    "open": float(row.get("open", 0)),
-                    "high": float(row.get("high", 0)),
-                    "low": float(row.get("low", 0)),
-                    "close": float(row.get("close", 0)),
-                    "volume": float(row.get("volume", 0)) if row.get("volume") else None,
-                    "amount": float(row.get("amount", 0)) if row.get("amount") else None,
-                    "change_percent": float(row.get("pct_chg", 0)) if row.get("pct_chg") else None,
+                    "open": _finite_or_zero(row.get("open")),
+                    "high": _finite_or_zero(row.get("high")),
+                    "low": _finite_or_zero(row.get("low")),
+                    "close": _finite_or_zero(row.get("close")),
+                    "volume": _finite_or_none(row.get("volume")),
+                    "amount": _finite_or_none(row.get("amount")),
+                    "change_percent": _finite_or_none(row.get("pct_chg")),
                 })
             
             return {

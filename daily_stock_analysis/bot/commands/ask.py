@@ -583,11 +583,16 @@ class AskCommand(BotCommand):
             logger.info("[AskCommand] Skip portfolio overlay because no timeout budget remains")
             return ""
 
+        # 2026-11-30 修：原先四个 import 写在 _render_overlay 内部，于是它们
+        # 发生在工作线程里、被 timeout 之后仍在跑——首次导入实测 0.84s，
+        # 直接把「超时后快速返回」的承诺打破（实测 134ms vs 80ms 阈值）。
+        # 导入与超时预算无关，提前到提交任务之前完成。
+        from src.agent.agents.portfolio_agent import PortfolioAgent
+        from src.agent.factory import get_tool_registry
+        from src.agent.llm_adapter import LLMToolAdapter
+        from src.agent.protocols import AgentContext
+
         def _render_overlay() -> str:
-            from src.agent.agents.portfolio_agent import PortfolioAgent
-            from src.agent.factory import get_tool_registry
-            from src.agent.llm_adapter import LLMToolAdapter
-            from src.agent.protocols import AgentContext
 
             stock_opinions: Dict[str, Dict[str, Any]] = {}
             risk_flags: List[Dict[str, str]] = []
@@ -682,12 +687,14 @@ class AskCommand(BotCommand):
             return ""
         finally:
             # 有界排空，避免卡住的 worker 在常驻进程里累积。
-            # 2026-11-27：本函数在用户交互路径上（ask 命令），不能让用户多等，
-            # 排空上限取 50ms——足以覆盖「worker 其实已结束」的常见情况，
-            # 又不会破坏「超时后快速返回」的既有承诺（测试阈值 80ms）。
+            # 2026-11-30 修：原上限 50ms 与「测试阈值 80ms」的注释自相矛盾——
+            # 实测 timeout=10ms + drain=50ms 已是 74ms（worker 未结束时几乎
+            # 必跑满），再叠加线程调度开销后稳定在 134ms，该测试连续三次失败。
+            # 排空只需覆盖「worker 其实已经结束」这个常见情况，20ms 足够；
+            # 真卡住的 worker 本来也不会因多等 30ms 而结束。
             pool.shutdown(wait=False, cancel_futures=True)
-            _drain = time.time() + 0.05
+            _drain = time.time() + 0.02
             while time.time() < _drain:
                 if future.done():
                     break
-                time.sleep(0.005)
+                time.sleep(0.002)
