@@ -93,15 +93,24 @@ def normalize_indicator_parameters(alert_type: str, parameters: Dict[str, Any]) 
 
 def compute_required_bars(alert_type: str, params: Dict[str, Any]) -> int:
     if alert_type == "ma_price_cross":
-        return int(params["window"]) + 1
+        return _positive_int_param(params, "window", 20) + 1
     if alert_type == "rsi_threshold":
-        return int(params["period"]) + 1
+        return _positive_int_param(params, "period", 14) + 1
     if alert_type == "macd_cross":
-        return int(params["slow_period"]) + int(params["signal_period"]) + 1
+        return (
+            _positive_int_param(params, "slow_period", 26)
+            + _positive_int_param(params, "signal_period", 9)
+            + 1
+        )
     if alert_type == "kdj_cross":
-        return int(params["period"]) + int(params["k_period"]) + int(params["d_period"]) + 1
+        return (
+            _positive_int_param(params, "period", 9)
+            + _positive_int_param(params, "k_period", 3)
+            + _positive_int_param(params, "d_period", 3)
+            + 1
+        )
     if alert_type == "cci_threshold":
-        return int(params["period"]) + 1
+        return _positive_int_param(params, "period", 20) + 1
     raise ValueError(f"unsupported technical alert_type: {alert_type}")
 
 
@@ -112,7 +121,7 @@ def compute_requested_days(alert_type: str, params: Dict[str, Any]) -> int:
 
 def threshold_for_indicator(alert_type: str, params: Dict[str, Any]) -> Optional[float]:
     if alert_type in {"rsi_threshold", "cci_threshold"}:
-        return float(params["threshold"])
+        return _finite_float_param(params, "threshold", 70.0)
     if alert_type in {"macd_cross", "kdj_cross"}:
         return 0.0
     return None
@@ -214,8 +223,8 @@ def normalize_ohlcv(
 
 
 def _evaluate_ma(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) -> IndicatorEvaluation:
-    window = int(params["window"])
-    direction = str(params["direction"])
+    window = _positive_int_param(params, "window", 20)
+    direction = str(params.get("direction") or "golden_cross")
     series = df["close"].rolling(window=window).mean()
     latest = _latest_timestamp(df)
     prev_close, curr_close = float(df["close"].iloc[-2]), float(df["close"].iloc[-1])
@@ -241,9 +250,9 @@ def _evaluate_ma(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) -> I
 
 
 def _evaluate_rsi(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) -> IndicatorEvaluation:
-    period = int(params["period"])
-    threshold = float(params["threshold"])
-    direction = str(params["direction"])
+    period = _positive_int_param(params, "period", 14)
+    threshold = _finite_float_param(params, "threshold", 70.0)
+    direction = str(params.get("direction") or "above")
     rsi = _calculate_rsi(df["close"], period)
     latest = _latest_timestamp(df)
     prev_value, curr_value = float(rsi.iloc[-2]), float(rsi.iloc[-1])
@@ -266,10 +275,10 @@ def _evaluate_rsi(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) -> 
 
 
 def _evaluate_macd(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) -> IndicatorEvaluation:
-    fast_period = int(params["fast_period"])
-    slow_period = int(params["slow_period"])
-    signal_period = int(params["signal_period"])
-    direction = str(params["direction"])
+    fast_period = _positive_int_param(params, "fast_period", 12)
+    slow_period = _positive_int_param(params, "slow_period", 26)
+    signal_period = _positive_int_param(params, "signal_period", 9)
+    direction = str(params.get("direction") or "golden_cross")
     ema_fast = df["close"].ewm(span=fast_period, adjust=False).mean()
     ema_slow = df["close"].ewm(span=slow_period, adjust=False).mean()
     dif = ema_fast - ema_slow
@@ -295,11 +304,39 @@ def _evaluate_macd(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) ->
     )
 
 
+def _positive_int_param(params: Dict[str, Any], key: str, default: int) -> int:
+    """Read a strictly positive integer parameter, falling back to ``default``.
+
+    2026-11-30 修：KDJ 原先直接 int(params["k_period"]) 等。params 来自告警规则
+    配置，用户可编辑，实测一条写错的规则就能让整个指标评估崩掉：
+      k_period=0     -> ZeroDivisionError (1 / k_period)
+      period=-5      -> ValueError: window must be an integer 0 or greater
+      缺 k_period    -> KeyError
+      period="abc"   -> ValueError
+      period=inf     -> OverflowError
+    指标评估不该因为配置笔误而抛异常——它应该照常给出结果或标记不可用。
+    """
+    try:
+        value = int(params.get(key, default))
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return value if value > 0 else default
+
+
+def _finite_float_param(params: Dict[str, Any], key: str, default: float) -> float:
+    """Read a finite float parameter, falling back to ``default``."""
+    try:
+        value = float(params.get(key, default))
+    except (TypeError, ValueError):
+        return default
+    return value if isfinite(value) else default
+
+
 def _evaluate_kdj(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) -> IndicatorEvaluation:
-    period = int(params["period"])
-    k_period = int(params["k_period"])
-    d_period = int(params["d_period"])
-    direction = str(params["direction"])
+    period = _positive_int_param(params, "period", 9)
+    k_period = _positive_int_param(params, "k_period", 3)
+    d_period = _positive_int_param(params, "d_period", 3)
+    direction = str(params.get("direction") or "golden_cross")
     lowest_low = df["low"].rolling(window=period).min()
     highest_high = df["high"].rolling(window=period).max()
     denominator = highest_high - lowest_low
@@ -328,9 +365,9 @@ def _evaluate_kdj(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) -> 
 
 
 def _evaluate_cci(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) -> IndicatorEvaluation:
-    period = int(params["period"])
-    threshold = float(params["threshold"])
-    direction = str(params["direction"])
+    period = _positive_int_param(params, "period", 20)
+    threshold = _finite_float_param(params, "threshold", 100.0)
+    direction = str(params.get("direction") or "above")
     typical_price = (df["high"] + df["low"] + df["close"]) / 3
     tp_ma = typical_price.rolling(window=period).mean()
     mean_deviation = typical_price.rolling(window=period).apply(
