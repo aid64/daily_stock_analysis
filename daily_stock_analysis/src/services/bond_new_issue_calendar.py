@@ -374,7 +374,12 @@ class BondNewIssueCalendarService:
         from datetime import timedelta
 
         today = self.now_provider()
-        span = max(1, min(int(days), 7))
+        # 2026-11-30 修：int(days) 在下面那个 try 之外，days=inf 时
+        # 抛 OverflowError 让整个汇总崩溃；nan 抛 ValueError。
+        try:
+            span = max(1, min(int(days), 7))
+        except (TypeError, ValueError, OverflowError):
+            span = 1
         try:
             records = self._fetch_calendar()
         except Exception as exc:  # noqa: BLE001 - 查询失败返回空（调用方降级）

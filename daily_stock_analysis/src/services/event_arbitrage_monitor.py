@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import math
 import hashlib
 import json
 import logging
@@ -218,7 +219,9 @@ class EventArbitrageMonitorService:
             if len(pair) == 0:
                 return None
             value = float(pair["value"].iloc[0])
-            return value if value > 0 else None
+            # 2026-11-30 修：inf 通过 value > 0 后被当成现价返回，
+            # 随后进入溢价/套利计算。
+            return value if math.isfinite(value) and value > 0 else None
         except Exception as exc:  # noqa: BLE001 - 现价获取失败不应影响推送
             logger.debug("[EventArbitrageMonitor] %s 现价获取失败: %s", code, exc)
             return None
