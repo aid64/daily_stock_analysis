@@ -243,6 +243,14 @@ class PaperAccount:
                 if day_text < state['last_day']:
                     raise ValueError('Cannot move paper account backwards')
                 if day_text == state['last_day']:
+                    # 2026-11-30 修：原先直接 state['events'][-1]。last_day 有值但
+                    # events 为空（手工编辑或半写坏的账本）时抛 IndexError: list index
+                    # out of range，看不出是账本损坏。改为显式判定。
+                    if not state['events']:
+                        raise ValueError(
+                            'Paper account records last_day but no settled events; '
+                            'the ledger is inconsistent'
+                        )
                     if state['events'][-1]['input_hash'] != payload_hash:
                         raise ValueError('Changed data for a settled session; create a separate run')
                     return state
