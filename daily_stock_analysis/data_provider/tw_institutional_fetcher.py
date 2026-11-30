@@ -25,6 +25,7 @@ Units are **shares (股)**, not lots (張). Buy/sell-net signs are preserved
 
 from __future__ import annotations
 
+import math
 import logging
 import threading
 import time
@@ -80,10 +81,12 @@ def _to_int(value: Any) -> Optional[int]:
         return None
     try:
         return int(text)
-    except ValueError:
+    except (ValueError, OverflowError):
         try:
             return int(float(text))
-        except ValueError:
+        # 2026-11-30 修：float("inf") 不抛，int(inf) 抛 OverflowError——
+        # 原先只写了 ValueError，实测 "inf" / "1e999" 会让本函数崩溃。
+        except (ValueError, OverflowError):
             return None
 
 

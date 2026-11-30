@@ -27,6 +27,7 @@ A 股资金面数据源（直接对接 EastMoney push API，无需 token）。
 
 from __future__ import annotations
 
+import math
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -89,9 +90,8 @@ def _safe_float(value: Any) -> Optional[float]:
         return None
     try:
         result = float(value)
-        if result != result:  # NaN check
-            return None
-        return result
+        # 2026-11-30 修：result != result 只挡 nan（inf != inf 为 False）。
+        return result if math.isfinite(result) else None
     except (TypeError, ValueError):
         return None
 

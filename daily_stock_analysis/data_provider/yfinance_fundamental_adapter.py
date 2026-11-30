@@ -27,6 +27,7 @@ mark the block as ``partial`` when only some fields are populated.
 """
 from __future__ import annotations
 
+import math
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -57,9 +58,8 @@ def _safe_float(value: Any) -> Optional[float]:
         result = float(value)
     except (TypeError, ValueError):
         return None
-    if result != result:  # NaN guard
-        return None
-    return result
+    # 2026-11-30 修：result != result 只挡 nan（inf != inf 为 False）。
+    return result if math.isfinite(result) else None
 
 
 def _ratio_to_pct(value: Any) -> Optional[float]:

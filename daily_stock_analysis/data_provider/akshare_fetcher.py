@@ -25,6 +25,7 @@ Daily Stock Analysis — AkShare 数据源 (优先级 1)
 - ETF / 港股 / 美股代码识别与路由
 """
 
+import math
 import logging
 import multiprocessing
 import os
@@ -2572,9 +2573,11 @@ class AkshareFetcher(BaseFetcher):
         try:
             if pd.isna(value):
                 return None
-            return float(value)
-        except (TypeError, ValueError):
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
             return None
+        # 2026-11-30 修：pd.isna 只挡 nan，inf 会一路通过。
+        return number if math.isfinite(number) else None
 
     @staticmethod
     def _safe_int(value: Any) -> int:

@@ -8,6 +8,7 @@ endpoint candidates. It should never raise to caller; partial data is allowed.
 
 from __future__ import annotations
 
+import math
 import logging
 import re
 from datetime import datetime, timedelta
@@ -50,9 +51,11 @@ def _safe_float(value: Any) -> Optional[float]:
         return None
     if isinstance(value, (int, float)):
         try:
-            return float(value)
+            number = float(value)
         except (TypeError, ValueError):
             return None
+        # 2026-11-30 修：无 isfinite，inf/nan 直接返回。
+        return number if math.isfinite(number) else None
     s = str(value).strip().replace(",", "").replace("%", "")
     if not s:
         return None
