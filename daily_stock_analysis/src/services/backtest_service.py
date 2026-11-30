@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import json
 import logging
 from datetime import date, datetime, timedelta
@@ -71,9 +72,25 @@ class BacktestService:
             raise ValueError("eval_window_days must be a positive integer")
         if min_age_days is None:
             min_age_days = getattr(config, "backtest_min_age_days", 14)
+        # 2026-11-30 修：eval_window_days 有完整校验，min_age_days 没有——
+        # 同一函数内两种标准。实测 inf 抛 OverflowError、nan 抛 ValueError，
+        # 都发生在第 87 行的 int() 上。
+        if (
+            isinstance(min_age_days, bool)
+            or not isinstance(min_age_days, int)
+            or min_age_days < 0
+        ):
+            raise ValueError("min_age_days must be a non-negative integer")
 
         engine_version = getattr(config, "backtest_engine_version", "v1")
-        neutral_band_pct = float(getattr(config, "backtest_neutral_band_pct", 2.0))
+        # 2026-11-30 修：float(inf) 不抛，但会让中性区间变成无穷——所有信号
+        # 都被判为「落在中性带内」，回测结果全是中性。非有限值回退默认 2.0。
+        try:
+            neutral_band_pct = float(getattr(config, "backtest_neutral_band_pct", 2.0))
+        except (TypeError, ValueError, OverflowError):
+            neutral_band_pct = 2.0
+        if not math.isfinite(neutral_band_pct) or neutral_band_pct < 0:
+            neutral_band_pct = 2.0
 
         eval_config = EvaluationConfig(
             eval_window_days=int(eval_window_days),
@@ -81,6 +98,9 @@ class BacktestService:
             engine_version=str(engine_version),
         )
 
+        # 2026-11-30 修：limit 是调用方参数，inf 时 int() 抛 OverflowError。
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
         limit_int = int(limit)
         candidates = self._get_run_candidates(
             code=query_code,
