@@ -108,9 +108,26 @@ def _exclusive(path: Path):
         # A crashed run left this behind; reclaim it and retry once.
         lock.unlink(missing_ok=True)
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    # 2026-11-30 修：原先 os.write 与 os.close 之间没有保护。os.write 抛异常
+    # （磁盘满、文件被占用——实测 Windows 上会抛 WinError 32）时 fd 永不关闭，
+    # 探测脚本确认异常后 fd 仍处于打开状态。常驻进程反复失败会耗尽描述符。
+    # 这里用 try/finally 保证 fd 一定释放，且 close 自身失败不影响 yield。
     try:
         os.write(fd, ("pid=" + str(os.getpid()) + "\n").encode("utf-8"))
+    except BaseException:
+        # 写入失败时 fd 与 lock 文件都必须清掉，否则下次 O_EXCL 直接
+        # FileExistsError，只能等 30 分钟 TTL 兜底。
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        lock.unlink(missing_ok=True)
+        raise
+    try:
         os.close(fd)
+    except OSError:
+        pass
+    try:
         yield
     finally:
         lock.unlink(missing_ok=True)
