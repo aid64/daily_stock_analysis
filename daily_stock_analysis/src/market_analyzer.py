@@ -10,6 +10,7 @@
 3. 使用大模型生成每日大盘复盘报告
 """
 
+import math
 import logging
 import re
 import time
@@ -1304,7 +1305,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         participation = overview.up_count + overview.down_count
         up_ratio = overview.up_count / participation if participation else None
         reasons: List[str] = []
-        if up_ratio is not None:
+        if up_ratio is not None and math.isfinite(up_ratio):
             if up_ratio >= 0.6:
                 reasons.append(f"上涨家数占比 {up_ratio:.0%}，赚钱效应扩散")
             elif up_ratio <= 0.4:
@@ -1327,7 +1328,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         participation = overview.up_count + overview.down_count
         up_ratio = overview.up_count / participation if participation else None
         reasons: List[str] = []
-        if up_ratio is not None:
+        if up_ratio is not None and math.isfinite(up_ratio):
             if up_ratio >= 0.6:
                 reasons.append(f"advancers ratio {up_ratio:.0%}, breadth is expanding")
             elif up_ratio <= 0.4:
@@ -1458,7 +1459,10 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
     @staticmethod
     def _compact_news_text(value: str, *, limit: int) -> str:
         text = " ".join(str(value or "").split())
-        if limit <= 0 or len(text) <= limit:
+        # 2026-11-30 修：limit=nan 时 nan <= 0 为 False，会走到
+        # text[: max(0, nan - 3)] 再切片，实测返回 "..."——整段新闻被压成一个
+        # 省略号。非有限值按「不截断」处理。
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0 or len(text) <= limit:
             return text
         return text[: max(0, limit - 3)].rstrip() + "..."
 
@@ -1506,12 +1510,38 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
 
     def _build_market_light_scores(self, overview: MarketOverview) -> Dict[str, Any]:
         """Build the canonical Market Light scores used by reports and alerts."""
+        # 2026-11-30 修：up_count/down_count 为 inf 时 participation 也是 inf，
+        # up/participants = nan，随后 int(nan) 抛 ValueError: cannot convert
+        # float NaN to integer。广度数据来自数据源，非有限值按缺失处理。
+        def _finite_count(value):
+            """Return an int count, or None when the value is not usable."""
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                return None
+            if not math.isfinite(number):
+                return None
+            return int(number)
 
-        participants = overview.up_count + overview.down_count
+        # None 表示该维度数据不可用：归零会把「缺数据」误报成「上涨家数 0」，
+        # 让评分从「震荡」掉到「偏弱」，与事实不符。
+        up_count = _finite_count(getattr(overview, "up_count", 0))
+        down_count = _finite_count(getattr(overview, "down_count", 0))
+        limit_up_count = _finite_count(getattr(overview, "limit_up_count", 0))
+        limit_down_count = _finite_count(getattr(overview, "limit_down_count", 0))
+        _breadth_usable = up_count is not None and down_count is not None
+        _limit_usable = limit_up_count is not None and limit_down_count is not None
+        up_count = up_count or 0
+        down_count = down_count or 0
+        limit_up_count = limit_up_count or 0
+        limit_down_count = limit_down_count or 0
+
+
+        participants = (up_count + down_count) if _breadth_usable else 0
         breadth_available = bool(self.profile.has_market_stats and participants > 0)
         breadth_score = 50
         if breadth_available:
-            breadth_score = int(overview.up_count / participants * 100)
+            breadth_score = int(up_count / participants * 100)
 
         index_changes = [idx.change_pct for idx in overview.indices if idx.change_pct is not None]
         index_available = bool(overview.indices and index_changes)
@@ -1520,11 +1550,11 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             avg_change = sum(index_changes) / len(index_changes)
             index_score = int(max(0, min(100, 50 + avg_change * 12)))
 
-        limit_total = overview.limit_up_count + overview.limit_down_count
+        limit_total = (limit_up_count + limit_down_count) if _limit_usable else 0
         limit_available = bool(self.profile.has_market_stats and limit_total > 0)
         limit_score = 50
         if limit_available:
-            limit_score = int(overview.limit_up_count / limit_total * 100)
+            limit_score = int(limit_up_count / limit_total * 100)
 
         dimensions = {
             "breadth": {"score": breadth_score, "available": breadth_available},
