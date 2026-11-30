@@ -1622,7 +1622,13 @@ class DataFetcherManager:
         except (TypeError, ValueError):
             budget = 0.0
         # 100ms bucket to balance cache reuse and scenario isolation.
-        budget_bucket = int(round(budget * 10))
+        # 2026-11-30 修：budget 来自 fundamental_stage_timeout_seconds，配置为
+        # inf 时 round(inf) 仍是 inf，int(inf) 抛 OverflowError。这个函数在
+        # 缓存键计算路径上，任何一次调用都会崩。非有限预算归入 0 桶。
+        try:
+            budget_bucket = int(round(budget * 10))
+        except (TypeError, ValueError, OverflowError):
+            budget_bucket = 0
         return f"{normalized_code}|budget={budget_bucket}"
 
     def _prune_fundamental_cache(self, ttl_seconds: int, max_entries: int) -> None:
@@ -3960,8 +3966,18 @@ class DataFetcherManager:
         fetch_timeout = float(config.fundamental_fetch_timeout_seconds)
         fetch_timeout = max(0.0, fetch_timeout)
 
-        cache_ttl = int(config.fundamental_cache_ttl_seconds)
-        cache_max_entries = max(0, int(getattr(config, "fundamental_cache_max_entries", 256)))
+        # 2026-11-30 修：int(inf) 抛 OverflowError、int(nan) 抛 ValueError，
+        # 而这里不在 try 内——基本面上下文构建直接崩溃（实测 CN/离岸两条路径
+        # 都一样）。TTL 非法按 0 处理：等于不读缓存，功能降级但不中断。
+        try:
+            cache_ttl = int(config.fundamental_cache_ttl_seconds)
+        except (TypeError, ValueError, OverflowError):
+            cache_ttl = 0
+        try:
+            cache_max_entries = max(0, int(getattr(
+                config, "fundamental_cache_max_entries", 256)))
+        except (TypeError, ValueError, OverflowError):
+            cache_max_entries = 256
         cache_key = self._get_fundamental_cache_key(stock_code, stage_timeout)
         if cache_ttl > 0:
             self._prune_fundamental_cache(cache_ttl, cache_max_entries)
@@ -4314,8 +4330,18 @@ class DataFetcherManager:
         fetch_timeout = float(config.fundamental_fetch_timeout_seconds)
         fetch_timeout = max(0.0, fetch_timeout)
 
-        cache_ttl = int(config.fundamental_cache_ttl_seconds)
-        cache_max_entries = max(0, int(getattr(config, "fundamental_cache_max_entries", 256)))
+        # 2026-11-30 修：int(inf) 抛 OverflowError、int(nan) 抛 ValueError，
+        # 而这里不在 try 内——基本面上下文构建直接崩溃（实测 CN/离岸两条路径
+        # 都一样）。TTL 非法按 0 处理：等于不读缓存，功能降级但不中断。
+        try:
+            cache_ttl = int(config.fundamental_cache_ttl_seconds)
+        except (TypeError, ValueError, OverflowError):
+            cache_ttl = 0
+        try:
+            cache_max_entries = max(0, int(getattr(
+                config, "fundamental_cache_max_entries", 256)))
+        except (TypeError, ValueError, OverflowError):
+            cache_max_entries = 256
         cache_key = self._get_fundamental_cache_key(stock_code, stage_timeout)
         if cache_ttl > 0:
             self._prune_fundamental_cache(cache_ttl, cache_max_entries)
