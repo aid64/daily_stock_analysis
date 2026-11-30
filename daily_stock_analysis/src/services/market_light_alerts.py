@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import json
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -337,7 +338,9 @@ def _market_result(
 
 def _threshold(rule: MarketLightAlert) -> Optional[float]:
     if rule.alert_type == "market_light_score_drop":
-        return float(rule.parameters.get("min_drop", 0) or 0)
+        # 2026-11-30 修：这里绕过了 _positive_float，直接 float()——
+        # 已存的旧规则（历史数据里可能是 nan/inf）仍会走到这条路径。
+        return _positive_float(rule.parameters.get("min_drop"), "min_drop")
     return None
 
 
@@ -357,8 +360,13 @@ def _missing_dimensions(snapshot: MarketLightSnapshot) -> list[str]:
 def _positive_float(value: Any, field_name: str) -> float:
     try:
         number = float(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"invalid {field_name}: {value}") from exc
+    # 2026-11-30 修：nan <= 0 为 False，原先 nan/inf 都能通过校验。
+    # min_drop=nan 会让 drop >= nan 恒为 False——规则永不触发且无任何提示，
+    # 与 agent/events.py 的告警规则是同一类问题。
+    if not math.isfinite(number):
+        raise ValueError(f"{field_name} must be a finite number")
     if number <= 0:
         raise ValueError(f"{field_name} must be > 0")
     return number
