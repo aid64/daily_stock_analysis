@@ -122,6 +122,15 @@ def run_data_purge(config: Config) -> Dict[str, int]:
     return stats
 
 
+def _safe_positive_int(value: Any, *, default: int) -> int:
+    """配置里的整数：非有限/不可解析/非正一律回退 default。"""
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return number if number > 0 else default
+
+
 def build_data_purge_background_task(
     config: Config,
     config_provider: Optional[Any] = None,
@@ -137,14 +146,19 @@ def build_data_purge_background_task(
     Returns:
         任务 entry dict（含 task / interval_seconds / run_immediately / name）或 None。
     """
-    interval_seconds = int(getattr(config, "data_purge_interval_seconds", 86400))
+    # 2026-11-30 修：原先直接 int(...)。配置为 inf 抛 OverflowError、nan 抛
+    # ValueError，而这里不在任何 try 内——整个函数崩溃意味着清理任务根本无法
+    # 注册，数据永远不被清理、磁盘持续增长，且只在启动日志里留一条栈。
+    interval_seconds = _safe_positive_int(
+        getattr(config, "data_purge_interval_seconds", 86400), default=86400)
     retention_keys = (
         "llm_usage_retention_days",
         "decision_signal_retention_days",
         "analysis_history_retention_days",
         "report_retention_days",
     )
-    if all(int(getattr(config, key, 0)) <= 0 for key in retention_keys):
+    if all(_safe_positive_int(getattr(config, key, 0), default=0) <= 0
+           for key in retention_keys):
         return None
 
     def _task() -> None:
