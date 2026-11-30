@@ -2444,8 +2444,15 @@ class DataFetcherManager:
         fetched_dt = self._parse_realtime_timestamp(fetched_at) or datetime.now(timezone.utc)
         stale_seconds = max(0, int((fetched_dt - provider_dt).total_seconds()))
         ttl = realtime_cache_ttl if realtime_cache_ttl is not None else 600
+        # 2026-11-30 修：ttl 来自 REALTIME_CACHE_TTL 配置，5 个调用点直接
+        # getattr 传入。实测 inf 抛 OverflowError、nan 抛 ValueError，
+        # 整条实时行情补充路径中断。非有限/不可解析按默认 600 处理。
+        try:
+            ttl_int = int(ttl)
+        except (TypeError, ValueError, OverflowError):
+            ttl_int = 600
         setattr(quote, "stale_seconds", stale_seconds)
-        setattr(quote, "is_stale", stale_seconds > int(ttl))
+        setattr(quote, "is_stale", stale_seconds > ttl_int)
         return quote
     
     def get_realtime_quote(self, stock_code: str, *, log_final_failure: bool = True) -> "Optional[UnifiedRealtimeQuote]":
