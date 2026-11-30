@@ -67,6 +67,23 @@ def get_or_create_default_account(service) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _finite_or_zero(value: Any) -> float:
+    """非有限/不可解析按 0：仓位计算里的「无值」语义。"""
+    number = _finite_or_none(value)
+    return number if number is not None else 0.0
+
+
+def _finite_or_none(value: Any) -> Optional[float]:
+    """非有限/不可解析返回 None。"""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _account_id(account: Dict[str, Any]) -> Optional[int]:
     """create_account/list_accounts 返回 'id'，snapshot 侧用 'account_id'。"""
     value = account.get("account_id", account.get("id"))
@@ -231,7 +248,10 @@ def build_target_position_caps(
             # 净值语义：现金 + Σ(参考价×数量)。实时价可用时 = 真实净值；
             # 离线（last_price=0 → 回退 avg_cost）= 成本估值净值，保证
             # 盘前无实时价也能计算仓位上限。
-            cash = float(account.get("total_cash") or 0)
+            # 2026-11-30 修：cash=inf 会让 equity=inf，随后 sizer 内部
+            # int(inf) 抛 OverflowError，被外层 try 吞掉后整个账户的仓位建议
+            # 全部消失（只剩一条 warning）。非有限现金按 0 处理。
+            cash = _finite_or_zero(account.get("total_cash"))
             equity = cash
             for position in account.get("positions") or []:
                 try:
@@ -240,16 +260,9 @@ def build_target_position_caps(
                     qty = 0.0
                 if qty <= 0:
                     continue
-                ref = position.get("last_price")
-                try:
-                    ref = float(ref) if ref is not None else 0.0
-                except (TypeError, ValueError):
-                    ref = 0.0
+                ref = _finite_or_zero(position.get("last_price"))
                 if ref <= 0:
-                    try:
-                        ref = float(position.get("avg_cost") or 0)
-                    except (TypeError, ValueError):
-                        ref = 0.0
+                    ref = _finite_or_zero(position.get("avg_cost"))
                 equity += ref * qty
             if equity <= 0:
                 continue
@@ -267,24 +280,17 @@ def build_target_position_caps(
                 )
                 if not symbol:
                     continue
-                entry = position.get("last_price")
-                try:
-                    entry = float(entry) if entry is not None else None
-                except (TypeError, ValueError):
-                    entry = None
+                entry = _finite_or_none(position.get("last_price"))
                 price_fallback = False
                 if not entry or entry <= 0:
-                    try:
-                        entry = float(position.get("avg_cost") or 0)
-                    except (TypeError, ValueError):
-                        entry = 0.0
+                    entry = _finite_or_zero(position.get("avg_cost"))
                     price_fallback = entry > 0
                 if entry <= 0:
                     continue
                 stop = stops.get(symbol)
                 candidates.append({
                     "entry_price": entry,
-                    "stop_loss_price": float(stop) if stop is not None else None,
+                    "stop_loss_price": _finite_or_none(stop),
                     "opportunity_tier": tiers.get(symbol),
                 })
                 metas.append((symbol, entry, price_fallback))
