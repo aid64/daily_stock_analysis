@@ -287,7 +287,14 @@ class Executor:
             return TradeAction(_ts(now), "noop", "目标与当前一致，无需调仓")
 
         # 5) 提交订单（先卖后买已保证卖出先入列）
+        # 2026-11-30 修：原先只捕获 BrokerError。Executor 是通用执行器，
+        # AbstractBroker 的子类（将来接实盘）可以抛任意异常；实测自定义 broker
+        # 在第一单抛 ValueError 时异常直接冒泡——后续订单全部没下，账户停在
+        # 「卖出了但没买入」的裸空状态，第 6 步的对账也不会执行。
+        # 改为捕获 Exception：逐单记录失败并继续，保证「能下的都下了」，
+        # 且对账一定跑。失败笔数计入返回消息。
         filled: list[Order] = []
+        failed: list[str] = []
         for o in orders:
             try:
                 self.broker.send_order(o)
@@ -298,13 +305,22 @@ class Executor:
                 )
             except BrokerError as e:
                 self.logger.error("下单失败 %s %s: %s", o.side.value, o.symbol, e)
+                failed.append(f"{o.side.value} {o.symbol}: {e}")
+            except Exception as e:  # noqa: BLE001 - 单笔失败不应中断整轮调仓
+                self.logger.exception(
+                    "下单异常 %s %s: %s", o.side.value, o.symbol, e
+                )
+                failed.append(f"{o.side.value} {o.symbol}: {type(e).__name__}: {e}")
 
         # 6) 对账：拿 alloc 的目标持仓与实际账户比对，差异记 warning
         self.reconcile(expected=dict(alloc.target_quantity))
 
+        summary = f"调仓完成：{len(filled)} 笔委托"
+        if failed:
+            summary += f"，{len(failed)} 笔失败"
         return TradeAction(
             _ts(now), "rebalance",
-            f"调仓完成：{len(filled)} 笔委托",
+            summary,
             orders=filled,
         )
 
