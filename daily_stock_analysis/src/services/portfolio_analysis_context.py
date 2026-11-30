@@ -13,6 +13,7 @@ CLI/定时主链路实例化 StockAnalysisPipeline 时不传——LLM 的"持仓
 
 from __future__ import annotations
 
+import math
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -173,9 +174,15 @@ def list_positions_text(limit: int = 20) -> str:
     for row in rows[:limit]:
         pnl_pct = row.get("unrealized_pnl_pct")
         # unrealized_pnl_pct 已是百分数形式（-26.96 表示 -26.96%）
-        pnl_text = f"{float(pnl_pct):+.2f}%" if isinstance(pnl_pct, (int, float)) else "—"
-        if float(pnl_pct) < -100:  # 价格源异常时的不可能值 → 不展示
+        # 2026-11-30 修：原先只判 `float(pnl_pct) < -100`——这个检查的目的正是
+        # 「价格源异常时不展示」，但 inf 会输出 "+inf%"、nan 会输出 "+nan%"
+        # （nan < -100 为 False）。非有限值同样属于价格源异常。
+        if isinstance(pnl_pct, (int, float)) and not math.isfinite(pnl_pct):
             pnl_text = "（现价不可信）"
+        else:
+            pnl_text = f"{float(pnl_pct):+.2f}%" if isinstance(pnl_pct, (int, float)) else "—"
+            if isinstance(pnl_pct, (int, float)) and float(pnl_pct) < -100:
+                pnl_text = "（现价不可信）"
         lines.append(
             f"  {row.get('symbol')} {row.get('quantity')}股 "
             f"成本 {row.get('avg_cost')} 浮动 {pnl_text}"
