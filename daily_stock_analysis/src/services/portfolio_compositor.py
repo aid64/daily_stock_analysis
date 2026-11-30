@@ -14,6 +14,7 @@ account_decision_service 门面，本模块通过该命名空间调用——既�
 """
 from __future__ import annotations
 
+import math
 import logging
 from dataclasses import dataclass, field
 from datetime import date
@@ -108,6 +109,15 @@ def compose(strategy_outputs: List[StrategyOutput],
     return result
 
 
+def _finite_price(value: Any) -> float:
+    """非有限值按 0 处理（与「无有效报价」语义一致，不产生 inf/nan 传播）。"""
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return number if math.isfinite(number) else 0.0
+
+
 def apply_budget_gate(result: "ComposeResult",
                       *,
                       current_positions: Dict[str, int],
@@ -138,7 +148,7 @@ def apply_budget_gate(result: "ComposeResult",
 
     # 当前已投入市值（用于总敞口余量计算）
     current_exposure = sum(
-        int(q or 0) * float(prices.get(s) or 0)
+        int(q or 0) * _finite_price(prices.get(s))
         for s, q in current_positions.items())
     total_budget = account_equity * max_total_pct / 100.0
     remaining_budget = max(0.0, total_budget - current_exposure)
@@ -151,7 +161,13 @@ def apply_budget_gate(result: "ComposeResult",
         if target <= current:
             continue  # 卖出/减仓/持平——不受预算约束
         price = float(prices.get(symbol) or 0)
-        if price <= 0:
+        # 2026-11-30 修：inf <= 0 为 False，price=inf 会通过检查。随后
+        # buy_value = (target-current)*inf = inf > remaining_budget，进入裁剪，
+        # int(remaining_budget / inf / lot) = 0，目标被压回 current 并从 targets
+        # 删除——实测 targets 从 {600519: 1000} 变成 {}，而 price=0 / price=nan
+        # 都保留目标。同一个「无有效价」的三种写法行为不一致，inf 是唯一
+        # 会把目标清零的那种。
+        if not math.isfinite(price) or price <= 0:
             continue
         lot = lot_size_for(symbol)
         buy_value = (target - current) * price
@@ -212,15 +228,16 @@ def compose_account_decision(
 
     # 1. 拆持仓（股票为主体；转债若有真实持仓也走同一规则引擎）
     positions_raw: List[Dict[str, Any]] = []
-    cash = float(snapshot.get("total_cash") or 0)
+    # 2026-11-30 修：cash / qty / price 都可能是 inf，
+    cash = _finite_price(snapshot.get("total_cash"))
     for account in snapshot.get("accounts") or []:
         for position in account.get("positions") or []:
-            qty = float(position.get("quantity") or 0)
+            qty = _finite_price(position.get("quantity"))
             if qty > 0:
                 positions_raw.append(position)
 
     total_mv = sum(
-        float(p.get("last_price") or 0) * float(p.get("quantity") or 0)
+        _finite_price(p.get("last_price")) * _finite_price(p.get("quantity"))
         for p in positions_raw)
     total_value = total_mv + cash
 
@@ -232,7 +249,7 @@ def compose_account_decision(
     for position in sorted(positions_raw, key=lambda p: str(p.get("symbol"))):
         symbol = str(position.get("symbol"))
         quantity = int(float(position.get("quantity") or 0))
-        price = float(position.get("last_price") or 0)
+        price = _finite_price(position.get("last_price"))
         if price <= 0:
             # 无报价：不能定价的持仓不给指令（与旧操作单"缺 T-1 价"语义一致）
             decisions.append(PositionDecision(
