@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import math
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -102,7 +103,10 @@ def load_price_rules() -> Dict[str, Dict[str, List[float]]]:
                 continue
             symbol = _normalize_symbol(str(entry.get("stock_code") or ""))
             price = float(entry.get("price") or 0)
-            if not symbol or price <= 0:
+            # 2026-11-30 修：inf <= 0 为 False，`or 0` 也挡不住 inf
+            # （float(inf) or 0 返回 inf）。price=inf 会进入止盈/止损列表，
+            # 让该标的的触发价位变成无穷。
+            if not symbol or not math.isfinite(price) or price <= 0:
                 continue
             direction = str(entry.get("direction") or "").lower()
             bucket = rules.setdefault(symbol, {"stop_loss": [], "take_profit": []})
@@ -287,7 +291,9 @@ def _reference_execution_line(candidate: Dict[str, Any], *, cash: float) -> str:
     symbol = str(candidate.get("symbol") or "")
     close = float(candidate.get("close") or 0)
     lot = lot_size_for(symbol)
-    if not symbol or close <= 0 or lot <= 0:
+    # 2026-11-30 修：close=inf 会通过 close <= 0，随后 int(cash / inf / lot)
+    # 得 0，被误判成「现金不足一手」——一个自信但完全错误的提示。
+    if not symbol or not math.isfinite(close) or close <= 0 or lot <= 0:
         return ""
     affordable = int(cash / close / lot) * lot
     if affordable <= 0:
