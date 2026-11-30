@@ -25,6 +25,7 @@ Usage::
 
 from __future__ import annotations
 
+import math
 import asyncio
 import json
 import logging
@@ -550,8 +551,8 @@ def validate_event_alert_rule(rule: Dict[str, Any]) -> None:
             ttl_value = float(ttl_hours)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"invalid ttl_hours: {ttl_hours}") from exc
-        if ttl_value <= 0:
-            raise ValueError("ttl_hours must be > 0")
+        if not math.isfinite(ttl_value) or ttl_value <= 0:
+            raise ValueError("ttl_hours must be a finite number > 0")
 
     if alert_type == AlertType.PRICE_CROSS:
         direction = str(rule.get("direction", "above")).lower()
@@ -561,8 +562,8 @@ def validate_event_alert_rule(rule: Dict[str, Any]) -> None:
             price = float(rule.get("price"))
         except (TypeError, ValueError) as exc:
             raise ValueError(f"invalid price: {rule.get('price')}") from exc
-        if price <= 0:
-            raise ValueError("price must be > 0")
+        if not math.isfinite(price) or price <= 0:
+            raise ValueError("price must be a finite number > 0")
     elif alert_type == AlertType.PRICE_CHANGE_PERCENT:
         direction = str(rule.get("direction", "up")).lower()
         if direction not in {"up", "down"}:
@@ -571,15 +572,15 @@ def validate_event_alert_rule(rule: Dict[str, Any]) -> None:
             change_pct = float(rule.get("change_pct"))
         except (TypeError, ValueError) as exc:
             raise ValueError(f"invalid change_pct: {rule.get('change_pct')}") from exc
-        if change_pct <= 0:
-            raise ValueError("change_pct must be > 0")
+        if not math.isfinite(change_pct) or change_pct <= 0:
+            raise ValueError("change_pct must be a finite number > 0")
     elif alert_type == AlertType.VOLUME_SPIKE:
         try:
             multiplier = float(rule.get("multiplier", 2.0))
         except (TypeError, ValueError) as exc:
             raise ValueError(f"invalid multiplier: {rule.get('multiplier')}") from exc
-        if multiplier <= 0:
-            raise ValueError("multiplier must be > 0")
+        if not math.isfinite(multiplier) or multiplier <= 0:
+            raise ValueError("multiplier must be a finite number > 0")
 
 
 def build_event_monitor_from_config(config=None, notifier=None) -> Optional[EventMonitor]:
