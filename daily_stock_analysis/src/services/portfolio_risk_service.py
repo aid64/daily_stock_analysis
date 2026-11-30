@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import logging
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
@@ -16,6 +17,16 @@ from src.services.portfolio_service import PortfolioService
 logger = logging.getLogger(__name__)
 
 DEFENSIVE_DECISION_SIGNAL_ACTIONS = ("sell", "reduce", "alert")
+
+
+def _finite_amount(value: Any) -> float:
+    """非有限金额按 0 处理：inf/nan 既不该让告警失效，也不该进入 API 响应。"""
+    try:
+        number = float(value or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return number if math.isfinite(number) else 0.0
+
 
 
 class PortfolioRiskService:
@@ -280,14 +291,22 @@ class PortfolioRiskService:
         return max(window_start, min(first_activity_candidates))
 
     def _build_concentration(self, snapshot: Dict[str, Any], threshold_pct: float, *, as_of_date: date) -> Dict[str, Any]:
-        total_mv = float(snapshot.get("total_market_value", 0.0) or 0.0)
+        # 2026-11-30 修：total_mv=inf 时 exposure/inf 得 0，所有集中度告警
+        # 静默失效（weight >= threshold 恒为 False）；nan 同样。
+        # total_mv 缺失/非有限时，占比无法计算——标记为不可用，而不是给出
+        # 一个看起来正常、实际「没有集中度风险」的 0。
+        _raw_total_mv = snapshot.get("total_market_value")
+        total_mv = _finite_amount(_raw_total_mv)
+        _total_mv_usable = total_mv > 0
         exposure_by_symbol: Dict[str, float] = {}
         for account in snapshot.get("accounts", []):
             for pos in account.get("positions", []):
                 symbol = str(pos.get("symbol") or "").strip().upper()
                 if not symbol:
                     continue
-                market_value = float(pos.get("market_value_base") or 0.0)
+                # 2026-11-30 修：market_value=inf 会让 weight 变成 inf 并进入
+                # API 响应（前端渲染 Infinity%）；nan 则是 NaN%。
+                market_value = _finite_amount(pos.get("market_value_base"))
                 valuation_currency = str(pos.get("valuation_currency") or account.get("base_currency") or "CNY")
                 converted, _, _ = self.portfolio_service.convert_amount(
                     amount=market_value,
@@ -314,8 +333,11 @@ class PortfolioRiskService:
         return {
             "total_market_value": round(total_mv, 6),
             "top_weight_pct": round(float(top_weight), 4),
-            "alert": bool(top_weight >= threshold_pct),
+            "alert": bool(_total_mv_usable and top_weight >= threshold_pct),
             "top_positions": rows[:10],
+            # 明确区分「算出来是 0」与「算不出来」：调用方据此提示数据缺失，
+            # 而不是把 0% 当成真实结论。
+            "valuation_usable": _total_mv_usable,
         }
 
     def _build_sector_concentration(
@@ -325,7 +347,9 @@ class PortfolioRiskService:
         *,
         as_of_date: date,
     ) -> Dict[str, Any]:
-        total_mv = float(snapshot.get("total_market_value", 0.0) or 0.0)
+        # 2026-11-30 修：total_mv=inf 时 exposure/inf 得 0，所有集中度告警
+        # 静默失效（weight >= threshold 恒为 False）；nan 同样。
+        total_mv = _finite_amount(snapshot.get("total_market_value"))
         sector_exposure: Dict[str, float] = {}
         sector_symbols: Dict[str, set] = {}
         coverage = {
@@ -343,7 +367,9 @@ class PortfolioRiskService:
                 if not symbol:
                     continue
 
-                market_value = float(pos.get("market_value_base") or 0.0)
+                # 2026-11-30 修：market_value=inf 会让 weight 变成 inf 并进入
+                # API 响应（前端渲染 Infinity%）；nan 则是 NaN%。
+                market_value = _finite_amount(pos.get("market_value_base"))
                 valuation_currency = str(pos.get("valuation_currency") or account.get("base_currency") or "CNY")
                 converted, _, _ = self.portfolio_service.convert_amount(
                     amount=market_value,
