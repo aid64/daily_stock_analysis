@@ -64,7 +64,10 @@ def safe_float(value: object, default: float | None = None) -> float | None:
         parsed = float(text.replace("%", "").replace(",", ""))
     except (TypeError, ValueError):
         return default
-    if math.isnan(parsed):
+    # 2026-11-30 修：原先只判 math.isnan，inf 全部放行。实测 "inf"、
+    # "Infinity"、"-inf"、"1e999"（float() 溢出）都返回 inf，随后污染
+    # 筛选排序与打分（hotspot.py 有 60+ 处调用本函数）。
+    if not math.isfinite(parsed):
         return default
     return parsed
 
@@ -74,7 +77,13 @@ def safe_int(value: object, default: int | None = None) -> int | None:
     parsed = safe_float(value)
     if parsed is None:
         return default
-    return int(parsed)
+    # 2026-11-30 修：safe_float 修好后这里已不会再拿到 inf，但保留
+    # try 以防将来有人改动 safe_float 的契约——int(inf) 抛 OverflowError，
+    # int(nan) 抛 ValueError，两者都是 CPython 内部错误，不带参数名。
+    try:
+        return int(parsed)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def safe_bool(value: object) -> bool | None:
