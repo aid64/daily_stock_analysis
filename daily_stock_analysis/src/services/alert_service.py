@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import asyncio
 import json
 import logging
@@ -99,6 +100,29 @@ class UnsupportedAlertTypeError(AlertServiceError):
 
     error_code = "unsupported_alert_type"
 
+
+
+
+class InvalidAlertRuleParameters(ValueError):
+    """A persisted alert rule carries a parameter the runtime cannot use."""
+
+    def __init__(self, field: str, reason: str):
+        self.field = field
+        self.reason = reason
+        super().__init__(f"alert rule parameter {field!r} {reason}")
+
+
+def _required_finite_float(parameters: Dict[str, Any], key: str) -> float:
+    """Return a finite float from rule parameters, or raise a named error."""
+    if key not in parameters or parameters[key] is None:
+        raise InvalidAlertRuleParameters(key, "is missing")
+    try:
+        value = float(parameters[key])
+    except (TypeError, ValueError):
+        raise InvalidAlertRuleParameters(key, "is not a number") from None
+    if not math.isfinite(value):
+        raise InvalidAlertRuleParameters(key, "is not finite")
+    return value
 
 class AlertService:
     """Business logic for alert rule CRUD and dry-run evaluation."""
@@ -1050,7 +1074,27 @@ class AlertService:
             for target in targets:
                 child_data = dict(data)
                 child_data["target"] = target.symbol
-                rule = self._to_runtime_rule(row, child_data)
+                # 2026-11-30 修：这里原先在 try 之外（try 只包住 expand_symbol_targets），
+                # 一条参数损坏的规则会让整个批量展开失败。改为逐标的降级。
+                try:
+                    rule = self._to_runtime_rule(row, child_data)
+                except InvalidAlertRuleParameters as exc:
+                    logger.warning(
+                        "[AlertService] Alert rule %s target %s has invalid parameters: %s",
+                        data["id"], target.symbol, exc,
+                    )
+                    payloads.append(
+                        make_static_payload(
+                            parent_key=f"{parent_key}|{target.symbol}",
+                            rule_id=int(data["id"] or 0),
+                            alert_type=data["alert_type"],
+                            effective_target=target.symbol,
+                            display_target=target.display_target,
+                            message=self._sanitize_text(str(exc)),
+                            record_status="failed",
+                        )
+                    )
+                    continue
                 effective_target = target.symbol
                 payloads.append(
                     RuntimeAlertPayload(
@@ -1093,7 +1137,24 @@ class AlertService:
                 )
             return payloads
 
-        rule = self._to_runtime_rule(row, data)
+        try:
+            rule = self._to_runtime_rule(row, data)
+        except InvalidAlertRuleParameters as exc:
+            logger.warning(
+                "[AlertService] Alert rule %s has invalid parameters: %s", data["id"], exc
+            )
+            effective_target = str(data["target"])
+            return [
+                make_static_payload(
+                    parent_key=parent_key,
+                    rule_id=int(data["id"] or 0),
+                    alert_type=data["alert_type"],
+                    effective_target=effective_target,
+                    display_target=effective_target,
+                    message=self._sanitize_text(str(exc)),
+                    record_status="failed",
+                )
+            ]
         effective_target = str(data["target"])
         return [
             RuntimeAlertPayload(
@@ -1113,24 +1174,34 @@ class AlertService:
             "parent_target": row.target,
             "effective_target": data.get("target"),
         }
+        # 2026-11-30 修：原先直接 float(parameters["price"])。parameters 来自用户可
+        # 编辑的告警规则，实测三种畸形输入直接抛异常：
+        #   缺 price      -> KeyError
+        #   price=None    -> TypeError: float() argument must be a string or a real number
+        #   price="abc"   -> ValueError
+        # 而 build_runtime_payloads 的 try 只包住 expand_symbol_targets（1030 行），
+        # 这两处 _to_runtime_rule 调用（1053 / 1096）都在 try 之外，异常直接冒泡，
+        # 一条坏规则会让整个告警轮次失败。这里统一走 _required_finite_float，
+        # 缺值/非数值/非有限值都抛 InvalidAlertRuleParameters（带字段名），
+        # 由调用方识别后降级为 failed 状态而不是整体崩溃。
         if data["alert_type"] == "price_cross":
             return PriceAlert(
                 stock_code=data["target"],
-                direction=str(parameters["direction"]),
-                price=float(parameters["price"]),
+                direction=str(parameters.get("direction") or "above"),
+                price=_required_finite_float(parameters, "price"),
                 metadata=metadata,
             )
         if data["alert_type"] == "price_change_percent":
             return PriceChangeAlert(
                 stock_code=data["target"],
-                direction=str(parameters["direction"]),
-                change_pct=float(parameters["change_pct"]),
+                direction=str(parameters.get("direction") or "above"),
+                change_pct=_required_finite_float(parameters, "change_pct"),
                 metadata=metadata,
             )
         if data["alert_type"] == "volume_spike":
             return VolumeAlert(
                 stock_code=data["target"],
-                multiplier=float(parameters["multiplier"]),
+                multiplier=_required_finite_float(parameters, "multiplier"),
                 metadata=metadata,
             )
         if data["alert_type"] in TECHNICAL_ALERT_TYPES:
