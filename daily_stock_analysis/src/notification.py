@@ -16,6 +16,7 @@ A股自选股智能分析系统 - 通知层
 """
 from __future__ import annotations
 
+import math
 import logging
 import time
 from dataclasses import dataclass, field
@@ -2024,7 +2025,9 @@ class NotificationService(
             amount = float(value)
         except (TypeError, ValueError):
             return "N/A"
-        if amount != amount:  # NaN
+        # 2026-11-30 修：amount != amount 只挡 nan，inf 会进入格式化，
+        # 用户直接看到 "inf 元" / "inf 亿元" / "+inf 亿股"。
+        if not math.isfinite(amount):
             return "N/A"
         sign = "-" if amount < 0 else ""
         abs_amount = abs(amount)
@@ -2037,10 +2040,15 @@ class NotificationService(
 
     @staticmethod
     def _format_percent(value: Any) -> str:
+        # 2026-11-30 修：原先没有任何非有限检查，f"{inf:.2f}%" 输出 "inf%"、
+        # f"{nan:.2f}%" 输出 "nan%"。这是直接进通知文案的格式化。
         try:
-            return f"{float(value):.2f}%"
+            number = float(value)
         except (TypeError, ValueError):
             return "N/A"
+        if not math.isfinite(number):
+            return "N/A"
+        return f"{number:.2f}%"
 
     @classmethod
     def _format_per_share(cls, value: Any, currency: Optional[str] = None) -> str:
@@ -2048,7 +2056,9 @@ class NotificationService(
             amount = float(value)
         except (TypeError, ValueError):
             return "N/A"
-        if amount != amount:  # NaN
+        # 2026-11-30 修：amount != amount 只挡 nan，inf 会进入格式化，
+        # 用户直接看到 "inf 元" / "inf 亿元" / "+inf 亿股"。
+        if not math.isfinite(amount):
             return "N/A"
         suffix = cls._CURRENCY_SUFFIX.get((currency or "").upper(), "元")
         return f"{amount:.4f} {suffix}"
@@ -2235,7 +2245,9 @@ class NotificationService(
             amount = float(value)
         except (TypeError, ValueError):
             return "N/A"
-        if amount != amount:  # NaN
+        # 2026-11-30 修：amount != amount 只挡 nan，inf 会进入格式化，
+        # 用户直接看到 "inf 元" / "inf 亿元" / "+inf 亿股"。
+        if not math.isfinite(amount):
             return "N/A"
         sign = "+" if amount > 0 else ("-" if amount < 0 else "")
         a = abs(amount)
