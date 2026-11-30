@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import json
 import logging
 from dataclasses import dataclass, field
@@ -435,7 +436,14 @@ def _evaluate_stop_loss(rule: PortfolioRiskAlert, report: Dict[str, Any]) -> Dic
 
 def _evaluate_concentration(rule: PortfolioRiskAlert, report: Dict[str, Any]) -> Dict[str, Any]:
     concentration = report.get("concentration") or {}
-    observed = float(concentration.get("top_weight_pct") or 0.0)
+    # 2026-11-30 修：total_market_value 不可用时 top_weight_pct 也是 0，
+    # 直接读会把「算不出来」当成「不集中」。valuation_usable 由
+    # portfolio_risk_service._build_concentration 提供。
+    _valuation_usable = concentration.get("valuation_usable", True)
+    observed = (float(concentration.get("top_weight_pct") or 0.0)
+                if _valuation_usable else None)
+    if observed is not None and not math.isfinite(observed):
+        observed = None
     threshold = _threshold(report, "concentration_alert_pct")
     triggered = bool(concentration.get("alert"))
     diagnostics = _base_diagnostics(report, top_items=concentration.get("top_positions") or [])
@@ -443,7 +451,9 @@ def _evaluate_concentration(rule: PortfolioRiskAlert, report: Dict[str, Any]) ->
         "total_market_value": concentration.get("total_market_value"),
         "top_weight_pct": observed,
     })
-    message = f"{_display_account(report)} concentration top weight {observed:.2f}%"
+    # observed 为 None 表示估值不可用，不能按 0 渲染。
+    _observed_text = f"{observed:.2f}%" if observed is not None else "unavailable"
+    message = f"{_display_account(report)} concentration top weight {_observed_text}"
     return _portfolio_result(
         rule,
         triggered=triggered,
@@ -456,7 +466,15 @@ def _evaluate_concentration(rule: PortfolioRiskAlert, report: Dict[str, Any]) ->
 
 def _evaluate_drawdown(rule: PortfolioRiskAlert, report: Dict[str, Any]) -> Dict[str, Any]:
     drawdown = report.get("drawdown") or {}
-    observed = float(drawdown.get("max_drawdown_pct") or 0.0)
+    # 2026-11-30 修：inf 会原样进入 observed_value 并把 status 判成 triggered；
+    # nan 则让所有比较失效。非有限值按「无数据」处理。
+    _raw_dd = drawdown.get("max_drawdown_pct")
+    try:
+        observed = float(_raw_dd or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        observed = None
+    if observed is not None and not math.isfinite(observed):
+        observed = None
     threshold = _threshold(report, "drawdown_alert_pct")
     triggered = bool(drawdown.get("alert"))
     diagnostics = _base_diagnostics(report)
@@ -466,7 +484,8 @@ def _evaluate_drawdown(rule: PortfolioRiskAlert, report: Dict[str, Any]) -> Dict
         "max_drawdown_pct": observed,
         "fx_stale": bool(drawdown.get("fx_stale")),
     })
-    message = f"{_display_account(report)} max drawdown {observed:.2f}%"
+    _observed_text = f"{observed:.2f}%" if observed is not None else "unavailable"
+    message = f"{_display_account(report)} max drawdown {_observed_text}"
     return _portfolio_result(
         rule,
         triggered=triggered,
@@ -586,9 +605,12 @@ def _threshold(report: Dict[str, Any], name: str) -> Optional[float]:
     if value is None:
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    # 2026-11-30 修：threshold=inf/nan 会让所有比较失效（observed >= inf 恒 False，
+    # 与 nan 比较恒 False），告警静默不触发。阈值不可用等同于未配置。
+    return number if math.isfinite(number) else None
 
 
 def _display_account(report: Dict[str, Any]) -> str:
