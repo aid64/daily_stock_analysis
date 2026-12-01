@@ -7,6 +7,7 @@ Fetches full-market real-time snapshots for screening.
 This is separate from single-stock realtime quotes.
 """
 
+import math
 import logging
 import json
 import os
@@ -573,8 +574,21 @@ def _eastmoney_request_interval_seconds() -> float:
 
 
 def _float_env(name: str, default: float) -> float:
+    """读浮点环境变量；不可解析或非有限值回落 default。
+
+    2026-12-01 修三处：
+    1) 裸 float(value) 遇到 "abc" 抛 ValueError，未捕获直接崩溃；
+    2) "inf" 让调用方算出 time.sleep(inf)——永久挂起，比崩溃更难排查；
+    3) "nan" 让 max(nan, 0.0) 返回 nan，同样进入 sleep。
+    """
     value = os.getenv(name, "").strip()
-    return float(value) if value else float(default)
+    if not value:
+        return float(default)
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    return number if math.isfinite(number) else float(default)
 
 
 def _fetch_tushare() -> pd.DataFrame:
