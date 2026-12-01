@@ -11,6 +11,7 @@ A股自选股智能分析系统 - 核心分析流水线
 4. 提供股票分析的核心功能
 """
 
+import math
 import logging
 import inspect
 import threading
@@ -2049,13 +2050,38 @@ class StockAnalysisPipeline:
             context["yesterday"] = yesterday
             yesterday_volume = yesterday.get("volume")
             if yesterday_volume:
-                context["volume_change_ratio"] = round(float(today.get("volume", 0)) / float(yesterday_volume), 2)
+                # 2026-12-01 修：裸 float() 无 try——today=inf 时比值变 inf，
+                # yesterday=inf 时比值变 0.0（伪装成正常值）。
+                try:
+                    _today_vol = float(today.get("volume", 0))
+                    _yest_vol = float(yesterday_volume)
+                except (TypeError, ValueError):
+                    _today_vol = _yest_vol = 0.0
+                if (
+                    math.isfinite(_today_vol)
+                    and math.isfinite(_yest_vol)
+                    and _yest_vol > 0
+                ):
+                    context["volume_change_ratio"] = round(
+                        _today_vol / _yest_vol, 2
+                    )
             yesterday_close = yesterday.get("close")
             if yesterday_close:
-                context["price_change_ratio"] = round(
-                    (float(today.get("close", 0)) - float(yesterday_close)) / float(yesterday_close) * 100,
-                    2,
-                )
+                # 2026-12-01 修：同上的裸 float() 问题。
+                try:
+                    _today_close = float(today.get("close", 0))
+                    _yest_close = float(yesterday_close)
+                except (TypeError, ValueError):
+                    _today_close = _yest_close = 0.0
+                if (
+                    math.isfinite(_today_close)
+                    and math.isfinite(_yest_close)
+                    and _yest_close > 0
+                ):
+                    context["price_change_ratio"] = round(
+                        (_today_close - _yest_close) / _yest_close * 100,
+                        2,
+                    )
             context["ma_status"] = self.db._analyze_ma_status(SimpleNamespace(**today))
 
         return context
@@ -2698,7 +2724,12 @@ class StockAnalysisPipeline:
         if isinstance(value, int):
             return value
         if isinstance(value, float):
-            return int(value)
+            # 2026-12-01 修：名为「安全转换」却在 inf 上抛 OverflowError、
+            # nan 上抛 ValueError。
+            try:
+                return int(value)
+            except (ValueError, OverflowError):
+                return default
         if isinstance(value, str):
             import re
             match = re.search(r'-?\d+', value)
