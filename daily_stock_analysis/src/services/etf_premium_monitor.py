@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import math
 import json
 import logging
 from datetime import date, timedelta
@@ -43,6 +44,11 @@ def compute_premium_pct(price: Optional[float], iopv: Optional[float]) -> Option
         price = float(price)
         iopv = float(iopv)
     except (TypeError, ValueError):
+        return None
+    # 2026-12-01 修：`price <= 0 or iopv <= 0` 挡不住非有限值。实测
+    # price=inf -> inf；iopv=inf -> (price/inf - 1)*100 = -100.0，一个看起来
+    # 完全正常的溢价率；nan 两者皆 nan。
+    if not math.isfinite(price) or not math.isfinite(iopv):
         return None
     if price <= 0 or iopv <= 0:
         return None
@@ -76,7 +82,15 @@ class EtfPremiumMonitorService:
         self.notifier = notifier
         self.now_provider = now_provider or date.today
         self.symbol = str(symbol)
-        self.max_premium_pct = float(max_premium_pct)
+        # 2026-12-01 修：阈值非有限时，`premium <= inf` 恒 True 让告警永不触发，
+        # 而 `premium <= nan` 恒 False 让它每次都触发。回落默认值。
+        try:
+            _max_premium = float(max_premium_pct)
+        except (TypeError, ValueError):
+            _max_premium = DEFAULT_MAX_PREMIUM_PCT
+        if not math.isfinite(_max_premium):
+            _max_premium = DEFAULT_MAX_PREMIUM_PCT
+        self.max_premium_pct = _max_premium
         self.premium_fetcher = premium_fetcher or self._default_premium_fetcher
         project_root = Path(__file__).resolve().parents[2]
         self.state_path = Path(state_path) if state_path else (
@@ -202,7 +216,18 @@ class EtfPremiumMonitorService:
             return stats
         if premium is None:
             return stats
-        premium = round(float(premium), 4)
+        # 2026-12-01 修：非有限溢价会让 `premium <= max` 的判定失去意义。
+        try:
+            premium = float(premium)
+        except (TypeError, ValueError):
+            return stats
+        if not math.isfinite(premium):
+            logger.warning(
+                "[EtfPremiumMonitor] %s 溢价非有限（%r），跳过本次判定",
+                self.symbol, premium,
+            )
+            return stats
+        premium = round(premium, 4)
         stats["premium_pct"] = premium
         if premium <= self.max_premium_pct:
             logger.debug(
