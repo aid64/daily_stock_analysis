@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import io
 import logging
 import json
@@ -123,6 +124,23 @@ class _LLMDiagnostic:
     message: str
     reason: Optional[str] = None
     details: Dict[str, Any] = field(default_factory=dict)
+
+
+def _finite_timeout(value: Any, *, floor: float = 5.0) -> float:
+    """超时秒数：非有限/不可解析按 floor。
+
+    2026-12-01 修：原写法 `max(5.0, float(x))` 对 inf 无效——max(5.0, inf)
+    仍是 inf，requests 会把 timeout 当无穷等待；nan 则因比较全为 False 而
+    恰好被 max 兜住。非有限不是「等很久」，是「不知道等多久」。
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return floor
+    if not math.isfinite(number):
+        return floor
+    return max(floor, number)
+
 
 
 class SystemConfigService:
@@ -1009,7 +1027,7 @@ class SystemConfigService:
                     response = session.get(
                         models_url,
                         headers=request_headers,
-                        timeout=max(5.0, float(timeout_seconds)),
+                        timeout=_finite_timeout(timeout_seconds),
                         allow_redirects=False,
                     )
                 finally:
@@ -1018,7 +1036,7 @@ class SystemConfigService:
                 response = requests.get(
                     models_url,
                     headers=request_headers,
-                    timeout=max(5.0, float(timeout_seconds)),
+                    timeout=_finite_timeout(timeout_seconds),
                     allow_redirects=False,
                 )
             latency_ms = int((time.perf_counter() - started_at) * 1000)
@@ -1255,7 +1273,7 @@ class SystemConfigService:
             "model": wire_model,
             "messages": [{"role": "user", "content": "Reply with OK"}],
             "max_tokens": 256,  # Increased to allow MiniMax-M3 thinking process + response
-            "timeout": max(5.0, float(timeout_seconds)),
+            "timeout": _finite_timeout(timeout_seconds),
         }
         if selected_api_key:
             call_kwargs["api_key"] = selected_api_key
@@ -1290,7 +1308,7 @@ class SystemConfigService:
                 with open_hermes_no_proxy_client(
                     api_key=selected_api_key,
                     base_url=base_url,
-                    timeout=max(5.0, float(timeout_seconds)),
+                    timeout=_finite_timeout(timeout_seconds),
                 ) as client:
                     hermes_call_kwargs = dict(call_kwargs)
                     hermes_call_kwargs["stream"] = False
@@ -1461,7 +1479,7 @@ class SystemConfigService:
                 with open_hermes_no_proxy_client(
                     api_key=selected_api_key,
                     base_url=base_url,
-                    timeout=max(5.0, float(timeout_seconds)),
+                    timeout=_finite_timeout(timeout_seconds),
                 ) as client:
                     call_kwargs = cls._build_llm_capability_completion_kwargs(
                         resolved_model=resolved_model,
@@ -1825,7 +1843,7 @@ class SystemConfigService:
         extra: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         try:
-            timeout = float(timeout_seconds)
+            timeout = _finite_timeout(timeout_seconds)
         except (TypeError, ValueError):
             timeout = 10.0
         call_kwargs: Dict[str, Any] = {
@@ -2491,7 +2509,9 @@ class SystemConfigService:
         if data_type == "integer":
             try:
                 numeric = int(value)
-            except ValueError:
+            # 2026-12-01 修：value 来自用户提交的 JSON，可以是 1e999 解析出的
+            # inf——int(inf) 抛 OverflowError，原先只捕获 ValueError。
+            except (ValueError, TypeError, OverflowError):
                 return [
                     {
                         "key": key,
@@ -2507,7 +2527,7 @@ class SystemConfigService:
         elif data_type == "number":
             try:
                 numeric = float(value)
-            except ValueError:
+            except (ValueError, TypeError):
                 return [
                     {
                         "key": key,
