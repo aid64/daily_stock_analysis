@@ -12,6 +12,7 @@ PortfolioService（DB 持久化），主链路注入 pipeline 后报告的
 "持仓者建议"基于真实持仓。
 """
 
+import math
 from datetime import date
 from typing import List, Optional
 
@@ -86,8 +87,15 @@ class PortfolioRecordCommand(BotCommand):
             quantity = float(qty_raw)
             price = float(price_raw)
             fee = float(args[4]) if len(args) > 4 else 0.0
-        except ValueError:
+        except (TypeError, ValueError):
             return BotResponse.text_response("数量/价格/费用必须是数字")
+        # 2026-12-01 修：三个值都会直接写进成交记录，原先 inf/nan 全部通过。
+        if not math.isfinite(quantity) or quantity <= 0:
+            return BotResponse.text_response("数量必须是大于 0 的有限数字")
+        if not math.isfinite(price) or price <= 0:
+            return BotResponse.text_response("价格必须是大于 0 的有限数字")
+        if not math.isfinite(fee) or fee < 0:
+            return BotResponse.text_response("费用必须是非负的有限数字")
 
         service = PortfolioService()
         try:

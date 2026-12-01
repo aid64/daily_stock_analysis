@@ -12,6 +12,7 @@
 登记成功后自动刷新决策快照——现金闸门状态即时更新。
 """
 
+import math
 from datetime import date
 from typing import List
 
@@ -48,10 +49,12 @@ class CashDepositCommand(BotCommand):
                 f"示例：/入金 24000 转入本金")
         try:
             amount = float(args[0])
-        except ValueError:
+        except (TypeError, ValueError):
             return BotResponse.text_response(f"金额必须是数字，收到：{args[0]}")
-        if amount <= 0:
-            return BotResponse.text_response("金额必须大于 0")
+        # 2026-12-01 修：inf/nan 通过 `amount <= 0`（比较全为 False），
+        # `/入金 inf` 会把无穷大写入账户余额，`/入金 nan` 写入 nan。
+        if not math.isfinite(amount) or amount <= 0:
+            return BotResponse.text_response("金额必须大于 0 的有限数字")
         note = " ".join(args[1:]).strip() or None
         try:
             from src.services.portfolio_analysis_context import (
