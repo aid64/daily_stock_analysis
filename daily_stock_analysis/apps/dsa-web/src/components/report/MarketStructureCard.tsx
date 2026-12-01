@@ -150,7 +150,8 @@ const RISK_TAG_TEXT = {
 } as const;
 
 const formatItem = (item: RankedThemeItem): string => {
-  if (typeof item.changePct === 'number') {
+  // 2026-12-01 修：typeof 检查挡不住 Infinity/NaN，会渲染成 Infinity%。
+  if (typeof item.changePct === 'number' && Number.isFinite(item.changePct)) {
     return `${item.name} ${item.changePct > 0 ? '+' : ''}${item.changePct.toFixed(2)}%`;
   }
   return item.name;
