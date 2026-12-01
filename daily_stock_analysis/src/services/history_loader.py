@@ -149,6 +149,17 @@ def load_history_df(
         frozen = get_frozen_target_date()
         end = frozen if frozen else date.today()
 
+    # 2026-12-01 修：days 虽标注为 int，但调用方可能传 inf/nan/"abc"——
+    # `int(days * 1.8)` 会抛 OverflowError/ValueError/TypeError。
+    # 本函数是取数公共入口，做一次防御性归一。
+    try:
+        _days = int(days)
+    except (TypeError, ValueError, OverflowError):
+        _days = 60
+    if _days < 1:
+        _days = 1
+    days = _days
+
     # Calendar-day buffer: ~1.8x trading days + margin for long holidays
     start = end - timedelta(days=int(days * 1.8) + 10)
 

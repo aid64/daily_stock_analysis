@@ -115,7 +115,15 @@ def _handle_calculate_ma(stock_code: str, periods: Optional[str] = None, days: i
     """Calculate moving averages for arbitrary periods from historical K-line data."""
     from src.services.history_loader import load_history_df
 
-    df, source = load_history_df(stock_code, days=days)
+    # 2026-12-01 修：days 来自 agent 工具参数（LLM 提供），原先直传
+    # load_history_df，inf/nan/"abc" 会在其内部 int(days * 1.8) 处崩溃。
+    try:
+        _days = int(days)
+    except (TypeError, ValueError, OverflowError):
+        _days = 120
+    if _days < 1:
+        _days = 1
+    df, source = load_history_df(stock_code, days=_days)
 
     if df is None or df.empty:
         return {"error": f"No historical data for {stock_code}"}

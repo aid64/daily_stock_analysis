@@ -3304,7 +3304,14 @@ def get_dsa_daily_history(stock_code: str, *, lookback_days: int = 120) -> Tuple
     # 显式传 None（或 0）时 `None or 0` 得 0，`max(0, 30)` 只剩 30 天，
     # 与「默认 120 天」相差 90 天——调用方以为拿到了默认窗口，实际只有 1/4。
     # 兜底值必须与签名一致。
-    days = max(int(lookback_days or 120), 30)
+    # 2026-12-01 修：`int(lookback_days or 120)` 无 try——lookback_days 来自
+    # agent 工具参数（LLM 提供），inf 抛 OverflowError、nan 与 "abc" 抛
+    # ValueError，整个取数调用崩溃。
+    try:
+        _lookback = int(lookback_days if lookback_days is not None else 120)
+    except (TypeError, ValueError, OverflowError):
+        _lookback = 120
+    days = max(_lookback, 30)
     return load_history_df(normalized_code, days=days)
 
 
