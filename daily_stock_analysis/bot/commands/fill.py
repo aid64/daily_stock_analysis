@@ -17,6 +17,7 @@
 - 顺序：先账本成功、再标操作单——账本失败时单据不留半状态。
 """
 
+import math
 from datetime import date
 from typing import List
 
@@ -97,6 +98,20 @@ def _do_fill(symbol_raw: str, side: str, quantity: float, price: float,
         get_or_create_default_account,
     )
     from src.services.portfolio_service import PortfolioService
+
+    # 2026-12-01 修：量价来自 bot 命令与 API 请求体，两者都可传非有限值。
+    # 实测 price=nan 时 `abs(nan - limit) / limit * 100` 是 nan，
+    # `nan > 5` 为 False——**±5% 偏离告警完全不触发**，一笔明显异常的成交
+    # 被静默接受。quantity=inf 会进入幂等键与账本。
+    try:
+        quantity = float(quantity)
+        price = float(price)
+    except (TypeError, ValueError):
+        return "回填失败：数量与价格必须是数字。"
+    if not math.isfinite(quantity) or quantity <= 0:
+        return "回填失败：数量必须是大于 0 的有限数字。"
+    if not math.isfinite(price) or price <= 0:
+        return "回填失败：价格必须是大于 0 的有限数字。"
 
     symbol = canonical_symbol(symbol_raw)
     today = date.today()
