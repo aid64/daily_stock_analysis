@@ -14,6 +14,7 @@
 与 /status（系统配置状态）互补：本命令看"运行时发生了什么"。
 """
 
+import math
 import json
 from datetime import date, timedelta
 from pathlib import Path
@@ -90,7 +91,13 @@ def _cash_line() -> str:
 
         snapshot = PortfolioService().get_portfolio_snapshot(
             cost_method="fifo", include_realtime=False)
-        cash = float(snapshot.get("total_cash") or 0)
+        # 2026-12-01 修：非有限现金会渲染成 "¥inf"。
+        try:
+            cash = float(snapshot.get("total_cash") or 0)
+        except (TypeError, ValueError):
+            cash = 0.0
+        if not math.isfinite(cash):
+            cash = 0.0
         plan = load_cb_plan() or {}
         has_buy_targets = any(
             float((v or {}).get("weight") or 0) > 0
@@ -120,7 +127,11 @@ def _coverage_line() -> str:
         held = set()
         for account in snapshot.get("accounts") or []:
             for position in account.get("positions") or []:
-                if float(position.get("quantity") or 0) > 0:
+                try:
+                    _qty = float(position.get("quantity") or 0)
+                except (TypeError, ValueError):
+                    _qty = 0.0
+                if math.isfinite(_qty) and _qty > 0:
                     raw = str(position.get("symbol") or "").strip().upper()
                     held.add("".join(ch for ch in raw if ch.isdigit()) or raw)
         rules = parse_event_alert_rules(getattr(cfg, "agent_event_alert_rules_json", ""))
@@ -144,7 +155,12 @@ def _risk_line() -> str:
         con = report.get("concentration") or {}
         top_positions = con.get("top_positions") or []
         alerts = [p for p in top_positions if p.get("is_alert")]
-        equity = float(con.get("total_market_value") or 0)
+        try:
+            equity = float(con.get("total_market_value") or 0)
+        except (TypeError, ValueError):
+            equity = 0.0
+        if not math.isfinite(equity):
+            equity = 0.0
         if alerts:
             worst = alerts[0]
             names = "、".join(

@@ -12,6 +12,7 @@
 CB 契约只作为研究观察附注，不指导操作。
 """
 
+import math
 import json
 import logging
 from datetime import date
@@ -287,7 +288,14 @@ def _build_sheet_text() -> str:
         return text
 
     # 现金闸门（R0 语义修正）：卖出/减仓不依赖现金，负现金只提示记账问题
-    cash = float(snapshot.get("total_cash") or 0)
+    # 2026-12-01 修：cash=inf 会让下游 int(cash / price / lot) 抛
+    # OverflowError（实测），nan 抛 ValueError——整张操作单生成失败。
+    try:
+        cash = float(snapshot.get("total_cash") or 0)
+    except (TypeError, ValueError):
+        cash = 0.0
+    if not math.isfinite(cash):
+        cash = 0.0
     cash_note = ""
     if cash < 0:
         cash_note = ("\n⚠ 现金闸门：可用现金 ¥{:,.2f} 为负——账户缺资金入账记录。"
