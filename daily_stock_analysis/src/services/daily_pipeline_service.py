@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import math
 import json
 import logging
 import subprocess
@@ -205,10 +206,20 @@ def _run_daily_pipeline_locked(force: bool = False) -> bool:
                 cost_method="fifo", include_realtime=False)
             for account in snapshot.get("accounts") or []:
                 for position in account.get("positions") or []:
-                    if float(position.get("quantity") or 0) > 0:
-                        digits = "".join(
-                            ch for ch in str(position.get("symbol")) if ch.isdigit())
-                        held_symbols.append(digits)
+                    # 2026-12-01 修两处：
+                    # 1) 单个持仓的 quantity 不可解析时，原先会让外层 broad
+                    #    except 触发，整个 held_symbols 变成空列表——一行坏数据
+                    #    毁掉全部持仓符号集。改为逐行容错。
+                    # 2) quantity=inf 通过 `> 0`，被当成有效持仓。
+                    try:
+                        quantity = float(position.get("quantity") or 0)
+                    except (TypeError, ValueError):
+                        continue
+                    if not math.isfinite(quantity) or quantity <= 0:
+                        continue
+                    digits = "".join(
+                        ch for ch in str(position.get("symbol")) if ch.isdigit())
+                    held_symbols.append(digits)
         except Exception as exc:  # noqa: BLE001 - 符号集缺失不阻塞推送
             logger.warning("[pipeline] 持仓符号集读取失败: %r", exc)
 
