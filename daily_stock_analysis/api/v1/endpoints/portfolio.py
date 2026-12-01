@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import math
 import logging
 from datetime import date
 from typing import Optional
@@ -545,7 +546,9 @@ def _resolve_position_analysis_context(
                 quantity = float(position.get("quantity") or 0)
             except (TypeError, ValueError):
                 quantity = 0.0
-            if quantity <= 0:
+            # 2026-12-01 修：inf <= 0 为 False，一个实际零持仓的标的会被
+            # 当成有效匹配，后续分析基于一个不存在的持仓进行。
+            if not math.isfinite(quantity) or quantity <= 0:
                 continue
             matches.append((account, position, position_symbol))
 
