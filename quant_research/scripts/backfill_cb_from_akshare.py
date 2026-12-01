@@ -18,6 +18,7 @@ AKShare 实证可 100% 覆盖（bond_zh_cov_value_analysis 含已退市券的
 """
 from __future__ import annotations
 
+import math
 import argparse
 import json
 import logging
@@ -130,8 +131,11 @@ def _enrich_meta(raw_dir: Path) -> int:
         # issue_size：发行规模（静态；剩余规模历史免费源不可得，B 阶段用此近似）
         if not meta.get("issue_size"):
             size = info.get("发行规模")
-            if size is not None and not (isinstance(size, float) and pd.isna(size)):
-                meta["issue_size"] = float(size)
+            # 2026-12-01 修：pd.isna 只挡 nan，inf 会写进 issue_size。
+            if size is not None and not (isinstance(size, float) and not math.isfinite(size)):
+                _size_val = float(size)
+                if math.isfinite(_size_val):
+                    meta["issue_size"] = _size_val
                 added_size += 1
 
         meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")

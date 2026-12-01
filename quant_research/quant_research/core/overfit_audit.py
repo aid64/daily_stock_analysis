@@ -97,11 +97,15 @@ def cscv_pbo(
     matrix = np.asarray(returns_matrix, dtype=float)
     if matrix.ndim != 2 or matrix.shape[1] < 2:
         raise ValueError("收益矩阵须为 (T × N)，N ≥ 2")
-    if np.isnan(matrix).any():
-        good_rows = ~np.isnan(matrix).any(axis=1)
+    # 2026-12-01 修：np.isnan 只识别 nan，inf 会整行通过——实测含 inf 的矩阵
+    # 让 `np.isnan(matrix).any()` 返回 False，过滤完全不触发。而 inf 在
+    # argsort 排名里永远排最后（= 排名最高），训练段据此选出的「最优配置」
+    # 其实是脏数据，PBO 结论因此失真。用 isfinite 一次覆盖 nan/inf/-inf。
+    if not np.isfinite(matrix).all():
+        good_rows = np.isfinite(matrix).all(axis=1)
         matrix = matrix[good_rows]
         if matrix.shape[0] < n_blocks * 2:
-            raise ValueError("剔除 NaN 行后期间数不足")
+            raise ValueError("剔除非有限值行后期间数不足")
     n_periods, n_configs = matrix.shape
     if n_periods < n_blocks * 2:
         raise ValueError(f"期间数 {n_periods} 不足以切 {n_blocks} 块")

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import math
 import json
 import logging
 import sys
@@ -41,10 +42,13 @@ TAX_RATE = 0.20  # 个人利息所得税
 
 def _parse_redeem_price(raw: Any) -> Optional[float]:
     """maturity_call_price 可能是数字或文本（'按面值的110%(含最后一期利息)赎回'）。"""
-    if raw is None or (isinstance(raw, float) and np.isnan(raw)):
+    # 2026-12-01 修：np.isnan 只挡 nan，inf 通过 `raw > 0` 后被当成赎回价
+    # 返回。改为 isfinite。
+    if raw is None:
         return None
     if isinstance(raw, (int, float)):
-        return float(raw) if raw > 0 else None
+        value = float(raw)
+        return value if math.isfinite(value) and value > 0 else None
     import re
     m = re.search(r"(\d+(?:\.\d+)?)\s*%", str(raw))
     if m:
