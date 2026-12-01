@@ -75,7 +75,10 @@ function formatDateTime(value: string | null | undefined, language: UiLanguage):
 }
 
 function formatNumber(value: number | null | undefined): string {
-  if (value === null || value === undefined || Number.isNaN(value)) return '-';
+  // 2026-12-01 修：原先只判 Number.isNaN，Infinity 会通过并渲染成字面量
+  // "Infinity"（toFixed 对 Infinity 原样返回）。Number.isFinite 一次覆盖
+  // NaN / Infinity / -Infinity。
+  if (value === null || value === undefined || !Number.isFinite(value)) return '-';
   return Number(value).toFixed(2).replace(/\.?0+$/, '');
 }
 
@@ -85,7 +88,8 @@ function formatPercent(value: number | null | undefined): string {
 }
 
 function formatConfidence(value: number | null | undefined): string {
-  if (value === null || value === undefined || Number.isNaN(value)) return '-';
+  // 2026-12-01 修：Math.abs(Infinity) <= 1 为 false，会直接用 Infinity。
+  if (value === null || value === undefined || !Number.isFinite(value)) return '-';
   const normalized = Math.abs(value) <= 1 ? value * 100 : value;
   return `${formatNumber(normalized)}%`;
 }

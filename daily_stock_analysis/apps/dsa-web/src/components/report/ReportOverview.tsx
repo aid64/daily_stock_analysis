@@ -198,6 +198,8 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
 
   const formatChangePct = (changePct: number | undefined): string => {
     if (changePct === undefined || changePct === null) return '--';
+    // 2026-12-01 修：Infinity/NaN 会渲染成字面量 "Infinity%"。
+    if (!Number.isFinite(changePct)) return '--';
     const sign = changePct > 0 ? '+' : '';
     return `${sign}${changePct.toFixed(2)}%`;
   };

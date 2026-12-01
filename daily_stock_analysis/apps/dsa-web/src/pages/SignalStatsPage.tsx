@@ -16,12 +16,13 @@ function pickNumber(value: unknown): number | null {
 
 function hitRatePct(stats: DecisionSignalOutcomeStatsResponse): string {
   const pct = pickNumber(stats.hitRatePct);
-  return pct !== null ? `${pct.toFixed(1)}%` : '-';
+  // 2026-12-01 修：非有限值会渲染成 "Infinity%"。
+  return pct !== null && Number.isFinite(pct) ? `${pct.toFixed(1)}%` : '-';
 }
 
 function avgReturnPct(stats: DecisionSignalOutcomeStatsResponse): string {
   const pct = pickNumber(stats.avgStockReturnPct);
-  return pct !== null ? `${pct.toFixed(2)}%` : '-';
+  return pct !== null && Number.isFinite(pct) ? `${pct.toFixed(2)}%` : '-';
 }
 
 export default function SignalStatsPage() {
