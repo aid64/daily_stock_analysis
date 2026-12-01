@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [修复] `mark_order_filled` 这个公共写入点对输入毫无防备：它是 `fill` / `cancel_order` / `shadow_metrics_service` 共用的成交落账函数，内部 6 处 `int()` / `float()` 全部无守卫。实测 `actual_quantity=inf` 抛 `OverflowError`、`nan` 抛 `ValueError`；**`actual_price=inf` 更安静**——`total_cost / total_qty` 得到 `inf` 的 `avg_price` 并写进 `sheet.fills`，随后被所有下游消费者读回（持仓列表、影子指标、以及下一次按它做加权平均的部分成交）。`fill` 命令现已在上游拦截非有限价格，但本函数是共享入口、不能假设调用方，改为经本地 helper 要求有限非负值。
 - [修复] 两条聊天命令能把非有限数直接写进账本：`/入金` 的 `float(args[0])` 只判 `amount <= 0`——**`inf` 与 `nan` 的比较全为 `False`，一条 `/入金 inf` 就能把账户余额设成无穷大**，随后所有与现金相关的闸门（`cash <= 0`、`cash < min_cash`、`estimated > cash`）按各自比较的偶然结果行事；`/持仓登记` 的 `quantity` / `price` / `fee` 三个值同样无守卫，全部直入 `record_trade()`。两处改为在落账前要求有限值，并给出可直接重输的提示文案。
 - [修复] `inf` 持仓数量让零持仓标的被当成真实持仓：`api/v1/endpoints/portfolio._resolve_position_analysis_context` 用 `if quantity <= 0: continue` 筛选有效持仓，而 **`inf <= 0` 为 `False`**，于是数量为 `inf` 的记录通过筛选，接口为一个并不存在的持仓生成分析上下文；多账户场景下它还会被计入下方的歧义检查。改为要求有限正数，与「非零持仓」的本意一致。
 - [修复] `nan` 成交价让 ±5% 偏离告警静默失效：`bot/commands/fill._do_fill` 的 `quantity` / `price` 来自两个不可信入口（bot 命令解析、API 请求体），原先都不校验。`deviation = abs(price - limit_price) / limit_price * 100` 后接 `if deviation > 5`——实测 `price=inf` 时 `inf > 5` 为 `True`（意外告警），而 **`price=nan` 时 `nan > 5` 为 `False`，偏离告警完全不触发**，一笔明显异常的成交被无声接受。`quantity=inf` 还会进入幂等键（`f"{q:g}"` 得 `inf`）与账本。改为在函数入口、任何落盘动作之前校验量价均为正的有限数，不合法时返回可直接展示的句子。

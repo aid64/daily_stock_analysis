@@ -431,21 +431,47 @@ def mark_order_filled(
     order = candidates[0] if candidates else None
     planned_qty = order.quantity if order is not None else 0
 
+    # 2026-12-01 修：本函数是公共写入点（fill / cancel_order /
+    # shadow_metrics 都调用），此前所有 int()/float() 都无守卫——
+    # actual_quantity=inf 抛 OverflowError、nan 抛 ValueError，
+    # actual_price=inf 让 avg_price 变 inf 并写进账本。
+    def _safe_qty(value: Any, *, fallback: int = 0) -> int:
+        if value is None:
+            return fallback
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return fallback
+        if not math.isfinite(number) or number < 0:
+            return fallback
+        return int(number)
+
+    def _safe_price(value: Any) -> float:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return 0.0
+        return number if math.isfinite(number) else 0.0
+
     prev = sheet.fills.get(symbol) or {}
-    prev_qty = int(prev.get("actual_quantity") or 0)
+    prev_qty = _safe_qty(prev.get("actual_quantity"))
     # actual_quantity=None（旧调用约定）= 该腿全量成交
-    new_qty = int(actual_quantity) if actual_quantity is not None else int(planned_qty)
+    new_qty = (
+        _safe_qty(actual_quantity)
+        if actual_quantity is not None
+        else _safe_qty(planned_qty)
+    )
     total_qty = prev_qty + new_qty
     # 加权均价（按张/股计权的成交均价，多次部分成交的公允口径）
-    total_cost = (prev_qty * float(prev.get("actual_price") or 0)
-                  + new_qty * float(actual_price))
-    avg_price = total_cost / total_qty if total_qty else float(actual_price)
+    total_cost = (prev_qty * _safe_price(prev.get("actual_price"))
+                  + new_qty * _safe_price(actual_price))
+    avg_price = total_cost / total_qty if total_qty else _safe_price(actual_price)
 
     sheet.fills[symbol] = {
         "actual_price": round(avg_price, 4),
         "actual_quantity": total_qty,
         "filled_at": datetime.now().isoformat(timespec="seconds"),
-        "fill_count": int(prev.get("fill_count") or 0) + 1,
+        "fill_count": _safe_qty(prev.get("fill_count")) + 1,
         "planned_quantity": planned_qty,
     }
     filled_symbols = set(sheet.fills)
