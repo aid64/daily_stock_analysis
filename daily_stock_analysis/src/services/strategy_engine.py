@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import math
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -113,10 +114,26 @@ def reverse_repo_window(params: Dict[str, Any],
     from datetime import date, timedelta
 
     today: date = context.get("today") or date.today()
-    cash = float(context.get("cash") or 0)
+    # 2026-12-01 修三处：
+    # 1) cash=inf/nan 时 `int(cash // 1000)` 抛 ValueError（inf//1000 是 nan），
+    #    整个策略崩溃；
+    # 2) min_cash=nan 时 `cash < nan` 为 False，资金门槛被静默忽略；
+    # 3) 非有限现金不是「很多钱」，是「不知道有多少钱」——按 0 处理。
+    try:
+        cash = float(context.get("cash") or 0)
+    except (TypeError, ValueError):
+        cash = 0.0
+    if not math.isfinite(cash):
+        cash = 0.0
     out: List[StrategySignal] = []
 
-    if cash < float(params.get("min_cash") or 1000):
+    try:
+        min_cash = float(params.get("min_cash") or 1000)
+    except (TypeError, ValueError):
+        min_cash = 1000.0
+    if not math.isfinite(min_cash):
+        min_cash = 1000.0
+    if cash < min_cash:
         return out
 
     # 今日必须可交易：逆回购要在盘中下单，非交易日（周末/节假日）给建议
