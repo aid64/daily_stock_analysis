@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [修复] 决策快照的持仓段会被一行坏数据整体清空：`decision_snapshot_service` 里是**与上一轮 `daily_pipeline_service` 完全相同的循环形态**——`if float(position.get("quantity") or 0) > 0` 包在一个 broad `except` 里。实测 `quantity="abc"` 抛 `ValueError` 后 `portfolio` 变成 `{}`，**现金余额和全部持仓一起丢失**，只留一条 warning；影响面比上一轮更大（那一轮只丢符号集，这一轮丢整个持仓段）。另有两处反向问题：`quantity=inf` 被当成有效持仓写进快照，`total_cash=inf` 经 `round(inf, 2)` 仍是 `inf` 也写进快照。改为逐行容错 + 两处数值都要求有限。
 - [修复] 一行坏持仓让整个持仓符号集清空：`daily_pipeline_service._run_daily_pipeline_locked` 用 `float(position.get("quantity") or 0) > 0` 逐行筛选，而整个循环被一个 broad `except Exception` 包住——任何一行的 `quantity` 不可解析（如 `"abc"`）都会抛 `ValueError`，被兜底捕获后 `held_symbols` 保持为空，**一个坏行毁掉全部持仓符号**，决策包因此拿不到任何持仓。该 handler 的注释写「符号集缺失不阻塞推送」，关于「不阻塞」是对的，关于范围是错的：那不是「少了一个符号」，是「全都没了」。同时 `quantity=inf` 通过 `> 0` 被当成有效持仓。改为逐行容错 + 非有限过滤，外层兜底保留给真正意外的失败。
 - [修复] `ask` 组合视角的「超时后快速返回」实际做不到：`_build_portfolio_section` 的排空上限写成 50ms，而 `timeout_s` 常配 10ms——**实测 timeout=10ms + drain=50ms 已经是 74ms**，注释里那句「又不会破坏…既有承诺（测试阈值 80ms）」自相矛盾。排空改为 20ms、轮询 5ms→2ms。同时把 `_render_overlay` 内部的 4 个 import 提到函数外：首次导入 `portfolio_agent` 实测 0.84s，写在被超时控制的函数体里，超时之后它仍在跑。
 - [修复] 直方图响应里的 `0` 被当成缺失、`inf` 被当成价格：`stock_service` 的日线转换块用裸 `float()` 把 `inf`/`nan` 直接放进 API 响应，同时 `if row.get("volume")` 这个真值判断让**真实的 0 成交量（停牌/无成交）返回 `null`**。0 是一个真实观测，「没有这个字段」是另一回事，接口说了后者而实际是前者。改为 `_finite_or_none` / `_finite_or_zero`，0 保留为 `0.0`。

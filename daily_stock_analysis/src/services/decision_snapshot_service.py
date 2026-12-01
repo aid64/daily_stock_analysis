@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import math
 import copy
 import hashlib
 import hmac
@@ -184,16 +185,33 @@ def build_snapshot(
         positions = []
         for account in snapshot.get("accounts") or []:
             for position in account.get("positions") or []:
-                if float(position.get("quantity") or 0) > 0:
-                    positions.append({
-                        "symbol": position.get("symbol"),
-                        "quantity": position.get("quantity"),
-                        "avg_cost": position.get("avg_cost"),
-                        "last_price": position.get("last_price"),
-                        "price_date": position.get("price_date"),
-                    })
+                # 2026-12-01 修两处：
+                # 1) 单个持仓 quantity 不可解析时，原先抛 ValueError 被外层
+                #    broad except 捕获，整个 portfolio 变成 {}——持仓和现金
+                #    全部丢失，只留一条 warning。改为逐行容错。
+                # 2) quantity=inf 通过 `> 0`，被当成有效持仓写进快照。
+                try:
+                    quantity = float(position.get("quantity") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(quantity) or quantity <= 0:
+                    continue
+                positions.append({
+                    "symbol": position.get("symbol"),
+                    "quantity": position.get("quantity"),
+                    "avg_cost": position.get("avg_cost"),
+                    "last_price": position.get("last_price"),
+                    "price_date": position.get("price_date"),
+                })
+        # 2026-12-01 修：total_cash=inf 时 round(inf, 2) 返回 inf，直接进快照。
+        try:
+            total_cash = float(snapshot.get("total_cash") or 0)
+        except (TypeError, ValueError):
+            total_cash = 0.0
+        if not math.isfinite(total_cash):
+            total_cash = 0.0
         portfolio = {
-            "total_cash": round(float(snapshot.get("total_cash") or 0), 2),
+            "total_cash": round(total_cash, 2),
             "positions": sorted(positions, key=lambda p: str(p["symbol"])),
         }
     except Exception as exc:  # noqa: BLE001
