@@ -2870,7 +2870,12 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         market: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """List recent screening runs as compact summaries."""
-        normalized_limit = max(0, min(int(limit), 100))
+        # 2026-12-02 修：inf 抛 OverflowError、nan 抛 ValueError。
+        try:
+            _limit = int(limit)
+        except (TypeError, ValueError, OverflowError):
+            _limit = 20
+        normalized_limit = max(0, min(_limit, 100))
         if normalized_limit <= 0:
             return []
 
@@ -3409,9 +3414,20 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         Returns:
             实际删除的行数。
         """
-        if int(retention_days) <= 0:
+        # 2026-12-02 修：`int(retention_days)` 无守卫——inf 抛 OverflowError、
+        # nan 与 "abc" 抛 ValueError，三种输入都让清理任务崩溃。
+        # 非法/非有限保留期按「不清理」处理（与 <=0 的既有语义一致）。
+        try:
+            _retention = int(retention_days)
+        except (TypeError, ValueError, OverflowError):
+            logger.warning(
+                "purge: invalid retention_days=%r; skipping purge",
+                retention_days,
+            )
             return 0
-        cutoff = datetime.now() - timedelta(days=int(retention_days))
+        if _retention <= 0:
+            return 0
+        cutoff = datetime.now() - timedelta(days=_retention)
         with self.session_scope() as session:
             result = session.execute(
                 delete(LLMUsage).where(LLMUsage.called_at < cutoff)
@@ -3428,9 +3444,20 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         Returns:
             实际删除的主表（decision_signals）行数。
         """
-        if int(retention_days) <= 0:
+        # 2026-12-02 修：`int(retention_days)` 无守卫——inf 抛 OverflowError、
+        # nan 与 "abc" 抛 ValueError，三种输入都让清理任务崩溃。
+        # 非法/非有限保留期按「不清理」处理（与 <=0 的既有语义一致）。
+        try:
+            _retention = int(retention_days)
+        except (TypeError, ValueError, OverflowError):
+            logger.warning(
+                "purge: invalid retention_days=%r; skipping purge",
+                retention_days,
+            )
             return 0
-        cutoff = datetime.now() - timedelta(days=int(retention_days))
+        if _retention <= 0:
+            return 0
+        cutoff = datetime.now() - timedelta(days=_retention)
         with self.session_scope() as session:
             expired_ids = sorted(
                 session.execute(
@@ -3471,9 +3498,20 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         Returns:
             实际删除的历史记录行数。
         """
-        if int(retention_days) <= 0:
+        # 2026-12-02 修：`int(retention_days)` 无守卫——inf 抛 OverflowError、
+        # nan 与 "abc" 抛 ValueError，三种输入都让清理任务崩溃。
+        # 非法/非有限保留期按「不清理」处理（与 <=0 的既有语义一致）。
+        try:
+            _retention = int(retention_days)
+        except (TypeError, ValueError, OverflowError):
+            logger.warning(
+                "purge: invalid retention_days=%r; skipping purge",
+                retention_days,
+            )
             return 0
-        cutoff = datetime.now() - timedelta(days=int(retention_days))
+        if _retention <= 0:
+            return 0
+        cutoff = datetime.now() - timedelta(days=_retention)
         with self.session_scope() as session:
             expired_ids = sorted(
                 session.execute(
@@ -4524,7 +4562,11 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         completion_tokens, total_tokens, and called_at. Results are ordered by
         newest call first, and limit is clamped to the public API range.
         """
-        normalized_limit = max(1, min(int(limit or 50), 200))
+        try:
+            _limit2 = int(limit or 50)
+        except (TypeError, ValueError, OverflowError):
+            _limit2 = 50
+        normalized_limit = max(1, min(_limit2, 200))
         with self.session_scope() as session:
             rows = session.execute(
                 select(
