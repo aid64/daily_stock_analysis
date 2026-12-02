@@ -16,9 +16,10 @@
 - 量能形态：缩量回调优先
 """
 
+import math
 import logging
 from dataclasses import dataclass, field
-from typing import Dict, Any, List
+from typing import Any, Dict, List, Optional
 from enum import Enum
 
 import pandas as pd
@@ -29,6 +30,21 @@ from src.schemas.decision_scale import signal_key_for_score
 
 logger = logging.getLogger(__name__)
 
+
+
+
+def _finite_or_none(value: Any) -> Optional[float]:
+    """pandas 数值 → float；NaN/inf/不可解析 → None。
+
+    2026-12-02 修：`float(latest["close"])` 对 pandas 的 NaN 返回 nan 而不是
+    抛异常，于是 result.current_price = nan，下游所有 `p > 0` / `p < 0` 判断
+    都变成 False。
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 class TrendStatus(Enum):
     """趋势状态枚举"""
@@ -233,11 +249,15 @@ class StockTrendAnalyzer:
 
         # 获取最新数据
         latest = df.iloc[-1]
-        result.current_price = float(latest['close'])
-        result.ma5 = float(latest['MA5'])
-        result.ma10 = float(latest['MA10'])
-        result.ma20 = float(latest['MA20'])
-        result.ma60 = float(latest.get('MA60', 0))
+        # 2026-12-02 修：pandas 的 NaN/inf 经 float() 静默传播——实测
+        # result.current_price = nan 后，下游 `p > 0` 与 `p < 0` 都为 False，
+        # 任何依赖价格正负的判断（趋势、乖离、止损）全部失效。
+        # 本文件只有 RSI 做了 fillna(50)，close/MA 没有。
+        result.current_price = _finite_or_none(latest['close'])
+        result.ma5 = _finite_or_none(latest['MA5'])
+        result.ma10 = _finite_or_none(latest['MA10'])
+        result.ma20 = _finite_or_none(latest['MA20'])
+        result.ma60 = _finite_or_none(latest.get('MA60', 0))
 
         # 1. 趋势判断
         self._analyze_trend(df, result)
@@ -420,8 +440,10 @@ class StockTrendAnalyzer:
         latest = df.iloc[-1]
         vol_5d_avg = df['volume'].iloc[-6:-1].mean()
         
-        if vol_5d_avg > 0:
-            result.volume_ratio_5d = float(latest['volume']) / vol_5d_avg
+        # 2026-12-02 修：vol_5d_avg 或 volume 为非有限值时同样静默传播。
+        _vol = _finite_or_none(latest['volume'])
+        if vol_5d_avg > 0 and _vol is not None and _vol >= 0:
+            result.volume_ratio_5d = _vol / vol_5d_avg
         
         # 判断价格变化
         prev_close = df.iloc[-2]['close']
