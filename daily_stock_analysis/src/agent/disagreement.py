@@ -8,6 +8,7 @@ when to compute the summary; DecisionAgent owns how to present it to the LLM.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from typing import Any, Dict, List
 
@@ -123,9 +124,18 @@ def _is_risk_agent(agent_name: str) -> bool:
 
 
 def _safe_confidence(confidence: Any) -> float:
+    """置信度归一：非有限/不可解析按 0。
+
+    2026-12-02 修：`max(0.0, min(1.0, value))` 挡不住非有限值——
+    `min(1.0, inf)` 得 1.0、`min(1.0, nan)` 也得 1.0（nan < 1.0 为 False，
+    min 返回第一个参数）。于是 inf 和 nan 都被转换成 **1.0，即最高置信度**：
+    夹紧操作把坏输入变成了最有说服力的那个值。
+    """
     try:
         value = float(confidence)
     except (TypeError, ValueError):
+        value = 0.0
+    if not math.isfinite(value):
         value = 0.0
     return round(max(0.0, min(1.0, value)), 2)
 
