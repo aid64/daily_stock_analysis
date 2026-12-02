@@ -8,6 +8,7 @@ all DSA tools are supplied through the Phase 6a :class:`ToolSurface` boundary.
 
 from __future__ import annotations
 
+import math
 import json
 import os
 import queue
@@ -95,6 +96,22 @@ def _process_group_alive(process_group_id: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _safe_timeout_ms(timeout: Any, *, default_ms: int = 30000) -> int:
+    """秒 → 毫秒；非有限/不可解析回落 default_ms。
+
+    2026-12-02 修：原先 `max(1, int(timeout * 1000))`，inf 抛 OverflowError、
+    nan 抛 ValueError。
+    """
+    try:
+        seconds = float(timeout)
+    except (TypeError, ValueError):
+        return default_ms
+    if not math.isfinite(seconds) or seconds <= 0:
+        return default_ms
+    return max(1, int(seconds * 1000))
+
 
 
 class CodexAppServerError(RuntimeError):
@@ -592,7 +609,9 @@ class CodexAppServerTransport:
                 "env": {},
                 "outputBytesCap": 4096,
                 "permissionProfile": PERMISSION_PROFILE,
-                "timeoutMs": max(1, int(timeout * 1000)),
+                # 2026-12-02 修：`int(timeout * 1000)` 在 inf 上抛 OverflowError、
+                # nan 上抛 ValueError，整个命令执行失败。
+                "timeoutMs": max(1, _safe_timeout_ms(timeout)),
                 "tty": False,
             },
             timeout=timeout + 5,

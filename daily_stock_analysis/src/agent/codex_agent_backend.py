@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Any, Callable, Optional
 
@@ -76,7 +77,11 @@ class CodexAgentBackend(AgentBackend):
         timeout = request.max_wall_clock_seconds
         if timeout is None:
             timeout = float(getattr(self.config, "agent_orchestrator_timeout_s", 0))
-        if timeout <= 0:
+        # 2026-12-02 修：`timeout <= 0` 挡不住 inf/nan——`inf <= 0` 为 False，
+        # deadline 变成 now + inf，本次运行永不超时；nan 让 deadline 变成 nan，
+        # 每次 `remaining <= 0` 也为 False。本类的整个存在理由就是「每次运行
+        # 都会结束」，所以非有限值必须在这里拒绝。
+        if not math.isfinite(timeout) or timeout <= 0:
             return self._error_result(
                 request,
                 "invalid_timeout",
