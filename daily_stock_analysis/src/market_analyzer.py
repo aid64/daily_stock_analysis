@@ -1312,7 +1312,17 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                 reasons.append(f"上涨家数占比 {up_ratio:.0%}，亏钱效应较强")
             else:
                 reasons.append(f"上涨家数占比 {up_ratio:.0%}，市场分化")
-        index_changes = [idx.change_pct for idx in overview.indices if idx.change_pct is not None]
+        # 2026-12-02 修：原先只过滤 None，inf/nan 会通过——实测 `avg_change`
+        # 变 inf/nan 后 `min(100, 50 + avg*12)` 得 100（nan 比较全为 False，
+        # min 返回第一个参数），一个脏数据把指数维度打成满分，进而把整体
+        # 市场评分推向「强势」。
+        index_changes = [
+            float(idx.change_pct)
+            for idx in overview.indices
+            if idx.change_pct is not None
+            and isinstance(idx.change_pct, (int, float))
+            and math.isfinite(float(idx.change_pct))
+        ]
         if index_changes:
             avg_change = sum(index_changes) / len(index_changes)
             reasons.append(f"主要指数平均涨跌幅 {avg_change:+.2f}%")
@@ -1335,7 +1345,17 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                 reasons.append(f"advancers ratio {up_ratio:.0%}, downside pressure dominates")
             else:
                 reasons.append(f"advancers ratio {up_ratio:.0%}, breadth is mixed")
-        index_changes = [idx.change_pct for idx in overview.indices if idx.change_pct is not None]
+        # 2026-12-02 修：原先只过滤 None，inf/nan 会通过——实测 `avg_change`
+        # 变 inf/nan 后 `min(100, 50 + avg*12)` 得 100（nan 比较全为 False，
+        # min 返回第一个参数），一个脏数据把指数维度打成满分，进而把整体
+        # 市场评分推向「强势」。
+        index_changes = [
+            float(idx.change_pct)
+            for idx in overview.indices
+            if idx.change_pct is not None
+            and isinstance(idx.change_pct, (int, float))
+            and math.isfinite(float(idx.change_pct))
+        ]
         if index_changes:
             avg_change = sum(index_changes) / len(index_changes)
             reasons.append(f"average major-index change {avg_change:+.2f}%")
@@ -1543,7 +1563,17 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         if breadth_available:
             breadth_score = int(up_count / participants * 100)
 
-        index_changes = [idx.change_pct for idx in overview.indices if idx.change_pct is not None]
+        # 2026-12-02 修：原先只过滤 None，inf/nan 会通过——实测 `avg_change`
+        # 变 inf/nan 后 `min(100, 50 + avg*12)` 得 100（nan 比较全为 False，
+        # min 返回第一个参数），一个脏数据把指数维度打成满分，进而把整体
+        # 市场评分推向「强势」。
+        index_changes = [
+            float(idx.change_pct)
+            for idx in overview.indices
+            if idx.change_pct is not None
+            and isinstance(idx.change_pct, (int, float))
+            and math.isfinite(float(idx.change_pct))
+        ]
         index_available = bool(overview.indices and index_changes)
         index_score = 50
         if index_available:
