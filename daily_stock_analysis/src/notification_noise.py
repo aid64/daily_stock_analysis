@@ -15,7 +15,7 @@ import threading
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 try:  # pragma: no cover - Python <3.9 fallback is not expected in CI.
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -255,8 +255,18 @@ def _evaluate_notification_noise(
 ) -> NotificationNoiseDecision:
     route = str(route_type or "default").strip().lower() or "default"
     resolved_severity = normalize_notification_severity(route, severity)
-    dedup_ttl = max(0, int(getattr(config, "notification_dedup_ttl_seconds", 0) or 0))
-    cooldown = max(0, int(getattr(config, "notification_cooldown_seconds", 0) or 0))
+    # 2026-12-02 修：int() 无守卫——配置里 inf 抛 OverflowError、nan 抛
+    # ValueError，整个噪音判定崩溃（而本函数是 fail-open 设计，崩溃会走
+    # 外层 except 变成 should_send=True，等于噪音过滤被关掉）。
+    def _safe_seconds(value: Any) -> int:
+        try:
+            number = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return 0
+        return max(0, number)
+
+    dedup_ttl = _safe_seconds(getattr(config, "notification_dedup_ttl_seconds", 0) or 0)
+    cooldown = _safe_seconds(getattr(config, "notification_cooldown_seconds", 0) or 0)
     quiet_hours_raw = getattr(config, "notification_quiet_hours", "") or ""
     timezone_name = getattr(config, "notification_timezone", "") or ""
     min_severity_raw = str(getattr(config, "notification_min_severity", "") or "").strip().lower()

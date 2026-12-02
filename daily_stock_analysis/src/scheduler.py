@@ -306,8 +306,20 @@ class Scheduler:
         Note: The scheduler loop polls every {poll}s, so *interval_seconds*
         below {poll} will be clamped to {poll} to avoid promising unreachable precision.
         """.format(poll=_POLL_INTERVAL_SECONDS)
-        clamped_interval = max(_POLL_INTERVAL_SECONDS, int(interval_seconds))
-        if int(interval_seconds) < _POLL_INTERVAL_SECONDS:
+        # 2026-12-02 修：int(interval_seconds) 无守卫——inf 抛 OverflowError、
+        # nan 与 "abc" 抛 ValueError，后台任务注册整体失败。
+        try:
+            _interval = int(interval_seconds)
+        except (TypeError, ValueError, OverflowError):
+            logger.warning(
+                "后台任务 %s 的间隔 %r 不可解析，回落 %ds",
+                name or getattr(task, "__name__", "background_task"),
+                interval_seconds,
+                _POLL_INTERVAL_SECONDS,
+            )
+            _interval = _POLL_INTERVAL_SECONDS
+        clamped_interval = max(_POLL_INTERVAL_SECONDS, _interval)
+        if _interval < _POLL_INTERVAL_SECONDS:
             logger.warning(
                 "后台任务 %s 请求间隔 %ds，但调度循环每 %ds 轮询一次，已自动调整为 %ds",
                 name or getattr(task, "__name__", "background_task"),

@@ -10,6 +10,7 @@ is inferred.
 
 from __future__ import annotations
 
+import math
 import base64
 import html
 import mimetypes
@@ -576,6 +577,9 @@ def _number_text(value: object, *, suffix: str = "") -> str:
         number = float(value)
     except (TypeError, ValueError):
         return _clean_value(value, limit=18)
+    # 2026-12-02 修：非有限值会渲染成字面量 "inf"/"nan" 进图片。
+    if not math.isfinite(number):
+        return ""
     rendered = f"{number:.2f}".rstrip("0").rstrip(".")
     return f"{rendered}{suffix}"
 
@@ -602,6 +606,8 @@ def _signed_percent(value: object) -> str:
     except (TypeError, ValueError):
         text = _clean_value(value, limit=18)
         return text if "%" in text else f"{text}%" if text else ""
+    if not math.isfinite(number):
+        return ""
     return f"{number:+.2f}%"
 
 
