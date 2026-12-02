@@ -9,6 +9,7 @@ Tools:
 - get_analysis_context: historical analysis context from DB
 """
 
+import math
 import logging
 from datetime import date
 from threading import Lock
@@ -48,6 +49,21 @@ _fetcher_manager_singleton = None
 _fetcher_manager_lock = Lock()
 _DAILY_HISTORY_DEFAULT_DAYS = 60
 _DAILY_HISTORY_MAX_DAYS = 365
+
+
+def _finite_sort_key(value: Any) -> float:
+    """排序键：非有限/不可解析按 0。
+
+    2026-12-01 修：原先 `sorted(key=lambda x: float(x.get(...) or 0.0))`。
+    实测 inf 会排到第一位（一个脏数据成为「最大持仓」并进入 top_n 被送去
+    给 LLM 作上下文）；nan 让排序结果依赖输入顺序。
+    """
+    try:
+        number = float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    return number if math.isfinite(number) else 0.0
+
 
 
 def _get_fetcher_manager():
@@ -184,7 +200,7 @@ def _compact_portfolio_snapshot(snapshot: dict, include_positions: bool = False,
         positions = list(account.get("positions") or [])
         positions = sorted(
             positions,
-            key=lambda item: float((item or {}).get("market_value_base") or 0.0),
+            key=lambda item: _finite_sort_key((item or {}).get("market_value_base")),
             reverse=True,
         )
         account_payload = {
@@ -229,14 +245,14 @@ def _compact_portfolio_risk(risk: dict, top_n: int = 10) -> dict:
     top_positions = list(concentration.get("top_positions") or [])
     top_positions = sorted(
         top_positions,
-        key=lambda item: float((item or {}).get("weight_pct") or 0.0),
+        key=lambda item: _finite_sort_key((item or {}).get("weight_pct")),
         reverse=True,
     )[:top_n]
     stop_loss = risk.get("stop_loss", {}) or {}
     stop_items = list(stop_loss.get("items") or [])
     stop_items = sorted(
         stop_items,
-        key=lambda item: float((item or {}).get("loss_pct") or 0.0),
+        key=lambda item: _finite_sort_key((item or {}).get("loss_pct")),
         reverse=True,
     )[:top_n]
     drawdown = risk.get("drawdown", {}) or {}
