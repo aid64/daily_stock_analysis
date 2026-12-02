@@ -15,6 +15,7 @@ Risk flags use a two-level severity system:
 
 from __future__ import annotations
 
+import math
 import json
 import logging
 from typing import Optional
@@ -25,6 +26,21 @@ from src.agent.runner import try_parse_json
 
 logger = logging.getLogger(__name__)
 
+
+
+
+def _finite_confidence(value: Any, default: float) -> float:
+    """LLM 返回的置信度：非有限/不可解析回落 default。
+
+    2026-12-02 修：四个 agent 都用裸 float() 解析 confidence/risk_score。
+    实测 inf/nan 原样通过——`confidence=inf` 会让下游加权总分变成 inf，
+    `min(1.0, inf/100)` 则悄悄变成 1.0（一个脏数据成为「最高置信度」）。
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
 
 class RiskAgent(BaseAgent):
     agent_name = "risk"
@@ -110,7 +126,7 @@ from your search results. Do NOT invent risks.
         return AgentOpinion(
             agent_name=self.agent_name,
             signal=_risk_to_signal(parsed.get("risk_level", "none")),
-            confidence=float(parsed.get("risk_score", 50)) / 100.0,
+            confidence=_finite_confidence(parsed.get("risk_score", 50), 50.0) / 100.0,
             reasoning=parsed.get("reasoning", ""),
             raw_data=parsed,
         )
