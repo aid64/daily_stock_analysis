@@ -11,6 +11,7 @@ A股自选股智能分析系统 - 搜索服务模块
 4. 搜索结果缓存和格式化
 """
 
+import math
 import logging
 import multiprocessing
 import re
@@ -103,7 +104,12 @@ def _call_topic_news_in_subprocess(
     deadline: Optional[float] = None,
 ) -> "SearchResponse":
     """Execute a topic-news provider chain with a hard, process-level deadline."""
-    wait_seconds = max(0.01, float(timeout_seconds))
+    # 2026-12-02 修：`max(0.01, inf)` 仍是 inf → time.sleep(inf) 挂死。
+    try:
+        _wait = float(timeout_seconds)
+    except (TypeError, ValueError):
+        _wait = 0.01
+    wait_seconds = max(0.01, _wait) if math.isfinite(_wait) else 0.01
     if not _SEARCH_TIMEOUT_WORKER_SLOTS.acquire(blocking=False):
         raise RuntimeError("题材新闻搜索并发已满，请稍后重试")
 
@@ -1915,7 +1921,12 @@ class SearXNGSearchProvider(BaseSearchProvider):
             for key in ("mean", "median"):
                 value = all_timing.get(key)
                 if isinstance(value, (int, float)):
-                    return float(value)
+                    number = float(value)
+                    # 2026-12-02 修：非有限的 latency 作为第二排序键同样
+                    # 会破坏排序；回落 inf（= 排最后）是本函数的既有语义。
+                    if math.isfinite(number):
+                        return number
+        # 有意返回 inf：作为排序键让「无延迟数据」的实例排最后。
         return float("inf")
 
     @classmethod
@@ -1938,7 +1949,12 @@ class SearXNGSearchProvider(BaseSearchProvider):
                 continue
             timing = (item.get("timing") or {}).get("search") or {}
             uptime = timing.get("success_percentage")
-            if not isinstance(uptime, (int, float)) or float(uptime) <= 0:
+            # 2026-12-02 修：排序键是 `(-uptime, latency, url)`，uptime=inf
+            # 时 `-inf` 排最前、nan 让比较失去全序——实测两者都会排在
+            # 正常实例（95%）之前，脏数据成为首选搜索实例。
+            if not isinstance(uptime, (int, float)):
+                continue
+            if not math.isfinite(float(uptime)) or float(uptime) <= 0:
                 continue
 
             ranked.append(
