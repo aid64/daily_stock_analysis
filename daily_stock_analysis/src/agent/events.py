@@ -138,9 +138,16 @@ def _read_quote_float(quote: Any, *field_names: str) -> Optional[float]:
                 continue
 
         try:
-            return float(raw_value)
+            number = float(raw_value)
         except (TypeError, ValueError):
             continue
+        # 2026-12-02 修：本函数是告警触发判断的取值入口（events 与
+        # alert_service 都用它读涨跌幅）。实测 inf/nan 原样返回：
+        # `inf >= threshold` 恒 True → 每次轮询都误触发；
+        # `nan >= threshold` 恒 False → 告警永不触发。
+        if not math.isfinite(number):
+            continue
+        return number
 
     return None
 
@@ -340,7 +347,14 @@ class EventMonitor:
             if quote is None:
                 return None
 
-            current_price = float(getattr(quote, "price", 0) or 0)
+            # 2026-12-02 修：inf <= 0 为 False，`inf >= rule.price` 恒 True
+            # → 每次轮询都误触发价格告警。
+            try:
+                current_price = float(getattr(quote, "price", 0) or 0)
+            except (TypeError, ValueError):
+                return None
+            if not math.isfinite(current_price):
+                return None
             if current_price <= 0:
                 return None
 
