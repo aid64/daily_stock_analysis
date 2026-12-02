@@ -3,6 +3,8 @@
 # Licensed under Apache-2.0 and modified for daily_stock_analysis.
 """L2 LLM ranker — relative ranking of shortlisted candidates."""
 
+from typing import Any
+import math
 import copy
 import json
 import logging
@@ -20,6 +22,25 @@ from src.services.screening.normalize import (
     safe_text,
 )
 
+
+
+
+def _safe_int(value: Any, *, default: int = 0) -> int:
+    """调用方传入的预算/上限参数 → int；非有限/不可解析回落 default。
+
+    2026-12-03 修：`max_chars` / `budget` / `max_tokens` 都是外部参数，
+    裸 `int()` 在 inf 上抛 OverflowError、nan 与 "abc" 上抛 ValueError，
+    整个筛选 LLM 调用失败（提示词构造阶段就炸）。
+    """
+    if value is None:
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return int(number)
 
 def _normalize_code(value: object) -> str:
     # Candidate codes and LLM ranking JSON code fields are structured, so
@@ -317,7 +338,7 @@ def _build_bounded_ranking_prompt(
         "",
         identity_text,
     )
-    context_budget = max(int(max_chars) - len(base_min) - 80, 0)
+    context_budget = max(_safe_int(max_chars) - len(base_min) - 80, 0)
     context_text = _truncate_prompt_text(context, context_budget, "context", trimmed)
 
     prompt_without_candidates = _render_ranking_prompt(
@@ -325,7 +346,7 @@ def _build_bounded_ranking_prompt(
         context_text,
         "",
     )
-    candidate_budget = max(int(max_chars) - len(prompt_without_candidates), 0)
+    candidate_budget = max(_safe_int(max_chars) - len(prompt_without_candidates), 0)
     candidates_text = _fit_candidate_prompt_lines(candidates, candidate_budget, trimmed)
     prompt = _render_ranking_prompt(
         _truncate_prompt_text(hints, 900, "hints", trimmed),
@@ -334,7 +355,7 @@ def _build_bounded_ranking_prompt(
     )
 
     if len(prompt) > max_chars:
-        overflow = len(prompt) - int(max_chars)
+        overflow = len(prompt) - _safe_int(max_chars)
         context_text = _truncate_prompt_text(
             context_text,
             max(len(context_text) - overflow - 80, 0),
@@ -346,7 +367,7 @@ def _build_bounded_ranking_prompt(
             context_text,
             "",
         )
-        candidate_budget = max(int(max_chars) - len(prompt_without_candidates), 0)
+        candidate_budget = max(_safe_int(max_chars) - len(prompt_without_candidates), 0)
         candidates_text = _fit_candidate_prompt_lines(candidates, candidate_budget, trimmed)
         prompt = _render_ranking_prompt(
             _truncate_prompt_text(hints, 600, "hints", trimmed),
@@ -356,7 +377,7 @@ def _build_bounded_ranking_prompt(
 
     if len(prompt) > max_chars:
         marker = f"\n...{_PROMPT_TRIM_MARKER}:hard_cap"
-        prompt = prompt[: max(int(max_chars) - len(marker), 0)].rstrip() + marker
+        prompt = prompt[: max(_safe_int(max_chars) - len(marker), 0)].rstrip() + marker
         trimmed.append("hard_cap")
 
     if trimmed and degradation is not None:
@@ -413,7 +434,7 @@ def _fit_candidate_prompt_lines(
     if len(full_text) <= budget:
         return full_text
 
-    available = max(int(budget) - len(marker) - 1, 0)
+    available = max(_safe_int(budget) - len(marker) - 1, 0)
     if available <= 0:
         trimmed.append("candidate_details")
         return marker[:budget]
@@ -563,8 +584,8 @@ def _call_llm(
             kwargs["messages"] = messages
             kwargs["timeout"] = timeout_sec
             kwargs["num_retries"] = 0
-            if max_tokens is not None and int(max_tokens) > 0:
-                kwargs["max_tokens"] = int(max_tokens)
+            if max_tokens is not None and _safe_int(max_tokens) > 0:
+                kwargs["max_tokens"] = _safe_int(max_tokens)
             if json_mode:
                 kwargs["response_format"] = {"type": "json_object"}
             kwargs = _apply_screening_litellm_generation_params(
@@ -946,8 +967,8 @@ def _call_litellm_router(
                 "timeout": timeout_sec,
                 "num_retries": 0,
             }
-            if max_tokens is not None and int(max_tokens) > 0:
-                kwargs["max_tokens"] = int(max_tokens)
+            if max_tokens is not None and _safe_int(max_tokens) > 0:
+                kwargs["max_tokens"] = _safe_int(max_tokens)
             if json_mode:
                 kwargs["response_format"] = {"type": "json_object"}
             kwargs = _apply_screening_litellm_generation_params(
