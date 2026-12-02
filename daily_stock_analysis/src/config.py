@@ -10,6 +10,7 @@ A股自选股智能分析系统 - 配置管理模块
 3. 提供类型安全的配置访问接口
 """
 
+import math
 import json
 import logging
 import os
@@ -328,6 +329,19 @@ def parse_env_float(
                 default,
             )
             parsed = float(default)
+
+    # 2026-12-02 修：`float("inf")`/`float("nan")` 能通过下面的夹紧——
+    # `nan < minimum` 与 `nan > maximum` 都为 False，所以 nan 两个夹紧都绕过；
+    # inf 只有在调用方给了 maximum 时才被挡住（没给就原样返回）。
+    # 对比 parse_env_int：同样的输入会回落默认值，因为它先 int() 失败。
+    if not math.isfinite(parsed):
+        logger.warning(
+            "%s=%r is not a finite number; falling back to %s",
+            field_name,
+            raw_value,
+            default,
+        )
+        parsed = float(default)
 
     if minimum is not None and parsed < minimum:
         logger.warning(
