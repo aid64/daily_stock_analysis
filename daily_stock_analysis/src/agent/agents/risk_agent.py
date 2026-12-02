@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 import json
 import logging
-from typing import Optional
+from typing import Any, Optional
 
 from src.agent.agents.base_agent import BaseAgent
 from src.agent.protocols import AgentContext, AgentOpinion
