@@ -6,10 +6,11 @@ Provides database access helpers for backtest tables.
 
 from __future__ import annotations
 
+import math
 import json
 import logging
 from datetime import date, datetime, timedelta
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from sqlalchemy import and_, delete, desc, func, or_, select
 
@@ -32,6 +33,20 @@ BacktestResultContextRow = Tuple[
     Optional[int],
 ]
 
+
+
+
+def _safe_page_int(value: Any, default: int) -> int:
+    """窗口/分页参数 → int；非有限/不可解析回落 default。"""
+    if value is None:
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return int(number)
 
 class BacktestRepository:
     """DB access layer for backtesting."""
@@ -500,7 +515,7 @@ class BacktestRepository:
         if analysis_date_to is not None:
             conditions.append(BacktestResult.analysis_date <= analysis_date_to)
         if days:
-            cutoff = datetime.now() - timedelta(days=int(days))
+            cutoff = datetime.now() - timedelta(days=_safe_page_int(days, 0))
             conditions.append(BacktestResult.evaluated_at >= cutoff)
         return conditions
 

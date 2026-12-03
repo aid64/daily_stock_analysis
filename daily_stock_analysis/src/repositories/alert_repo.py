@@ -6,6 +6,7 @@ Provides DB access helpers for alert-center P1 API tables.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -19,6 +20,25 @@ from src.storage import (
     DatabaseManager,
 )
 
+
+
+
+def _safe_page_int(value: Any, default: int) -> int:
+    """分页参数 → int；非有限/不可解析回落 default。
+
+    2026-12-03 修：`limit` / `page` / `page_size` / `offset` 都是 API 查询
+    参数，裸 `int()` 在 inf 上抛 OverflowError、nan 与 "abc" 上抛 ValueError、
+    None 上抛 TypeError——一个 `?limit=inf` 就能让列表接口 500。
+    """
+    if value is None:
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return int(number)
 
 class AlertRepository:
     """DB access layer for alert rules and read-only alert history."""
@@ -102,7 +122,7 @@ class AlertRepository:
             return list(rows), int(total)
 
     def list_enabled_rules(self, *, limit: int = 1000) -> List[AlertRuleRecord]:
-        safe_limit = max(1, min(int(limit), 1000))
+        safe_limit = max(1, min(_safe_page_int(limit, 1), 1000))
         with self.db.get_session() as session:
             rows = session.execute(
                 select(AlertRuleRecord)

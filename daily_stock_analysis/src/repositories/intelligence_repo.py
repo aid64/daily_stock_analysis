@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -11,6 +12,25 @@ from sqlalchemy.exc import IntegrityError
 
 from src.storage import DatabaseManager, IntelligenceItem, IntelligenceSource, INTELLIGENCE_ITEM_NULL_SCOPE_VALUE
 
+
+
+
+def _safe_page_int(value: Any, default: int) -> int:
+    """分页参数 → int；非有限/不可解析回落 default。
+
+    2026-12-03 修：`limit` / `page` / `page_size` / `offset` 都是 API 查询
+    参数，裸 `int()` 在 inf 上抛 OverflowError、nan 与 "abc" 上抛 ValueError、
+    None 上抛 TypeError——一个 `?limit=inf` 就能让列表接口 500。
+    """
+    if value is None:
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return int(number)
 
 class IntelligenceRepository:
     """DB access layer for configurable intelligence sources and items."""
@@ -69,8 +89,8 @@ class IntelligenceRepository:
         if market:
             conditions.append(IntelligenceSource.market == market)
         where_clause = and_(*conditions) if conditions else True
-        safe_page = max(1, int(page))
-        safe_size = max(1, min(int(page_size), 100))
+        safe_page = max(1, _safe_page_int(page, 1))
+        safe_size = max(1, min(_safe_page_int(page_size, 1), 100))
         with self.db.get_session() as session:
             total = session.execute(
                 select(func.count(IntelligenceSource.id)).select_from(IntelligenceSource).where(where_clause)
@@ -181,8 +201,8 @@ class IntelligenceRepository:
             published_cutoff = datetime.now() - timedelta(days=max(1, int(published_days)))
             conditions.append(IntelligenceItem.published_at >= published_cutoff)
         where_clause = and_(*conditions) if conditions else True
-        safe_page = max(1, int(page))
-        safe_size = max(1, min(int(page_size), 100))
+        safe_page = max(1, _safe_page_int(page, 1))
+        safe_size = max(1, min(_safe_page_int(page_size, 1), 100))
         with self.db.get_session() as session:
             total = session.execute(
                 select(func.count(IntelligenceItem.id)).select_from(IntelligenceItem).where(where_clause)

@@ -6,6 +6,7 @@ Provides DB access helpers for portfolio account/events/snapshot tables.
 
 from __future__ import annotations
 
+import math
 import logging
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -29,6 +30,20 @@ from src.storage import (
 
 logger = logging.getLogger(__name__)
 
+
+
+
+def _finite_or_zero(value: Any) -> float:
+    """写入数据库的数值：非有限/不可解析按 0.0。
+
+    2026-12-03 修：`float(item["quantity"])` 等 6 处无守卫——inf/nan 会直接
+    写进持仓表，随后所有基于持仓的计算（市值、集中度、盈亏）都被污染。
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return number if math.isfinite(number) else 0.0
 
 class DuplicateTradeUidError(Exception):
     """Raised when trade_uid conflicts with existing record in one account."""
@@ -902,12 +917,12 @@ class PortfolioRepository:
                         symbol=item["symbol"],
                         market=item["market"],
                         currency=item["currency"],
-                        quantity=float(item["quantity"]),
-                        avg_cost=float(item["avg_cost"]),
-                        total_cost=float(item["total_cost"]),
-                        last_price=float(item["last_price"]),
-                        market_value_base=float(item["market_value_base"]),
-                        unrealized_pnl_base=float(item["unrealized_pnl_base"]),
+                        quantity=_finite_or_zero(item["quantity"]),
+                        avg_cost=_finite_or_zero(item["avg_cost"]),
+                        total_cost=_finite_or_zero(item["total_cost"]),
+                        last_price=_finite_or_zero(item["last_price"]),
+                        market_value_base=_finite_or_zero(item["market_value_base"]),
+                        unrealized_pnl_base=_finite_or_zero(item["unrealized_pnl_base"]),
                         valuation_currency=valuation_currency,
                     )
                 )
@@ -1087,12 +1102,12 @@ class PortfolioRepository:
                         symbol=item["symbol"],
                         market=item["market"],
                         currency=item["currency"],
-                        quantity=float(item["quantity"]),
-                        avg_cost=float(item["avg_cost"]),
-                        total_cost=float(item["total_cost"]),
-                        last_price=float(item["last_price"]),
-                        market_value_base=float(item["market_value_base"]),
-                        unrealized_pnl_base=float(item["unrealized_pnl_base"]),
+                        quantity=_finite_or_zero(item["quantity"]),
+                        avg_cost=_finite_or_zero(item["avg_cost"]),
+                        total_cost=_finite_or_zero(item["total_cost"]),
+                        last_price=_finite_or_zero(item["last_price"]),
+                        market_value_base=_finite_or_zero(item["market_value_base"]),
+                        unrealized_pnl_base=_finite_or_zero(item["unrealized_pnl_base"]),
                         valuation_currency=valuation_currency,
                     )
                 )

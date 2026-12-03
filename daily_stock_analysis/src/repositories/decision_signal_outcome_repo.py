@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -17,7 +18,26 @@ from src.storage import (
 )
 
 
+def _safe_page_int(value: Any, default: int) -> int:
+    """分页参数 → int；非有限/不可解析回落 default。
+
+    2026-12-03 修：`limit` / `page` / `page_size` / `offset` 都是 API 查询
+    参数，裸 `int()` 在 inf 上抛 OverflowError、nan 与 "abc" 上抛 ValueError、
+    None 上抛 TypeError——一个 `?limit=inf` 就能让列表接口 500。
+    """
+    if value is None:
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return int(number)
+
 @dataclass(frozen=True)
+
+
 class OutcomeStatsRow:
     """Outcome row plus the live signal fields required by profile calibration."""
 
@@ -44,8 +64,8 @@ class DecisionSignalOutcomeRepository:
         offset: int = 0,
         limit: int = 100,
     ) -> List[DecisionSignalRecord]:
-        safe_limit = max(1, min(int(limit), 500))
-        safe_offset = max(0, int(offset))
+        safe_limit = max(1, min(_safe_page_int(limit, 1), 500))
+        safe_offset = max(0, _safe_page_int(offset, 0))
         conditions = []
         if signal_id is not None:
             conditions.append(DecisionSignalRecord.id == signal_id)
@@ -145,8 +165,8 @@ class DecisionSignalOutcomeRepository:
         page: int = 1,
         page_size: int = 20,
     ) -> Tuple[List[DecisionSignalOutcomeRecord], int]:
-        safe_page = max(1, int(page))
-        safe_page_size = max(1, min(int(page_size), 100))
+        safe_page = max(1, _safe_page_int(page, 1))
+        safe_page_size = max(1, min(_safe_page_int(page_size, 1), 100))
         conditions = []
         if signal_id is not None:
             conditions.append(DecisionSignalOutcomeRecord.signal_id == signal_id)

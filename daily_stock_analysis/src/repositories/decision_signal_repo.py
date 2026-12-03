@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -21,7 +22,26 @@ from src.storage import (
 )
 
 
+def _safe_page_int(value: Any, default: int) -> int:
+    """分页参数 → int；非有限/不可解析回落 default。
+
+    2026-12-03 修：`limit` / `page` / `page_size` / `offset` 都是 API 查询
+    参数，裸 `int()` 在 inf 上抛 OverflowError、nan 与 "abc" 上抛 ValueError、
+    None 上抛 TypeError——一个 `?limit=inf` 就能让列表接口 500。
+    """
+    if value is None:
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return int(number)
+
 @dataclass
+
+
 class DecisionSignalCreateResult:
     """Outcome of an idempotent DecisionSignal create attempt."""
 
@@ -200,8 +220,8 @@ class DecisionSignalRepository:
             expires_to=expires_to,
         )
         where_clause = and_(*conditions) if conditions else True
-        safe_page = max(1, int(page))
-        safe_page_size = max(1, min(int(page_size), 100))
+        safe_page = max(1, _safe_page_int(page, 1))
+        safe_page_size = max(1, min(_safe_page_int(page_size, 1), 100))
         offset = (safe_page - 1) * safe_page_size
 
         with self.db.get_session() as session:
@@ -227,7 +247,7 @@ class DecisionSignalRepository:
         limit: int = 1,
     ) -> List[DecisionSignalRecord]:
         self.expire_due_signals()
-        safe_limit = max(1, min(int(limit), 100))
+        safe_limit = max(1, min(_safe_page_int(limit, 1), 100))
         conditions = [
             DecisionSignalRecord.status == "active",
             DecisionSignalRecord.stock_code.in_(stock_codes),

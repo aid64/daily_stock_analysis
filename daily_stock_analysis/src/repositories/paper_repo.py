@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import math
 import json
 import sqlite3
 import threading
@@ -23,7 +24,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, Optional, Sequence
+from typing import Any, Iterable, Optional, Sequence
 
 SCHEMA_VERSION = 1
 
@@ -79,6 +80,20 @@ CREATE INDEX IF NOT EXISTS idx_events_slot_seq ON events(slot, seq);
 CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, id);
 """
 
+
+
+
+def _safe_page_int(value: Any, default: int) -> int:
+    """分页/窗口参数 → int；非有限/不可解析回落 default。"""
+    if value is None:
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return int(number)
 
 class PaperStoreError(RuntimeError):
     """纸面账本存储层错误（初始化失败/约束冲突/结构漂移）。"""
@@ -264,7 +279,7 @@ class PaperStore:
         return self._conn().execute(
             f"SELECT id, topic, dedup_key, slot, trading_day, content, status, attempts"
             f" FROM outbox WHERE status IN ({marks}) ORDER BY id LIMIT ?",
-            (*statuses, int(limit))).fetchall()
+            (*statuses, _safe_page_int(limit, 50))).fetchall()
 
     def mark_outbox(self, outbox_id: int, status: str, error: Optional[str] = None) -> None:
         if status not in ("pending", "queued", "acknowledged", "failed", "uncertain"):
