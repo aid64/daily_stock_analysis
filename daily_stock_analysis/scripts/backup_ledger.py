@@ -175,6 +175,7 @@ def run_backup(retention: int = RETENTION_DEFAULT, verify: bool = False) -> Path
     _copy_if_exists(_OUTPUT / "decision_snapshot", day_dir / "decision_snapshot")
     _copy_if_exists(_OUTPUT / "order_sheets", day_dir / "order_sheets")
     _copy_if_exists(_OUTPUT / "simulation_ledger", day_dir / "simulation_ledger")
+    _copy_if_exists(_OUTPUT / "v6_paper_ledger.json", day_dir / "v6_paper_ledger.json")
 
     deck_dst = day_dir / "dsa-strategy-validation" / "compare_strategies.json"
     deck_copied = _copy_if_exists(_DECK_DIR / "compare_strategies.json", deck_dst)

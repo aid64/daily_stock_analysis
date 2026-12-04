@@ -2421,6 +2421,13 @@ def run_intraday(dry: bool) -> str:
     return out
 
 
+def _retired_slots(led: dict) -> set[str]:
+    """返回台账 `_control.retired_slots` 中已退役的槽位集合（默认空集，零破坏）。"""
+    ctrl = led.get("_control") if isinstance(led, dict) else None
+    raw = (ctrl or {}).get("retired_slots") or ()
+    return {str(s) for s in raw if s}
+
+
 def e2_gate(led: dict, px: dict, dry: bool) -> list[str]:
     """E2 转债估值择时：全市场转债中位数自峰值回撤 → E 槽减半/恢复（峰值回撤响应机制）。
 
@@ -2430,6 +2437,8 @@ def e2_gate(led: dict, px: dict, dry: bool) -> list[str]:
     逐日积累进 credit_watch.median_history; 缺数据保持仓位（median=0 不得当作 -100% 回撤）。
     恢复满仓=按减半前登记数量买回（登记持久于 _control，缺登记则按现有持仓×2）；
     减半/恢复均按 apply_orders 实际结果转状态与报消息，卖买被拒时保持原状态待下轮重试。"""
+    if "E_可转债双低" in _retired_slots(led):
+        return []
     ctrl = led.setdefault("_control", {})
     msgs: list[str] = []
     # 先补执行上一轮挂起的减半/恢复（2026-11-23）：E2 信号在收盘算出但撮合窗
@@ -2694,9 +2703,10 @@ def erp_scale_pass(led: dict, px: dict, dry: bool) -> list[str]:
         return []
     scaled = ctrl.setdefault("erp_scaled", {})
     msgs: list[str] = []
+    retired = _retired_slots(led)
     for s in _erp_scale_slots():
-        if scaled.get(s):
-            continue  # 已缩放: 不重复减半
+        if s in retired or scaled.get(s):
+            continue  # 已退役或已缩放: 不重复减半
         slot = led.get("strategies", {}).get(s)
         if slot is None:
             continue
@@ -2941,6 +2951,8 @@ def north_decision(pct: float) -> str:
 
 def e_take_profit_pass(led: dict, px: dict, dry: bool) -> list[str]:
     """E 槽单券止盈: 持仓券现价≥130 元(强赎博弈区) → 全部卖出落袋。社区共识口径。"""
+    if "E_可转债双低" in _retired_slots(led):
+        return []
     slot = led["strategies"].get("E_可转债双低")
     if not slot:
         return []
@@ -2991,6 +3003,8 @@ def north_rebalance(led: dict, px: dict, dry: bool) -> list[str]:
     现值是否为"官方每日净买入"无法证实。拿未证实字段驱动真金交易不负责任,
     故本槽只做前向观察记录, 等字段语义有官方结论后再评估是否恢复交易。
     信号计算保留(纯函数 north_percentile/north_decision 仍可测)。"""
+    if "L_北向择时" in _retired_slots(led):
+        return []
     slot = led["strategies"].get("L_北向择时")
     if not slot:
         return []
@@ -3539,8 +3553,16 @@ def _subtask_registry_pass(led: dict, ctrl: dict, registry_key: str, key: str,
             done[key] = []
         msgs.append(f"【{tag}调仓】非撮合时段, {tag}调仓顺延 (待撮合窗续做)")
         return msgs
+    retired = _retired_slots(led)
     ok = list(done.get(key)) if isinstance(done.get(key), list) else []
-    deferred = tuple(label for label in defer_labels if label not in ok)
+    deferred = tuple(
+        label for label in defer_labels
+        if label not in ok
+        and not any(
+            t_lbl == label and t_slots and all(s in retired for s in t_slots)
+            for t_lbl, t_slots, _ in tasks
+        )
+    )
     if deferred:
         # 周期首日开盘时当日 bar 尚不存在，引擎会返回上一周期目标；
         # 不登记成功，留到 15:00 收盘按当日 bar 重算。
@@ -3548,6 +3570,9 @@ def _subtask_registry_pass(led: dict, ctrl: dict, registry_key: str, key: str,
     for label, slots, call in tasks:
         if label in ok or label in deferred:
             continue  # 幂等 / 周期首日延后: 不执行不登记
+        if slots and all(s in retired for s in slots):
+            ok.append(label)
+            continue  # 已退役槽位直接记完成，不拉数据/不调仓
         if gate is not None and not gate():
             # 开盘窗已过: 不再启动新子任务（慢预取仍会耗时），留到收盘续做。
             msgs.append(f"【顺延】{tag}开盘窗已过, 剩余子任务待收盘")

@@ -20,7 +20,7 @@ import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional
 
 
 def _git_sha() -> Optional[str]:
@@ -53,10 +53,9 @@ class ExperimentRun:
     status: str = "completed"
 
 
-# 运行状态：completed=产出有效结果；failed=运行崩溃/未产出；smoke=冒烟
-# （合成数据/连通性检查）。DSR 的 N 只数 completed——但注意诚实边界：
-# 一次"跑完且结果难看"的实验仍是 completed，禁止为缩小 N 标成 failed。
-VALID_STATUSES = ("completed", "failed", "smoke")
+# 运行状态：completed=研究试验产出有效结果；failed=运行崩溃/未产出；smoke=冒烟；
+# operational=日常运营心跳（如 paper tracking 每日导出，不计入 DSR 研究试验数 N）。
+VALID_STATUSES = ("completed", "failed", "smoke", "operational")
 
 
 def record_run(

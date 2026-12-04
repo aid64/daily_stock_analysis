@@ -16,14 +16,14 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
-from datetime import date, datetime
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-_ROOT = Path(__file__).resolve().parents[2]      # 仓库根（mandate.yaml）
+_ROOT = Path(__file__).resolve().parents[3]      # 仓库根（mandate.yaml）
 _LEDGER_PATH = (
     Path(__file__).resolve().parents[2] / "output" / "simulation_ledger"
     / "ledger.json"

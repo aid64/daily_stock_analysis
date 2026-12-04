@@ -98,3 +98,13 @@ class TestStatusFilter:
             fh.write(json.dumps({"run_id": "legacy_0002", "params": {}, "tags": {}}) + "\n")
         breakdown = trial_status_breakdown(runs_dir)
         assert breakdown == {"completed": 1, "failed": 1, "smoke": 0, "legacy": 1}
+
+    def test_operational_excluded_from_completed_trials(self, runs_dir):
+        record_run({"p": 1}, runs_dir=runs_dir, status="completed")
+        record_run({"kind": "paper_tracking"}, runs_dir=runs_dir, status="operational")
+        assert count_trials(runs_dir) == 1
+        assert count_trials(runs_dir, status="operational") == 1
+        assert count_trials(runs_dir, status=None) == 2
+        breakdown = trial_status_breakdown(runs_dir)
+        assert breakdown["operational"] == 1
+        assert breakdown["completed"] == 1

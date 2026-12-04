@@ -3,13 +3,13 @@
 > 定位：前向纸面对比盘的槽位与资金、调度与撮合窗、三闸、审计三态与已知局限运维真源
 > 状态：真源
 > 关联：[文档索引](INDEX.md)、[已知问题与结论一页摘要](strategy-compare-deck-known-issues.md)、[数据源矩阵](data-source-matrix.md)、[真钱执行手册](real-money-playbook.md)、[决策层变更留痕](decision-layer-changelog.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-03
+> 最近修订：2026-12-04
 
-> 运维范围说明：按 [v6.0 策略重构计划](REFACTOR-PLAN-STRATEGY-CENTRIC.md)（Wave 3），本对比盘定位为**执行管道与滑点演练场**（不替代 `quant_research` 多年历史回测做策略选拔），18 槽将收敛为 5–6 个核心活槽，下文历史审计过程日志（§2.6–§2.104）将同步拆分归档。现行核心机制以 §1、§2.1 与 `scripts/compare_deck_runner.py` / `scripts/compare_deck_audit.py` 为准；策略证据存放在本地 `.scratch/dsa-strategy-validation/`（不入库）。
+> 运维范围说明：按 [v6.0 策略重构计划](REFACTOR-PLAN-STRATEGY-CENTRIC.md)（Wave 3），本对比盘定位为**执行管道与滑点演练场**（不替代 `quant_research` 多年历史回测做策略选拔）。2026-12-04 已在 `scripts/compare_deck_runner.py` 新增 `_control.retired_slots` 退役机制，将 18 槽收敛为 **6 个核心活跃槽**（`A_动量` / `C_沪深300持有` / `D_红利低波持有` / `E_可转债双低` / `M_筹码集中度` / `X_事件套利`），退役 12 个零成交死锁或 ¥1.3 万不免五磨损/冷启动超时槽（`B/F/F2/G/H/I/J/K/L/N/O/Y`），并停用仅供 `H_MWU_CB` 使用的 `DSA_Deck_Precompute` 计划任务。下文历史审计过程日志（§2.6–§2.104）保留作只读追溯。现行核心机制以 §1、§2.1 与 `scripts/compare_deck_runner.py` / `scripts/compare_deck_audit.py` 为准；策略证据存放在本地 `.scratch/dsa-strategy-validation/`（不入库）。
 
 ## 1. 槽位与资金
 
-每槽起始本金 ¥12,411（Y 槽逆回购名义 ¥12,000+现金 ¥411）（前向纸面跟踪：真实价格/整手/佣金，非券商下单）。共 **18 槽**（A/B/C/D/E/F/F2/G/H/I/J/K/L/M/N/O/X/Y；H_MWU_CB 融合槽已激活，CB price feed 由 PIT 生成）：
+每槽起始本金 ¥12,411（Y 槽逆回购名义 ¥12,000+现金 ¥411）（前向纸面跟踪：真实价格/整手/佣金，非券商下单）。历史建账 **18 槽**，2026-12-04 起通过 `_control.retired_slots` 保持 **6 活槽 + 12 退役槽**（退役槽停止新拉数与新调仓，保留历史净值追溯）：
 
 | 槽位 | 策略 | 调仓 | 备注 |
 |---|---|---|---|

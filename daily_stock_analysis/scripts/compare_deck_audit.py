@@ -904,11 +904,15 @@ def main() -> int:
         except Exception:
             return None
 
-    task_results = {n: _last_result(n) for n in
-                    ("DSA_Deck_Intraday", "DSA_Deck_Close", "DSA_Deck_Open",
-                     "DSA_Ledger_Backup", "DSA_PIT_Daily", "DSA_PIT_Close",
-                     "DSA_PIT_WeeklyFull", "DSA_Deck_Precompute",
-                     "DSA_Offsite_Copy")}
+    _retired = set(((led.get("_control") or {}).get("retired_slots") or ())) if isinstance(led, dict) else set()
+    _audit_tasks = [
+        "DSA_Deck_Intraday", "DSA_Deck_Close", "DSA_Deck_Open",
+        "DSA_Ledger_Backup", "DSA_PIT_Daily", "DSA_PIT_Close",
+        "DSA_PIT_WeeklyFull", "DSA_Offsite_Copy", "DSA_V6_CrossAsset_1430",
+    ]
+    if "H_MWU_CB融合" not in _retired:
+        _audit_tasks.append("DSA_Deck_Precompute")
+    task_results = {n: _last_result(n) for n in _audit_tasks}
     # 0x800710E0 = Task Scheduler 拒绝重复实例（IgnoreNew）。以执行日志为准：
     # 最近一轮 intraday exit=0 时不应把调度器拒绝算成 runner 失败。
     intraday_exit = (recent.get("intraday") or {}).get("exit")

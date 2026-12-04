@@ -584,6 +584,7 @@ def _print_plan(pit_table: pd.DataFrame, capital: float,
                 "recent_absent_rebalances": recent_absent},
         metrics={"n_targets": len(positive), "n_buffer": len(queue_zero)},
         tags={"kind": "paper_tracking"},
+        status="operational",
     )
     return 0
 
@@ -647,6 +648,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                      "modeled_commission": summary["modeled_commission"],
                      "final_value": summary["final_value"]},
             tags={"kind": "paper_tracking_record", "quarter": quarter},
+            status="operational",
         )
         return 0
 
