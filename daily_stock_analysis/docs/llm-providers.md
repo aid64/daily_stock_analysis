@@ -1,8 +1,9 @@
 # LLM 服务商配置指南
 
-> 定位：本文面向首次配置用户，说明如何选择 LLM 配置方式、如何把 Web 设置页「AI 模型配置」预设映射到 .env / GitHub Actions，以及如何处理常见检… ｜ 最近修订：2026-09-03
-> 状态：参考
-> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 定位：说明 LLM 配置方式选择、Web 设置页预设到 `.env` / Actions 的映射关系与常见诊断建议
+> 状态：上游继承（参考）
+> 关联：[文档索引](INDEX.md)、[LLM 配置指南](LLM_CONFIG_GUIDE.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
 本文面向首次配置用户，说明如何选择 LLM 配置方式、如何把 Web 设置页「AI 模型配置」预设映射到 `.env` / GitHub Actions，以及如何处理常见检测错误。
 

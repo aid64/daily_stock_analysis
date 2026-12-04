@@ -148,9 +148,10 @@
 ### 方式二：[客户端配置教程](https://www.bilibili.com/video/BV11FEb66Eyr/) / 本地运行 / Docker 部署
 
 ```bash
-# 克隆项目
-git clone https://github.com/ZhuLinsen/daily_stock_analysis.git && cd daily_stock_analysis
-cd daily_stock_analysis  # 进入项目子目录
+# 克隆本仓库（本仓库为基于上游 ZhuLinsen/daily_stock_analysis 分叉的双项目私有工作站，
+# 含 daily_stock_analysis/ 与 quant_research/ 两个独立子项目；上游原仓为单层根目录）
+git clone https://github.com/aid64/daily_stock_analysis.git && cd daily_stock_analysis
+cd daily_stock_analysis  # 进入主项目子目录
 
 # 安装依赖
 pip install -r requirements.txt

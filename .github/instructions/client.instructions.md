@@ -4,9 +4,10 @@ applyTo: "daily_stock_analysis/apps/dsa-web/**,daily_stock_analysis/apps/dsa-des
 
 # Client Instructions
 
-> 定位：- Preserve the existing Vite + React web structure and Electron desktop runtime assu… ｜ 最近修订：2026-08-14
+> 定位：定义 Web（Vite + React）与 Electron 桌面端改动的兼容性边界与构建验证要求
 > 状态：参考
-> 关联：[文档索引](../../daily_stock_analysis/docs/INDEX.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 关联：[AGENTS.md](../../AGENTS.md)、[桌面端打包说明](../../daily_stock_analysis/docs/desktop-package.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
 - Preserve the existing Vite + React web structure and Electron desktop runtime assumptions; reuse current API/state patterns instead of adding parallel client abstractions.
 - If a change affects API fields, auth state, route behavior, Markdown/chart rendering, local backend startup, or report payloads, assess both Web and Desktop compatibility.

@@ -1,9 +1,11 @@
 # 选股引擎
 
-> **[冻结不删·内容仍准确]** `screening_service.py` + `screening/` 代码仍在、本文档准确。按 `docs/REFACTOR-PLAN-STRATEGY-CENTRIC.md`（v4.0），screening 计划冻结（配置默认 off，深度接线不删），买入侧候选改用轻量 `market_scan_service`。作为现有实现的权威说明保留。
-> 定位：DSA 将选股能力作为主项目的一部分维护。实现参考 [AlphaSift](https://github.com/ZhuLinsen/alphasift) 提交 [9f… ｜ 最近修订：2026-09-20
-> 状态：冻结
-> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 定位：记录继承自 AlphaSift 的选股引擎代码边界、策略 YAML 与默认关闭配置契约
+> 状态：冻结（默认关闭，买入侧候选由 `market_scan_service` 承担）
+> 关联：[文档索引](INDEX.md)、[策略中心重构计划](REFACTOR-PLAN-STRATEGY-CENTRIC.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
+
+> **⚠ 冻结说明（2026-12-03）**：按 [策略中心重构计划](REFACTOR-PLAN-STRATEGY-CENTRIC.md)（v5.0），本模块默认关闭（`SCREENING_ENABLED=false`），买入侧候选由轻量 `market_scan_service` 承担；计划在第 2 阶段瘦身中解除其与桌面端打包脚本的强耦合。
 
 DSA 将选股能力作为主项目的一部分维护。实现参考 [AlphaSift](https://github.com/ZhuLinsen/alphasift) 提交 [`9f522747caafd3c0b1ddb7e14d5cf44c8580b6cf`](https://github.com/ZhuLinsen/alphasift/commit/9f522747caafd3c0b1ddb7e14d5cf44c8580b6cf)，并按 Apache License 2.0 修改和分发。衍生文件保留来源头，许可证位于 `src/services/screening/LICENSE`，第三方声明见根目录 `THIRD_PARTY_NOTICES.md`。
 

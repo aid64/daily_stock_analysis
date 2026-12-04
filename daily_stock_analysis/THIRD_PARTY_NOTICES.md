@@ -1,8 +1,9 @@
 # Third-Party Notices
 
-> 定位：This repository includes software derived from third-party projects. The ｜ 最近修订：2026-08-11
+> 定位：声明本仓库集成并修改的第三方开源组件来源、许可证与引用提交
 > 状态：参考
 > 关联：[文档索引](docs/INDEX.md)、[文档编写规范](docs/DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
 This repository includes software derived from third-party projects. The
 following notice applies to the files identified below.

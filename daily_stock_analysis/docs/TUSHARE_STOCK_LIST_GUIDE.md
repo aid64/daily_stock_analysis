@@ -137,10 +137,11 @@ python3 scripts/generate_index_from_csv.py         # 确认后生成
 
 新版客户端默认会从项目 GitHub `main` 分支读取最新的 `apps/dsa-web/public/stocks.index.json`，并缓存到本地 `data/cache/stocks.index.json`。前端仍访问本地 `/stocks.index.json`，不需要直接跨域请求 GitHub。
 
-远程索引地址、检查频率和网络超时时间为系统内置值，不提供用户配置项；用户只需要决定是否启用：
+远程索引默认开启，可通过 `.env` 控制开关、超时时间与连续失败上限（详见 [完整配置与部署指南](full-guide.md) 与 `src/services/stock_index_remote_service.py`）：
 
 ```bash
 STOCK_INDEX_REMOTE_UPDATE_ENABLED=true
+# 可选覆盖：STOCK_INDEX_REMOTE_TIMEOUT_SECONDS / STOCK_INDEX_REMOTE_MAX_FAILURES
 ```
 
 默认开启时，系统最多每 48 小时检查一次更新。若运行环境无法访问 GitHub raw、请求超时、返回内容不是合法股票索引，应用会保留已有缓存；如果没有远程缓存，则继续使用随应用打包的内置索引。远程更新失败不会阻断 WebUI 启动、股票自动补全或分析流程；连续失败达到系统内置阈值后，会在本进程内暂停重试直到下一轮 48 小时窗口。

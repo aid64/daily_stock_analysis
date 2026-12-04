@@ -1,8 +1,9 @@
 # Bot Integration Guide
 
-> Scope: This document covers the bot module architecture, supported commands, webhook routes…
-> Status: Reference (参考)
-> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Scope: Upstream-inherited historical English guide for Bot architecture and commands; Feishu Stream is the only supported path.
+> Status: Historical (Upstream Inherited — bilingual sync suspended; see [bot-command.md](bot-command.md))
+> Related: [English Index](INDEX_EN.md), [Chinese Bot Guide](bot-command.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Last Updated: 2026-12-03
 
 This document covers the bot module architecture, supported commands, webhook routes, and how to configure platform integrations.
 

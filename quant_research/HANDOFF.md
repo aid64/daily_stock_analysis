@@ -1,115 +1,70 @@
-# quant_research 交接文档（2026-09-27 追加现状快照——见第 0 节，以此为准）
+# quant_research 交接文档
 
-> 定位：quant 子项目当前状态、冻结纪律、实验登记与交接事项的唯一真源 ｜ 最近修订：2026-11-14
-> 状态：真源（项目交接）｜最近修订：2026-11-07（§0.1a PIT 运行注记，研究冻结不变）
-> 用途：新会话/新环境先读本文件，再按"快速恢复"验证环境。
-> 文档导航：`docs/INDEX.md`（quant 全部文档与状态）。配套文档：**`docs/CB-RESEARCH-PLAN.md`（下一个研究周期的唯一真源：双低失效诊断 + 三实验接班计划）**、**`docs/ROADMAP-V2.md`（历史执行记录，F1-F8 已闭环）**、
-> `docs/ROADMAP-V2.2.md`（历史规格，已被 ROADMAP-V2 取代——见 0.2 节）、`docs/ROADMAP.md`（深度审视参考）、
-> 
-> `daily_stock_analysis/docs/CHANGELOG.md`、`PRIMARY_SOURCE_RESEARCH.md`。
-> 关联：[文档索引](docs/INDEX.md)、[文档编写规范](../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 定位：quant 子项目当前状态、实验可信度登记、已作废结论清单与 v6.0 研究主线的唯一真源
+> 状态：真源
+> 关联：[quant 文档索引](docs/INDEX.md)、[转债研究计划](docs/CB-RESEARCH-PLAN.md)、[DSA 文档中心](../daily_stock_analysis/docs/INDEX.md)、[v6.0 策略重构计划](../daily_stock_analysis/docs/REFACTOR-PLAN-STRATEGY-CENTRIC.md)、[文档编写规范](../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
-## 0. 现状快照（2026-09-27 全量阅读对账——与下文旧正文冲突处，以本节为准）
+配套文档：[CB-RESEARCH-PLAN.md](docs/CB-RESEARCH-PLAN.md)（转债研究计划）、[ROADMAP-V2.md](docs/ROADMAP-V2.md)（历史交付记录）、[ROADMAP.md](docs/ROADMAP.md)（深度审视参考）、[PRIMARY_SOURCE_RESEARCH.md](PRIMARY_SOURCE_RESEARCH.md)。
 
-### 0.1 研究周期状态（09-07 之后旧正文缺失的三件事）
-1. **09-12 E1 评估器修正**：发现前视/口径 bug（premium 窗口末值映射、调仓日误用、年化÷4、转债误收印花税、现金不守恒），E1 旧结论作废重跑——合成因子**仍 fail**（超额 -1.43pp），但 ytm_true 单臂 +13.11% 成为四臂最强（CB-RESEARCH-PLAN.md:155）。
-2. **09-12/13 ytm_true 预注册 → FAIL 关闭**（回撤 43.46% > 允许 36.06%，`docs/ytm-true-preregistration.md:40-48`）。
-3. **09-13 起进入 8 周功能冻结 + 影子期**（至约 2026-11-08）：**零新增研究/工程**，唯一动作 = 双低季频 paper tracking 照常 + 影子执行数据积累 + PIT 尾部增量（本快照时为 2026-09-23；2026-10-31 已恢复至 2026-10-30，见 §0.1a）。期满按 promotion gate 三选一（CB-RESEARCH-PLAN.md:158）。**跨项目影响**：dsa 侧期待的 strategy_intake 裁决报告在冻结期内不能新增生产（打包现有锁定证据也会因 data_as_of 过期被 dsa 新鲜度门正确拒绝）——首批裁决报告最早在冻结期满后产出，除非用户明确豁免"仅数据刷新与证据打包、不做研究决策"。
+## 0. 当前状态与 v6.0 研究方向（2026-12-03 独立核实基线）
 
-### 0.1a PIT 运行注记（2026-11-07 更新，数据运维非研究解冻）
+### 0.1 周期与治理状态
 
-- **状态**：`convertible_pit.parquet` 末端 2026-11-06，截面 **291 只**，`coverage.json.partial_dates` 为空；11-05 手动补跑与 11-06 日更均成功。
-- **修复**：`update_pit_tail.py` 只拉 `date>=last_date` 缺失区间、跳过已最新券、网络超时收紧；cutoff 按交易日历回退上一 session；`build_pit_snapshot.py` 报告内部残缺截面。
-- **任务**：`DSA_PIT_Daily`（07:30 active）、`DSA_PIT_WeeklyFull`（周日 04:00）、`DSA_PIT_Close`（工作日 16:40 active）；`PIT_Close` 已补 `AllowStartIfOnBatteries/DontStopIfGoingOnBatteries`（11-05 实测电池态被排队）；09:00 管线 `--limit 150` 兜底。
-- **边界**：以上仅为数据可用性修复，不改变研究冻结、不新增研究/工程结论；PIT 运维细节见 dsa `docs/data-source-matrix.md` §五。
+1. **8 周功能冻结已于 `2026-11-08` 期满结束**：正式解除名义冻结，进入 v6.0 研究与缺陷修复周期。
+2. **离线测试与数据资产**：离线单测 **`443 passed`**（含新增 `tests/test_cross_asset_etf.py` 10 条核心引擎与 Bug 回归单测）；全量无幸存者偏差可转债 PIT 表 `data/pit/convertible_pit.parquet` 更新至 **`2026-12-03`**（645,908 行 / 853 只，未来行 = 0）；跨资产低相关 ETF 快照 `output/feeds_snapshot_v6.pkl` 已建成（18 只 ETF 覆盖 A 股/黄金/纳指/标普/恒科/豆粕/德/日/货基短融，截至 `2026-12-03`）。
+3. **历史 Bug 修复与重验结果（2026-12-04 已落地）**：
+   - **D1 / `rebuild_true_ytm.py`（已修复并重跑）**：修正百分数票息 `/100`、去重末期票息、实现真正零息 `ytm_proxy` 与完整日频 20 日前瞻收益对齐。重跑结果：`ytm_true` 与 `ytm_proxy` 在 **2021–2026 连续 6 年均为显著正 RankIC（`+0.069 ~ +0.165`，`t=2.26 ~ 5.14`）**，证实期限价值因子有效（留作 5 万+/免五资金储备）。
+   - **E3 / `e3_revision_events.py`（已修复并重跑）**：将强赎排除改为严格按 `ann_date <= event_date` 过滤（消除 867/880 未来强赎截断偏差）。重跑结果：样本从 328 增至 **998 例**，平均收益 `+0.99%`、平均超额 **`+0.18%`**、胜率 `60.8%`、止盈率 `38.4%`——虽由负转正但仍未达 `>2%` 预注册门槛，判定 **`fail`**（不做盲目全量下修）。
+   - **`track_etf_momentum_signals.py`（已修复）**：默认快照不再写死冻结 `v4.pkl`，改为自动选取最新 `feeds_snapshot_v*.pkl`。
+   - **仍作废待后续重构项**：E1（`e1_composite_backtest.py` 绕开 `two_stage.py` 且零评级过滤）与 H1（`two_stage.py` 跳过腿误清仓）；`output/runs/index.jsonl` 心跳解耦。
+4. **v6.0 主引擎 `cross_asset_etf` 严苛实测成果（2026-12-04 落地）**：
+   - 实现模块：`quant_research/backtest/cross_asset_etf.py` + `scripts/build_cross_asset_snapshot.py` + `scripts/run_cross_asset_v6.py`，严格按**次日开盘成交 + 华泰最低 ¥5 佣金 + 100 份整手 + 严苛 `0.2%` 往返滑点**验证（`2019-01..2026-12`，¥15,000 本金）：
+     - 跨资产 9 池 `lb=25, Top-1, minHold=5, buf=0.15~0.25`：8 年年化 **`+24.37% ~ +26.10%`**、最大回撤 **`-25.5%`**、Calmar **`0.96`**、夏普 **`+0.97 ~ +1.03`**、年均 54.5–56.0 笔、8 年总佣金仅 ¥2,259；
+     - 跨资产 9 池 `lb=25, Top-2, buf=0.25`（低回撤档）：8 年年化 **`+17.15%`**、最大回撤 **`-20.1%`**、夏普 **`+0.92`**；
+     - 24 组参数邻域（`lb ∈ {18, 20, 25, 30} × Top ∈ {1, 2} × buf ∈ {0, 0.15, 0.25}`）**全部 24/24 正收益**；极限 `0.3%` 滑点压测仍实现 `+11.99%` 年化。
+   - 文件契约产出：`output/cross_asset_v6_latest_signal.json`（由 dsa 侧 `scripts/render_v6_action_card.py` 只读消费并输出华泰涨乐智能条件单参数）。
 
-### 0.2 策略矩阵（真实三态：代码/配置/验证产物）
-| 策略 | 代码 | 配置 | 验证产物 | 真实状态 |
-| --- | --- | --- | --- | --- |
-| ETF 动量（17 池） | ✅ ETFMomentum | ✅ etf_momentum.yaml | ✅ WF 8 折 + audit DSR 0.645 | **已验证；实盘禁令维持，允许进 shadow**（见 0.3） |
-| ETF MWU 融合（13 ETF 三专家） | ✅ backtest/mwu.py | ✅ etf_mwu.yaml | ❌ 无独立产物（etf_mwu_cb 的 ETF 腿，R1b 后 delta=0） | 有代码无结论 |
-| MWU+转债双低（月频） | ✅ | ✅ etf_mwu_cb_monthly.yaml | ✅ WF OOS 全负 -0.89%~-1.25% | **禁止实盘**（HANDOFF:156） |
-| 转债双低两段式 | ✅ two_stage.py | ✅ convertible_double_low.yaml | ✅ 全套（52x 换手成本吞噬；E1 修正版 -30.45%） | **rejected**（crowding_silent） |
-| E2 估值分位择时 | ✅ e2_valuation_timing.py | dsa 侧 active(system) | ✅ pass 但降级"待复核假说" | dsa 消费中 |
-| ytm_true / 高YTM底仓 | ✅ | dsa cb_ytm_floor(registered) | ✅ 因子 IC 正；**策略 FAIL 关闭** | 线关闭 |
-| 双低合成因子 / E3 下修 | ✅ | — | ✅ 均 fail | 线关闭 |
-| 行业动量 / 多因子轮动 / 小市值 / 红利网格 | ❌ **quant 零代码** | 仅 dsa 注册表登记（社区来源） | ❌ | **有登记、无实现、无验证**——intake 永不为它们产出裁决 |
+### 0.2 v6.0 研究主线优先级（对齐 1–2 万 + 华泰不免五硬约束）
 
-### 0.3 ETF 动量部署定性冲突的对账（09-26 dsa 登记引发的必答题）
-- **冲突**：本文件:47"WF 8 折 OOS 无稳定参数，禁止实盘"（前 5 折全负）vs dsa `strategies.yaml` 09-26 登记"管道第一候选"。
-- **对账结论**：两者兼容但语义必须钉死——**"禁止实盘"维持**（前 5 折 2023-2025H1 连续为负 = 无稳定实盘参数）；"第一候选"仅指**进入 dsa 管道的 shadow 观察态**（影子展示不落单，与禁实盘不冲突）。active/实盘须待：WF 刷新至当前数据后负折段被复证，或冻结期满 promotion gate 判定。
-- **walk-forward 实数**（locked，快照 v1 sha 273c8153…）：2023 两折 -9.9%/-8.7% 年化、2024 两折 -2.1%/-4.7%、2025H1 -10.7%、2025H2 +14.1%、2026H1 +37.6%、2026-07~08 +6.3%。**前 5 折全负、后 3 折转正**。
-- **参数口径三头不一致（打包裁决前必须钉死）**：yaml 默认 lookback=60/ma_filter=250；WF 网格 ma_filter=200（选中 60→90）；audit selected_config lookback=180。dsa 注册表 params 抄 yaml、evidence 却引用 200 网格口径的 WF 数字——口径不同源，禁止混用。
-- **快照世代**：v1（08-15，WF/audit 消费）、v2（08-17）、**v3（09-01，最新至 2026-09-01，无任何消费者——文档此前漏记）**。ETF 产物数据边界 08-08（holdout 冻结线）。
+| 优先级 | 路线 | 目标与实测依据 | 下一步动作 |
+| --- | --- | --- | --- |
+| **P1（主引擎）** | **跨资产集中动量 ETF 轮动（Top-1 / Top-2，20–25 日 $R^2$ 加权对数斜率）** | 本地 8 年无未来函数初验（¥15,000 + 华泰最低 ¥5 佣金 + 10bp 滑点，核心 7 池未含跨境）：`lb=20, Top-1, minHold=5` 年化 **`+18.7%`** / 回撤 `-28.3%` / 夏普 `+0.82`，9 组邻域参数全为 `+10.2% ~ +18.7%` 正年化 | 补入低相关跨境/商品 ETF（纳指 `513100`/`159941`、标普 `513500`、恒生科技 `513180`、豆粕 `159985`、货基 `511880`），构建 `feeds_snapshot_v6.pkl`，跑完整预注册 + Walk-Forward + DSR 审计并产出 `strategy_intake_verdict_v1` |
+| **P2（修 Bug 重验）** | **可转债真 YTM 因子 + 下修/强赎事件驱动（E3）** | 在 1–2 万不免五下，多债摊大饼被 ¥5 底佣吃死（1.90% 年化），集中 1–2 只转债实测回撤达 `-44.7% ~ -58.9%`；故转债不再做多只摊大饼，仅保留事件驱动卫星及未来 5–10 万/免五储备 | 先修复 `rebuild_true_ytm.py`、`e1_composite_backtest.py`、`e3_revision_events.py` 三个口径 Bug，在干净 PIT 上重跑验真 |
+| **已淘汰 / 停做** | 旧 17 池慢动量 ETF（`lookback=180/60`）、MWU+转债月频融合、双低摊大饼（当前资金） | 样本外崩塌或被 5 元底佣吞噬 | 归档不推进实盘 |
 
-### 0.4 数据层现状
-- 转债 PIT：`data/pit/convertible_pit.parquet`（09-24 刷新）631,902 行 / 853 只 / future_rows=0；每日 paper tracking 驱动尾部增量（update_pit_tail.py）。
-- ETF：无 PIT 管线，走三份冻结快照 pkl（v1/v2/v3）；research 冻结边界 2026-08-08。
-- 遗留待清理：`data/universe_cb.csv`/`universe_cb_pit.csv`（68 只旧口径）、`cb_candidate_union{,_v2}.txt`（已废除机制的产物）、`data/cache/bars/` hfq 子目录。
+### 0.3 跨项目契约现状
 
-### 0.5 跨项目契约现状
-- `output/paper_tracking/current_plan.json` 已是 **schema cb_current_plan_v2**（旧正文"schema v1"过时）。
-- **strategy_intake 桥只有消费端**：dsa `src/services/strategy_intake.py` 期待 `quant_research/output/strategy_intake/`，该目录不存在、quant 侧无任何生成 `strategy_intake_verdict_v1` 的脚本（生产端是冻结期后的第一个工程项，需用户豁免或等 11-08）。
-- **E2 分位"矛盾"已解除（09-27 实证）**：quant 88.8%（09-07）与 dsa 68.3%（09-24）是**同一指标随行情移动**——两侧同为"价格中位数 expanding 分位"（构造逐位一致），转债中位数 09-07→09-24 跌 133.77→122.87（-8.2%），分位 92.4%→68.3% 穿越防守线（历史 95.9~144.3 顶部密集，-8% 绝对跌幅 = 24pp 分位落差，敏感性属已知特性）。无需对齐；E2 门当前为"可配置"态。
-- 旧正文更正：测试数"252 passed"→现 **321 passed + 2 network deselected**；快速恢复引用的 `universe_cb_pit.csv` 为已删除的旧口径（现用 `data/universe_cb_full.txt` 854 只，见本节下方命令）；`etf_mwu_cb_monthly.yaml:4` 头注释"+0.18%"已被 V5 证伪（真实 -3.45%），**已更正**（原文禁止引用）。
-
-### 0.6 跨项目桥执行记录（2026-09-27，冻结豁免范围内）
-1. **快照 v4**（`output/feeds_snapshot_v4.pkl`，sha256 3be84014…）：17 只 ETF，数据至 2026-09-24（9/25 中秋假，边界正确）；akshare 东财源 7 只降级新浪（与 v1/v3 同口径，基线 diff 容差内）。**发现 v3 的 512100.SH 复权因子污染**（close 1.17 vs 自身 amount/volume 隐含 3.12；v1/v4 干净且一致）——v3 从未被消费，作废勿用。
-2. **WF 重跑被 holdout 闸正确拦截**：`assert_holdout_clean` 拒绝终点 ≥ 2026-08-09 的研究命令——holdout 保留给 C2 最终评估，提前消费不可豁免。ETF 动量的"新鲜证据"只能出自冻结期满（约 11-08）的 holdout 正式评估。
-4. **影子信号跟踪上线（豁免 v3）**：`scripts/track_etf_momentum_signals.py` + dsa `/轮动信号`——每日收盘后计算 etf_momentum 动量得分（直接调用 momentum_scores，与回测同源）追加 `output/etf_momentum_tracking/signals.jsonl`。首信号（as_of 09-24）：仅 2/16 过闸（512890/511880）——偏防御形态。holdout 零触碰；11-08 评估时该日志即"影子期数据积累"的输入。
-
-3. **桥生产端建成**：`scripts/build_intake_verdict.py`（纯证据搬运封装）——以既有锁定证据试产出报告（oos 2023-01~2026-08-08，8 折 +3/-5，复利 +17.20%，含 R2 闸后 +14.7% 口径 caveat），dsa 消费端干跑：schema 校验通过、**新鲜度门正确拒绝**（滞后 34 交易日 > 5）——生产端→消费端→门全链路验证。测试产物已清理，正式报告冻结期满后由脚本再生（2 秒）。
-
-### 0.7 冻结豁免补录（2026-10-09，用户确认口径）
-
-**豁免口径（用户 2026-10-09 拍板）**：修复既有契约的变更 + 纯防护性治理控制 ≠ 新研究/新工程。边界三条：(a) 不触碰 holdout（终点 ≥2026-08-09 的研究命令仍被 `assert_holdout_clean` 拒绝，不可豁免）；(b) 不产出新研究结论、不改变 §0.2 策略矩阵三态；(c) 不新增数据依赖或研究管线。
-
-1. **追溯登记**：dsa 对比盘修复计划（`.scratch/dsa-deployment-repair-plan-20261007`）任务 05 改动 quant 执行链 4 文件 + 2 测试文件（2026-10-07/09，属上述口径的执行链契约修复，holdout 零触碰）：`backtest/convertible/snapshot.py`（+`pit_prices_to_feed`，PIT 价 → CB feed）、`core/mwu_core.py`（+`unpriced_terms` 审计属性，缺价显式可见）、`scripts/extract_mwu_targets.py`（CB feeds 生成 + 输出 `unpriced_terms`）、`scripts/run_paper_tracking.py`（导出失败显式 return 1 + `Any` 导入修复）；`tests/test_convertible.py` +6、`tests/test_mwu_core.py` +3。quant 323 测试全绿。
-2. **授权登记**：dsa 修复计划任务 09（研究治理）在本口径下执行，含：run_backtest 链补 holdout 闸（防护性）、CI 收编 quant 离线测试（基础设施）、旧研究结论状态头注（文档）、vendor 复现二选一（依赖管理）。
-3. **冻结本体不变**：8 周冻结至约 2026-11-08 照旧执行；通知收敛计划 P4 的 quant 工程项（PIT 更新后自动 assemble+export、decision snapshot 等）属新工程，**不在豁免范围**，冻结期满后再议。
-4. **任务 09 执行补录（2026-10-13，本口径下落地）**：①`scripts/run_backtest.py` 补 holdout 闸（此前唯一裸露入口：默认终点=今天直达引擎，全链无守卫；现于 `parse_args` 后、配置加载前 fail-fast，并加 3 条回归测试）；②CI 收编 quant 离线测试（`.github/workflows/ci.yml` 新增 `quant-tests` job + 路径过滤 + `.github/requirements-quant-ci.txt` 依赖清单）；③旧结论更正（本节 §0.5 所列三处：测试数 252→321、快速恢复命令的 universe 口径、`etf_mwu_cb_monthly.yaml` 的 +0.18%）；④vendor 复现二选一**取"文档明确不可在干净克隆复现"**（`quant_research/vendor/` 299MB 不入库，补 `.gitignore` 防误提交；N 槽驱动 `vendor/Sequoia-X/n_slot_driver.py` 缺席时 `compare_deck_runner` 的 N 槽按 `sequoia_ready` 条件式跳过）。holdout 零触碰、无新研究结论、无新数据依赖。
+- `output/paper_tracking/current_plan.json` 使用 **schema `cb_current_plan_v2`**。
+- `scripts/build_intake_verdict.py` 已建成裁决报告生产端，Wave 2 跨资产 ETF 轮动完成预注册与样本外审计后，由此脚本生成 `output/strategy_intake/*.json` 送 dsa 侧 `strategy_intake.py` 消费。
+- `quant_research/vendor/`（含 Sequoia-X）不入库；PIT 增量运维任务 `DSA_PIT_Daily` / `DSA_PIT_Close` / `DSA_PIT_WeeklyFull` 继续维护底层可转债 PIT 数据资产。
 
 ## 1. 项目定位
 
-低门槛个人量化交易系统（普通人量化路线）：
+面向个人实盘的量化研究与验证引擎（不以 10 万+ QMT 门槛为前提，所有回测强制纳入真实费率、整手限制与防未来函数纪律）：
 
-- 低手续费账户 + 执行通道（PaperBroker / TDXJK DLL 现状；QMT/miniQMT 为 read-only PoC 候选）+ AI 辅助策略迭代。
-- **不以 10 万元 QMT 开户门槛为前提**；策略未过研究门槛前禁止向真实账户发单。
-- 研究纪律：预注册门槛、冻结数据快照、实验注册（试验数 N 可追溯）、诚实负结果入档。
-- 架构（2026-08-29 重构后六层，commit 4cc0dc8a..c01a9836）：
-  1. **数据层** `core/panel.py`：PIT 长表 → (date × symbol) 矩阵，查询式 `get_panel`/`forward_returns`
+- **研究纪律**：预注册门槛、冻结数据快照、实验注册（试验数 $N$ 可追溯、不得混入运营心跳）、诚实负结果入档。
+- **六层架构**：
+  1. **数据层** `core/panel.py`：PIT 长表 → `(date × symbol)` 矩阵
   2. **因子层** `core/factors.py`：装饰器注册因子 + RankIC/IC 评估
-  3. **决策层** `core/mwu_core.py` + `backtest/mwu.py`：MWUCore 唯一权重融合实现（回测/实盘共用）
-  4. **规则层** `core/rules.py`：RuleBook（品种 × 生效日期 → 费率/涨跌停/T+1），broker 强制闸
-  5. **运行时层** `backtest/adapter.py` + `trade/`：MarketView 协议适配反转；PaperBroker/TDXJKBroker
-  6. **实验层** `core/experiments.py` + `runner.py`：run_id 注册、试验数 N 追溯、编排单一来源
-- 两段式转债回测 `backtest/two_stage.py`：PIT 全量池矩阵选债 → 仅被选券 feed 执行模拟（**precompute 候选并集已废除**）。
+  3. **决策层** `core/mwu_core.py` + `backtest/mwu.py`：MWUCore 唯一权重融合实现
+  4. **规则层** `core/rules.py`：RuleBook（品种 × 生效日期 → 华泰不免五费率 / 涨跌停 / T+1）
+  5. **运行时层** `backtest/adapter.py` + `trade/`：PaperBroker / sizer / executor
+  6. **实验层** `core/experiments.py` + `runner.py`：run_id 注册、试验数 $N$ 追溯与 Holdout 闸（`core/holdout.py`）
+- **环境**：Windows 下使用 `py` 启动器；工作目录 `d:\daily_stock_analysis\quant_research`；协作规范见仓库根 [AGENTS.md](../AGENTS.md)。
 
-## 2. 当前状态快照（2026-09-03）
+## 2. 历史研究基线与作废对照（供追溯）
 
-- 全量测试：**299 passed + 2 network 冒烟**（`py -m pytest -q -m "not network"`，在 `quant_research/` 下执行）。
-- ROADMAP-V2 全链条闭环；**蓝图阶段 ④ 已执行**：TDXJKBroker / LiveMWU / run_live.py 已移除（tag pre-restructure-v1 可回溯），PaperBroker/sizer/executor 保留为操作单引擎组件。
-- **跨项目信号契约**：`run_paper_tracking.py --export-plan` 产出 `output/paper_tracking/current_plan.json`（schema v1），dsa 侧 cb_signal_bridge 消费生成操作单——两项目集成只走此文件。
-- **CB-RESEARCH-PLAN 六个实验全部执行完毕**（2026-09-06/07）：
-  - D0: tushare 数据源接入（1163 只 / 4878 票息行 / 2948 强赎事件 / 109k 转股价）
-  - D1: ytm_true 全样本稳定正 IC（含双低死亡年 2021 +0.067）——期限维度有独立信号
-  - D2: 共线性递减（0.57→0.35）、残差 IC 全正、AA/A- 最强——越来越不像纯价格因子
-  - D3: 判定 crowding_silent（非结构死亡）——离散度在增加、无断点
-  - E1: 合成因子 **fail**——四臂全负，截面选债 alpha 消失
-  - **E2: 分位择时 pass**——回撤改善 31%，当前分位 95.1% → 减半仓信号
-  - E3: 下修博弈 **fail**——328 事件超额 -0.56%，下修是续命不是起死回生
-- **转债线最终状态**：截面选债 alpha 消失，但估值分位择时有效。操作 = 持有现有组合 + 估值 >80% 分位减半仓 + 等分位回落 <80% 后重新启用选债（届时合成因子可能重新生效）。
-- C2 paper tracking 运行中：每月 PIT 增量，季末 `--record` 三表。
-- 环境：Windows，Python 用 `py` 启动器（`python` 是坏桩）；工作目录 `d:\daily_stock_analysis\quant_research`。
-- 代码规范入口：仓库根 `AGENTS.md`。
+> 以下保留已验证仍有效的历史基线与明确作废标记，避免重复踩坑：
 
-### 研究结论速览（详见第 3 节与 architecture_research 6.2.x）
-
-| 路线 | 状态 | 关键数字 |
+| 路线 / 实验 | 状态 | 关键实测数字与结论 |
 | --- | --- | --- |
-| ETF 动量 | WF 8 折 OOS 无稳定参数，禁止实盘 | 后 3 折 +20%/+54%/+6%，前 5 折全负 |
-| MWU+转债双低（月频 v2 过滤） | WF OOS 全负 → 禁止实盘 | 池规则后 -0.89%~-1.25%；R1b/R2 后 -0.50%~+1.94% |
-| 双低因子本身 | **横截面预测力统计显著** | RankIC -0.05~-0.06，\|t\| 12.8-16.6（HLZ 门槛 3） |
+| A1 / 华泰真实费率敏感度 | **有效（核心约束）** | ¥10,000 月频转债双低 6 年年化 `1.90%`、佣金 ¥2,125（实际费率万 36.86）；单笔需 ≥ ¥59,172 才摊平 5 元底佣 |
+| F7 日频 `ytm_proxy` 因子诊断 | **有效（正向线索）** | 2021–2026 20 日 RankIC 稳定 `+0.10 ~ +0.14`（2025 `t=20.52`），证明期限价值维度的真实信号被 100 倍票息 Bug 误杀 |
+| E2 转债估值分位择时 | **有效（待复核假说）** | 样本内回撤改善 31%，已降级为防守参考而非独立盈利引擎 |
+| 旧 17 池 ETF 慢动量（`etf_momentum`） | **已淘汰** | `overfit_audit` 最优年化 `4.13%` / 回撤 `65.6%`；`grid_oos_validate` 样本外 `-15.7%` |
+| MWU + 转债双低（月频） | **禁止实盘** | WF 样本外全负 `-0.89% ~ -1.25%` |
+| D1 / D2 / E1 / `ytm_true` 预注册 / E3 / H1 | **作废（INVALIDATED）** | 存在 100 倍票息、未来强赎截断或清仓口径 Bug，详见 §0.1，Wave 2 修复后重跑 |
 | 两段式新基线（无并集预计算） | 独立基线，成本吞噬 | +15.28%/6.6 年，回撤 25.3%，换手 52.12x |
 | 温度计门控（静态 170/140） | 预注册验证**不采纳** | OOS -13.66% vs 基线 +1.94%；静态阈值 regime 脆弱 |
 | 过拟合审计 | DSR 过门（非纯噪声）、HLZ 全不显著 | ETF DSR 0.6447 / CB DSR 0.7363；t ≤1.06/1.78 |
@@ -169,7 +124,7 @@ ytm_proxy 2021-26 稳健——分年证据见 `output/factor_diagnostics.json`�
   | 849 只池 无 v2 | -5.09% | 28.05% | 19.79x |
   | **849 只池 + v2（当前基线）** | **-1.44%** | 27.91% | 19.12x |
 - **教训**：v2 规则在 68 只小池上把候选掏空（42/92 个月 <5 只、13 个月归零）→ 空仓/集中致 -29%；在 849 只大池上保护作用充分体现（净改善 3.65pp）。**过滤规则必须在足够大的池上运作**——这是对社区标准隐含前提的实证确认。
-- **性能优化**：全量池 849 只全建 backtrader feed 不可行；`scripts/precompute_cb_union.py` 预计算月频调仓日双低 top15 候选并集（276 只，确定性推导无前视），`run_backtest.py --cb-symbols-file` 消费。选债结果不受影响（并集 ⊇ 过滤后候选）。（核注 2026-11-18：该文件在仓库全树不存在，属规划项）
+- **性能优化（已废除）**：早期全量池 849 只全建 backtrader feed 不可行，曾用 scripts/precompute_cb_union.py 预计算月频调仓日双低 top15 候选并集（276 只）；该方案已随 R5 两段式管线彻底移除。
 - **R1/R2/R3 风险闭环**：issue_size 静态近似无前视（发行时已知），剩余/发行比 0.83-1.00（转股稀释有限）定案可用；到期日"申购+6年"近似在 19 只到期退市券上误差 ≤1 天（精度惊人）；东财断连为环境级持续状态，维持文档化。
 - 附带发现：404002/404003 评级 C 券已入库（评级过滤正确处理）；2022-2024 上市新券经历转债信用危机，是"大池无 v2 恶化 1.6pp"的主要来源。
 

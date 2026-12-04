@@ -1,8 +1,9 @@
 # Changelog
 
-> 定位：版本变更日志，逐条记录新功能 / 改进 / 修复 / 文档 / 测试 / chore，`[Unreleased]` 保持扁平条目 ｜ 最近修订：2026-11-14
+> 定位：版本变更日志，逐条记录新功能 / 改进 / 修复 / 文档 / 测试 / chore，`[Unreleased]` 保持扁平条目
 > 状态：真源（变更日志）
 > 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
 All notable changes to this project will be documented in this file.
 
@@ -12,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [新功能] 落地 v6.0 跨资产集中动量 ETF 轮动引擎与 14:30 飞书行动卡/华泰涨乐条件单链路：新增 `quant_research/quant_research/backtest/cross_asset_etf.py`、`quant_research/scripts/build_cross_asset_snapshot.py`、`quant_research/scripts/run_cross_asset_v6.py` 与 `daily_stock_analysis/scripts/render_v6_action_card.py`（通过文件契约 `quant_research/output/cross_asset_v6_latest_signal.json` 通信并登记于 `docs/agents/domain.md`）；在 ¥15,000 + 华泰最低 ¥5 佣金 + 次日开盘 + `0.2%` 往返滑点下完成 2019–2026 8 年消融与 24 组参数邻域压测（24/24 正收益，跨资产 9 池 `lb=25, Top-1, buf=0.15~0.25` 年化 `+24.37%~+26.10%` / 回撤 `-25.5%` / 夏普 `+0.97~+1.03`）。
+- [修复] 修复 4 项跨项目高危缺陷：① `src/services/rule_confirmation_service.py` 路径错一层（`parents[1]→parents[2]`）导致 68 天未读 `data/rule_confirmations.jsonl` 并补真实路径回归单测；② `scripts/backup_ledger.py` 补齐 `mandate.yaml`、`rule_confirmations.jsonl`、`feishu_dispatch.jsonl` 与 `output/simulation_ledger/` 备份；③ `quant_research/scripts/rebuild_true_ytm.py` 修复 100 倍票息错误、末期票息重复计入、零息 `ytm_proxy` 自我比较与 5 日抽样前瞻窗错位；④ `quant_research/scripts/e3_revision_events.py` 修复未来强赎前视截断偏差（改为 `ann_date <= event_date`，有效事件 328→998）及 `track_etf_momentum_signals.py` 默认写死旧快照 `v4.pkl` 问题。
+- [文档] 确立新版 [文档编写规范](DOCUMENTATION-STANDARD.md) 与 [策略中心重构计划 v6.0](REFACTOR-PLAN-STRATEGY-CENTRIC.md)（1–2 万华泰不免五「集中接管路线」），并完成全仓文档规范化与旧内容直接更正：明确 L1 本地真源 / L2 上游参考 / L3 冻结归档三层定位、标准化元数据四要素与四套写作模板、正式停止私有分叉的假双语同步税；修复全仓 15 处机械截断头注与双修订日期冲突，修正 `INDEX.md` 表格坏行、`AGENTS.md` CI 覆盖表、`docs/agents/domain.md` 跨项目耦合清单、`bot-command.md` 漏记命令、`alerts.md`/`full-guide.md`/`decision-signals.md` Market Light 市场枚举、`DEPLOY.md`/`zeabur-deployment.md`/`CONTRIBUTING.md`/`README.md` 路径与单渠道矛盾；直接重写并清理 `REFACTOR-PLAN-STRATEGY-CENTRIC.md`、`project-handoff.md`、`strategy-catalog.md`、`quant_research/HANDOFF.md` 及相关运维文档中的过时结论，基于 2025–2026 知乎/集思录调研与本地 8 年华泰最低 5 元佣金实测，确立以「跨资产集中动量 ETF 轮动（Top-1/Top-2，$R^2$ 斜率）+ 14:30 行动卡 + 华泰涨乐智能条件单」为核心的三波落地路线。
 - [文档] 交接文档从「数值加固交接」扩写为[项目交接](project-handoff.md)（更名，原 `project-handoff.md`）：新增第 2 节**项目情况**（两项目边界、三份文件契约、v5.0 核心判断「建设已超前于使用」及 2026-09-07 零执行证据）与第 3 节**策略测试计划现状**（四份计划真源 `REFACTOR-PLAN-STRATEGY-CENTRIC` / `strategy-compare-deck` / `strategy-catalog` / `quant_research/HANDOFF`、18 槽前向纸面跟踪、三道闸、策略状态机与风险五层、已否决清单、`current_plan.json` 实测取值）。原文的验证状态、13 种缺陷形态、自伤记录、复核路径、后续计划建议整体保留并降为第 4 至 7 节。同步更新 `docs/INDEX.md` 两处描述。
 - [文档] 新增[项目交接](project-handoff.md)：把 2026-11-28 至 12-03 这一轮「`nan`/`inf` 静默进入业务逻辑」的加固工作整理成可审核输入，含验证状态、覆盖面矩阵、**13 种缺陷形态分类**（无守卫 / 半守卫 / 守卫测错属性 / 夹紧不是守卫 / 优雅降级掩盖 / 静默挂死 / 部分加固 / 排序键污染 / 研究结论污染 / 上游修了下游没修 / 代码拷贝漂移 / 成对函数不一致 / fail-open 静默关闭）、待审核者判断的事项、建议的独立复核路径与后续计划建议。已注册到 `docs/INDEX.md` 的场景表与全量注册表。
 - [修复] 数据访问层把 API 查询参数与持仓数值裸转：六个 repository 的分页/窗口参数（`limit` / `page` / `page_size` / `offset` / `days`）共 10 处 `max(N, min(int(x), M))` 写法，实测 **`inf` 抛 `OverflowError`、`nan` 与 `"abc"` 抛 `ValueError`、`None` 抛 `TypeError`**——这些是列表端点的查询参数，一个 `?limit=inf` 就足以让接口 500。`portfolio_repo` 另有 6 处 `float(item["quantity"])` 等持仓字段直写数据库：非有限值不会失败，**而是落进 positions 表，随后所有基于持仓的计算（市值、集中度、盈亏）都被污染**。全部改为经守卫回落文档默认值。

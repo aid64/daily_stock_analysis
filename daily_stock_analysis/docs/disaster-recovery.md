@@ -1,11 +1,17 @@
 # 单机灾难恢复（DR）说明
 
-> 定位：账本与配置的单机备份对象、计划任务注册命令与三类崩溃场景的还原步骤 ｜ 最近修订：2026-11-14
-> v4.1 计划 P0.5 交付。目的：账户真源是单机单 SQLite（`data/stock_analysis.db`，
-> 9 张 `portfolio_*` 表 + append-only 审计），此前零备份——本文档给出**备份怎么建、
-> 崩了怎么还原**，让单机环境有明确还原路径。
-> 状态：真源（备份/恢复）｜最近修订：2026-10-31（PIT 快照恢复与三任务重建）
-> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 定位：账本与配置的单机备份对象、计划任务注册命令与三类崩溃场景的还原步骤
+> 状态：真源
+> 关联：[文档索引](INDEX.md)、[多策略对比盘](strategy-compare-deck.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
+
+账户真源为单机单 SQLite（`data/stock_analysis.db`，含 `portfolio_*` 表与 append-only 审计），本文定义备份集合、计划任务与崩溃还原路径。
+
+### 当前待补齐的 3 项灾备缺口（v6.0 Wave 1）
+
+1. 本机 Windows 任务 `DSA_Ledger_Backup` 仍挂载异步 `run_hidden.vbs`，校验失败退出码无法回传任务调度器，需改为同步透传退出码的 PowerShell 包装。
+2. `scripts/backup_ledger.py` 尚未纳入 `mandate.yaml`、`data/rule_confirmations.jsonl`、`data/feishu_dispatch.jsonl` 与 `output/simulation_ledger/`。
+3. 第二副本目前仅位于同物理盘 `C:\DSA-Backup`，仅防误删不防硬件损毁。
 
 ## 一、备份什么、备在哪
 

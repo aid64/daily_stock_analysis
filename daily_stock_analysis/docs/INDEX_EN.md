@@ -1,11 +1,12 @@
 <!-- Scope note (2026-09-27, U5): this English index covers USER-FACING docs only. Project evolution / refactoring / operations sections live in the Chinese INDEX.md, which is the single navigation source of truth. -->
 # English Documentation Index
 
-> Scope: This is the entry point for project documentation. The README covers the project ove…
-> Status: Reference (参考)
-> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Scope: Upstream-inherited English documentation index for user-facing docs; Chinese `INDEX.md` is the canonical navigation source.
+> Status: Reference (Upstream Inherited — bilingual sync suspended for private fork; see [INDEX.md](INDEX.md))
+> Related: [Chinese Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Last Updated: 2026-12-03
 
-This is the entry point for project documentation. The README covers the project overview and quick start; detailed setup, configuration, deployment, feature usage, and troubleshooting docs are linked below.
+> **Notice (2026-12-03)**: Bilingual synchronization is suspended for this private fork (`DOCUMENTATION-STANDARD.md` §4). All `*_EN.md` files are retained as upstream-inherited reference; refer to the corresponding Chinese docs for authoritative current behavior.
 
 > For Chinese documentation, see [docs/INDEX.md](INDEX.md).
 
@@ -50,7 +51,7 @@ This is the entry point for project documentation. The README covers the project
 | Document | Contents |
 | --- | --- |
 | [Bot Commands (EN)](bot-command_EN.md) | Historical bot guide; production support is Feishu Stream only. Command semantics remain useful reference |
-| [Bot Platform Docs](bot/) <sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub> (Chinese-only) | Feishu, DingTalk, Discord, and related Bot configuration screenshots and notes |
+| [Bot Platform Docs](bot/) <sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub> (Chinese-only) | Feishu Bot setup notes and legacy screenshots (Feishu Stream only in production) |
 | [Real-Time Alert Center](alerts.md) <sub><sub>![P4 Badge](https://img.shields.io/badge/P4-yellow?style=flat)</sub></sub> (Chinese-only) | EventMonitor baseline, Web rule management, notification attempts, cooldown state, and phase boundaries |
 | [Stock Profile API](stock-profile-api.md) <sub><sub>![P1 Badge](https://img.shields.io/badge/P1-yellow?style=flat)</sub></sub> (Chinese-only) | Single stock-profile contract, per-block quality status, code normalization, and Web phase boundaries |
 | [DecisionSignal Topic](decision-signals.md) <sub><sub>![P7 Badge](https://img.shields.io/badge/P7-orange?style=flat)</sub></sub> (Chinese-only) | AI signal fields, API, Web display, alert/notification/portfolio-risk linkage, outcome evaluation, redaction, migration, and rollback |

@@ -1,8 +1,9 @@
 # Grok Bot Skill 示例
 
-> 定位：给 2026-08-11 [Grok Bot](https://x.ai/bot) 用的最小 Skill 包。只调用 DSA 已有 REST，不引入新 API、环境变量… ｜ 最近修订：2026-10-31
-> 状态：参考
-> 关联：[文档索引](../../INDEX.md)、[文档编写规范](../../DOCUMENTATION-STANDARD.md)
+> 定位：面向外部 Grok Bot 的最小 REST Skill 接入说明（不新增 API、环境变量或 MCP server）
+> 状态：上游继承（历史参考）
+> 关联：[文档索引](../../INDEX.md)、[OpenClaw Skill 集成](../../openclaw-skill-integration.md)、[文档编写规范](../../DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
 给 2026-08-11 [Grok Bot](https://x.ai/bot) 用的最小 Skill 包。只调用 DSA 已有 REST，不引入新 API、环境变量或 MCP server。
 

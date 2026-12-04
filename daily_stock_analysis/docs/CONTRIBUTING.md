@@ -1,10 +1,11 @@
 # 贡献指南
 
-> 定位：感谢你对本项目的关注！欢迎任何形式的贡献。 ｜ 最近修订：2026-09-03
-> 状态：参考
-> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 定位：本仓库的开发环境初始化、提交流程、Commit 规范与 CI 自动检查说明
+> 状态：上游继承（参考）
+> 关联：[AGENTS.md](../../AGENTS.md)、[文档索引](INDEX.md)、[代码规范](coding-standards.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
-感谢你对本项目的关注！欢迎任何形式的贡献。
+> 协作规则以根 [AGENTS.md](../../AGENTS.md) 为唯一真源；本仓库为私有半自动交易助手分叉，通知与 Bot 当前仅支持飞书单渠道。
 
 ## 🐛 报告 Bug
 
@@ -63,11 +64,11 @@ test: 测试相关
 chore: 构建/工具相关
 ```
 
-示例：
+示例（与 `AGENTS.md` 硬规则一致，使用英文 commit message）：
 ```
-feat: 添加钉钉机器人支持
-fix: 修复 429 限流重试逻辑
-docs: 更新 README 部署说明
+feat: add feishu stream reconnect health check
+fix: harden 429 rate-limit retry logic
+docs: align deployment paths with subdirectory layout
 ```
 
 ### 代码规范
@@ -110,11 +111,11 @@ npm run build
 
 查看 [README](../../README.md) 了解项目当前的核心能力与主要入口：
 
-- 🔔 新通知渠道（钉钉、飞书、Telegram）
-- 🤖 新 AI 模型支持（GPT-4、Claude）
-- 📊 新数据源接入
+- 🔔 飞书通知与交互闭环改进（本仓库已收口为飞书单渠道）
+- 🤖 新 AI 模型支持与稳定性改进
+- 📊 新数据源接入与 fallback 加固
 - 🐛 Bug 修复和性能优化
-- 📖 文档完善和翻译
+- 📖 文档完善与代码对齐
 
 ## ❓ 问题解答
 

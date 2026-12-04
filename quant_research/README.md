@@ -1,14 +1,15 @@
 # quant_research
 
-> 定位：独立个人量化研究子项目：PIT 数据管线、因子注册、成本感知回测、过拟合审计。 ｜ 最近修订：2026-11-01
+> 定位：独立个人量化研究子项目入口，涵盖 PIT 数据管线、因子评估、成本感知回测与过拟合审计
 > 状态：参考
-> 关联：[文档索引](docs/INDEX.md)、[文档编写规范](../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 关联：[quant 文档索引](docs/INDEX.md)、[项目交接](HANDOFF.md)、[文档编写规范](../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
 独立个人量化研究子项目：PIT 数据管线、因子注册、成本感知回测、过拟合审计。
 
 ## 状态
 
-299 项离线测试 + 2 项网络冒烟全过。当前状态与运行节奏见 [`HANDOFF.md`](HANDOFF.md)；文档导航见 [`docs/INDEX.md`](docs/INDEX.md)；执行记录见 [`docs/ROADMAP-V2.md`](docs/ROADMAP-V2.md)（已闭环），深度审视见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
+433 项离线测试 + 2 项网络冒烟。当前状态、2026-12-03 勘误与交接事项见 [`HANDOFF.md`](HANDOFF.md)；文档导航见 [`docs/INDEX.md`](docs/INDEX.md)；历史交付见 [`docs/ROADMAP-V2.md`](docs/ROADMAP-V2.md)，深度审视见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
 
 ## 快速开始
 
@@ -20,9 +21,9 @@ pip install -e .
 # 2) 测试（离线套件；`-m network` 为数据源冒烟）
 py -m pytest -q -m "not network"
 
-# 3) 回测（两段式转债双低，季频，真实费率）
+# 3) 回测（两段式转债双低，季频，真实费率；终点严守 holdout 边界 2026-08-08）
 py scripts/run_cb_backtest.py --pit data/pit/convertible_pit.parquet \
-    --start 2020-01-01 --end 2026-09-01
+    --start 2020-01-01 --end 2026-08-08
 ```
 
 ## 目录结构

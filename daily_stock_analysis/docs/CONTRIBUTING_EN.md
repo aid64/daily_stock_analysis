@@ -1,8 +1,9 @@
 # Contributing Guide
 
-> Scope: Thank you for your interest in contributing! All kinds of contributions are welcome.
-> Status: Reference (参考)
-> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Scope: Upstream-inherited English contributor guide; repository rules are governed by `AGENTS.md` and `CONTRIBUTING.md`.
+> Status: Reference (Upstream Inherited — bilingual sync suspended; see [CONTRIBUTING.md](CONTRIBUTING.md))
+> Related: [English Index](INDEX_EN.md), [Chinese Contributing Guide](CONTRIBUTING.md), [AGENTS.md](../../AGENTS.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Last Updated: 2026-12-03
 
 Thank you for your interest in contributing! All kinds of contributions are welcome.
 

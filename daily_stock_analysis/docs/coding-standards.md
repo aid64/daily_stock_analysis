@@ -1,8 +1,9 @@
 # 代码规范与项目结构
 
-> 定位：本文档汇总本仓库已有的代码规范、工具链配置与目录结构约定，便于新成员快速对齐。 ｜ 最近修订：2026-08-14
+> 定位：汇总本仓库已有的代码规范、工具链配置与双项目目录结构约定
 > 状态：参考
-> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 关联：[AGENTS.md](../../AGENTS.md)、[文档索引](INDEX.md)、[双项目边界](../../docs/agents/domain.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
 本文档汇总本仓库已有的代码规范、工具链配置与目录结构约定，便于新成员快速对齐。
 **本文件是现有约定的总结，不引入新规则**；与 `AGENTS.md` 冲突时以 `AGENTS.md` 为准。
@@ -53,12 +54,11 @@ CI 通过 `pytest -m "not network"` 排除网络测试，避免外部依赖导�
 
 ```
 仓库根/
-├── daily_stock_analysis/      # 主项目子目录
-│   ├── src/                    # 后端核心逻辑
-│   │   ├── core/              # 主流程编排
-│   │   ├── services/          # 业务服务层
+├── daily_stock_analysis/      # 主项目子目录（半自动交易助手 + 股票分析）
+│   ├── src/                   # 后端核心逻辑
+│   │   ├── core/              # 主流程编排与纸面执行内核
+│   │   ├── services/          # 业务服务层（含 report_renderer.py）
 │   │   ├── repositories/      # 数据访问层
-│   │   ├── reports/           # 报告生成
 │   │   ├── schemas/           # Schema / 数据结构
 │   │   ├── agent/             # Agent / LLM 适配
 │   │   └── patches/           # 第三方库补丁
@@ -67,23 +67,27 @@ CI 通过 `pytest -m "not network"` 排除网络测试，避免外部依赖导�
 │   │   ├── v1/endpoints/      # 路由
 │   │   ├── v1/schemas/        # 请求/响应 schema
 │   │   └── middlewares/       # 中间件
-│   ├── bot/                   # 机器人接入
+│   ├── bot/                   # 飞书 Stream 机器人接入
 │   │   ├── commands/          # 命令处理
 │   │   └── platforms/         # 平台适配
 │   ├── apps/
 │   │   ├── dsa-web/           # React Web 前端
 │   │   └── dsa-desktop/       # Electron 桌面端
-│   ├── scripts/               # 本地脚本
+│   ├── scripts/               # 本地脚本与对比盘运维
 │   ├── docker/                # Docker 配置
 │   ├── tests/                 # pytest 测试
 │   ├── docs/                  # 文档与说明
 │   └── archive/               # 已废弃的 fork 内容（只读归档）
+├── quant_research/            # 独立量化研究子项目（PIT 数据 / 回测 / 审计）
+├── docs/agents/               # 仓库级双项目契约与协作约定
 ├── .github/                   # CI / 发布 / 每日任务（仓库根）
 │   ├── workflows/
 │   └── scripts/
 ├── .claude/                   # AI 协作资产（仓库根）
 │   ├── skills/                # AI 协作 skill（入库）
 │   └── reviews/               # AI 协作产物（本地，不入库）
+├── mandate.yaml               # 交易助手参数声明
+├── strategies.yaml            # 策略部署注册表
 ├── AGENTS.md                  # AI 协作规则真源
 ├── CLAUDE.md                  # -> AGENTS.md 软链接
 └── README.md

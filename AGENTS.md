@@ -1,8 +1,9 @@
 # AGENTS.md
 
-> 定位：本文件用于约束本仓库的默认开发流程，目标是减少重复沟通、减少返工，并让改动和当前项目结构保持一致。 ｜ 最近修订：2026-10-31
+> 定位：本仓库 AI 协作规则、开发工作流与验证矩阵的唯一真源
 > 状态：真源
-> 关联：[文档索引](daily_stock_analysis/docs/INDEX.md)、[文档编写规范](daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 关联：[文档索引](daily_stock_analysis/docs/INDEX.md)、[文档编写规范](daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)、[双项目边界](docs/agents/domain.md)
+> 最近修订：2026-12-03
 
 如果本文件与仓库中的脚本、工作流、代码现状不一致，以实际可执行内容为准，并在相关改动中顺手修正文档，避免规则继续漂移。
 
@@ -157,10 +158,12 @@ gh run view <run_id> --log-failed
 | 检查项 | 来源 | 说明 | 是否阻断 |
 | --- | --- | --- | --- |
 | `ai-governance` | `.github/workflows/ci.yml` | 校验 `AGENTS.md` / `CLAUDE.md` / `.github` 指令 / `.claude/skills` 关系；执行 `check_docs.py --check`、`--strict-headers` 与 `--strict-config-keys` | 是 |
-| `backend-gate` | `.github/workflows/ci.yml` | 执行 `./scripts/ci_gate.sh`，并聚合 `quant-tests`（quant 门禁复用此必需检查） | 是 |
+| `backend-gate` | `.github/workflows/ci.yml` | 执行 `./scripts/ci_gate.sh`（分 3 shard），并聚合 `quant-tests` 与 `security-scan` | 是 |
+| `security-scan` | `.github/workflows/ci.yml` | Bandit 高危静态安全扫描（后端改动触发） | 是（经 `backend-gate`） |
 | `quant-tests` | `.github/workflows/ci.yml` | `quant_research/` 改动时执行 `python -m pytest -q -m "not network"`；结果由 `backend-gate` 聚合阻断 | 是（经 `backend-gate`） |
 | `docker-build` | `.github/workflows/ci.yml` | Docker 构建与关键模块导入 smoke | 是 |
-| `web-gate` | `.github/workflows/ci.yml` | 前端改动时执行 `npm run lint` + `npm run build` | 是（触发时） |
+| `web-gate` | `.github/workflows/ci.yml` | 前端改动时执行 `npm run lint` + `npm test` + `npm run build` | 是（触发时） |
+| `codeql` / `dependency-audit` | `.github/workflows/codeql.yml`、`.github/workflows/dependency-audit.yml` | CodeQL 静态分析与每周依赖漏洞审计 | 独立安全工作流 |
 | `network-smoke` | `.github/workflows/network-smoke.yml` | `pytest -m network` + `scripts/test.sh quick` | 否，观测项 |
 | `pr-review` | `.github/workflows/pr-review.yml` | PR 静态检查 + AI 审查 + 自动标签 | 否，辅助项 |
 

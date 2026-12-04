@@ -1,8 +1,9 @@
 # Frequently Asked Questions (FAQ)
 
-> Scope: This document compiles common issues encountered by users and their solutions.
-> Status: Reference (参考)
-> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Scope: Upstream-inherited English FAQ covering setup, model, notification, and runtime troubleshooting.
+> Status: Reference (Upstream Inherited — bilingual sync suspended; see [FAQ.md](FAQ.md))
+> Related: [English Index](INDEX_EN.md), [Chinese FAQ](FAQ.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Last Updated: 2026-12-03
 
 This document compiles common issues encountered by users and their solutions.
 

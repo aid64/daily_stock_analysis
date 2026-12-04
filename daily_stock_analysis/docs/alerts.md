@@ -1,10 +1,11 @@
 # 实时告警中心
 
-> 定位：本文档记录 Issue #1202 告警中心的运行基线、数据契约、分阶段实现范围和兼容边界。 ｜ 最近修订：2026-09-15
-> 状态：参考
-> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 定位：记录 Issue #1202 告警中心的运行基线、数据契约、分阶段实现范围与兼容边界
+> 状态：上游继承（参考）
+> 关联：[文档索引](INDEX.md)、[市场支持边界](market-support.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
-本文档记录 Issue #1202 告警中心的运行基线、数据契约、分阶段实现范围和兼容边界。
+本文档记录 Issue #1202 告警中心的运行基线、数据契约、分阶段实现范围和兼容边界。当前 Web 告警中心已补充支持规则编辑与冷却/通知策略编辑（下文 P3 段落仅为历史分阶段交付边界记录）；`target_scope=market` 运行时仅支持 `cn` / `hk` / `us`（见 `src/schemas/market_light.py`）。
 
 ## 当前基线
 
@@ -381,10 +382,10 @@ P7 在现有 Alert API、Web 告警中心和 `src/services/alert_worker.py` 中�
 
 | `target_scope` | `target` | 允许的 `alert_type` | 参数 | 触发语义 |
 | --- | --- | --- | --- | --- |
-| `market` | `cn` / `hk` / `us` / `jp` / `kr` | `market_light_status` | `statuses=["red","yellow"]`，只允许 `red/yellow`，默认 `["red","yellow"]` | 当前 `MarketLightSnapshot.status` 命中列表时触发 |
-| `market` | `cn` / `hk` / `us` / `jp` / `kr` | `market_light_score_drop` | `min_drop > 0` | `prev.score - current.score >= min_drop`，且 `prev.trade_date < current.trade_date` |
+| `market` | `cn` / `hk` / `us` | `market_light_status` | `statuses=["red","yellow"]`，只允许 `red/yellow`，默认 `["red","yellow"]` | 当前 `MarketLightSnapshot.status` 命中列表时触发 |
+| `market` | `cn` / `hk` / `us` | `market_light_score_drop` | `min_drop > 0` | `prev.score - current.score >= min_drop`，且 `prev.trade_date < current.trade_date` |
 
-scope/type 校验是双向约束：`target_scope=market` 只能使用两类 Market Light 规则；`market_light_*` 规则也只能使用 `target_scope=market`。`target` 会 `strip().lower()` 后严格限定为 `cn|hk|us|jp|kr`，非法 target 返回 HTTP 400 + `validation_error`。
+scope/type 校验是双向约束：`target_scope=market` 只能使用两类 Market Light 规则；`market_light_*` 规则也只能使用 `target_scope=market`。`target` 会 `strip().lower()` 后严格限定为 `cn|hk|us`（见 `src/schemas/market_light.py` `MARKET_LIGHT_REGIONS`），非法 target 返回 HTTP 400 + `validation_error`。
 
 ### `MarketLightSnapshot` 契约
 

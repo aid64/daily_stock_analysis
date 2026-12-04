@@ -1,8 +1,9 @@
 # Deployment Guide
 
-> Scope: This document explains how to deploy the AI Stock Analysis System to a server.
-> Status: Reference (参考)
-> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Scope: Upstream-inherited English server, Docker, systemd, and Supervisor deployment guide.
+> Status: Reference (Upstream Inherited — bilingual sync suspended; see [DEPLOY.md](DEPLOY.md))
+> Related: [English Index](INDEX_EN.md), [Chinese Deploy Guide](DEPLOY.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Last Updated: 2026-12-03
 
 This document explains how to deploy the AI Stock Analysis System to a server.
 

@@ -1,11 +1,12 @@
 # F8 预注册：季频双低止损带（-8% 固定）
 
-> 定位：- 注册日期：2026-09-03（运行前落笔；运行脚本 scripts/runf8stoploss.py，输出 output/f8stoploss.json，N 记入… ｜ 最近修订：2026-09-03
-> 状态：冻结
-> 关联：[文档索引](INDEX.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 定位：季频双低策略叠加单券 -8% 收盘固定止损带的预注册假设、验收门槛与执行裁决
+> 状态：已关闭（FAIL — 已于 2026-09 执行，因 whipsaw 恶化收益与回撤不采纳）
+> 关联：[quant 文档索引](INDEX.md)、[项目交接](../HANDOFF.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
-- 注册日期：2026-09-03（运行前落笔；运行脚本 `scripts/run_f8_stoploss.py`，输出 `output/f8_stoploss.json`，N 记入实验注册）
-- 状态：**预注册，未运行**
+- 注册日期：2026-09-03（运行脚本 `scripts/run_f8_stoploss.py`，输出 `output/f8_stoploss.json`）
+- 最终状态：**已关闭（FAIL）**（触发 9 次 whipsaw，最大回撤恶化 +2.09pp、收益恶化 -2.36pp）
 
 ## 1. 假设
 

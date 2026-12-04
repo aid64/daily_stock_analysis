@@ -1,9 +1,10 @@
 
 # Bot 命令与接入
 
-> 定位：Bot 模块架构、命令语义、Webhook 路由与平台接入边界 ｜ 最近修订：2026-11-14
-> 状态：参考（生产支持飞书 Stream）
-> 关联：[Bot 平台配置](bot/)、[飞书配置交接](feishu-handoff.md)、[英文版](bot-command_EN.md)
+> 定位：飞书 Stream Bot 模块架构、现行命令清单、配置与扩展边界说明
+> 状态：真源（生产仅支持飞书 Stream）
+> 关联：[文档索引](INDEX.md)、[飞书配置交接](feishu-handoff.md)、[Bot 平台配置](bot/)、[英文版](bot-command_EN.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
 ## 一、整体设计
 
@@ -207,6 +208,9 @@ class CommandDispatcher:
 | /清空持仓 | — | 清空持仓登记（谨慎） | `/清空持仓` |
 | /对比 | 模拟对比, 信不信 | 模拟账本 vs 真实成交对比（含影子期周报） | `/对比`、`/对比 周报` |
 | /健康 | 运行状况, 运行状态 | 系统体检：现金、决策快照、择时、集中度、告警覆盖 | `/健康` |
+| /买入 | buy | 按仓位风控校验并记录买入意向/操作建议 | `/买入 600519` |
+| /轮动信号 | rotation | 查询当前 ETF 动量轮动影子信号快照 | `/轮动信号` |
+| /规则确认 | confirm | U0 意图归化：逐条确认或停用账户决策规则 | `/规则确认` |
 | /暂停交易 | 暂停, halt | 业务级 kill switch：停止一切指令生成 | `/暂停交易 出差` |
 | /恢复交易 | 恢复 | 恢复指令生成 | `/恢复交易` |
 
@@ -316,7 +320,7 @@ FEISHU_CHAT_ID / FEISHU_RECEIVE_ID_TYPE  # 目标会话与 ID 类型
 3. 实现 `verify_request`, `parse_message`, `format_response`
 4. 在路由中注册 Webhook 端点
 
-### 怎样新增新增命令
+### 怎样新增一个命令
 
 1. 在 `bot/commands/` 创建新文件
 2. 继承 `BotCommand` 基类

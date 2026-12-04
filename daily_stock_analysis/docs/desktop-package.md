@@ -1,15 +1,17 @@
 # 桌面端打包说明 (Electron + React UI)
 
-> 定位：本项目可打包为桌面应用，使用 Electron 作为桌面壳，apps/dsa-web 的 React UI 作为界面。 ｜ 最近修订：2026-09-03
-> 状态：参考
-> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 定位：Electron 桌面壳与内置 FastAPI/React 产物的本地开发、打包构建与验包说明
+> 状态：上游继承（参考）
+> 关联：[文档索引](INDEX.md)、[部署指南](DEPLOY.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
 本项目可打包为桌面应用，使用 Electron 作为桌面壳，`apps/dsa-web` 的 React UI 作为界面。
 
 ## 架构说明
 
 - React UI（Vite 构建）由本地 FastAPI 服务托管
-- Electron 启动时自动拉起后端服务，等待 `/api/health` 就绪后加载 UI
+- Electron 启动时自动拉起后端服务，等待 `/api/health` 就绪后加载 UI；本仓库桌面端已内置单实例保护、崩溃自启、三态系统托盘、免鉴权 SSE Windows Toast 通知桥与开机自启能力（见 `apps/dsa-desktop/`）
+- 打包探针以现行脚本 `scripts/build-backend.ps1` 与 `scripts/build-backend-macos.sh` 为准（当前校验 `src.services.screening.pipeline`、`futu`、`orjson`）
 - Windows 便携/安装模式下，用户配置文件 `.env` 和数据库放在 exe 同级目录；macOS 打包版使用 Electron 用户数据目录保存运行时配置
 - 桌面端会自动从本机 `8000-8100` 选择可用端口，并把实际选择的端口同步给内置后端；桌面端不依赖 `.env` 里的 `WEBUI_PORT` 来决定窗口连接地址，避免用户改端口后 Electron 仍等待旧端口导致启动超时
 - Desktop backend 默认随 `requirements.txt` 安装并冻结 `futu-api==10.8.6808`；Windows/macOS 构建脚本会在源码环境和 PyInstaller 产物中分别执行 `import futu`，防止发布包只安装但未携带 SDK。

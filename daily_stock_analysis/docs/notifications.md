@@ -1,11 +1,11 @@
 # 通知能力基线（飞书单渠道）
 
-> 定位：通知能力基线：飞书单渠道的路由优先级、摘要总线、降噪机制与失败隔离 ｜ 最近修订：2026-11-14
-> **2026-09-26 P5 起仅保留飞书一个通知渠道**（14 渠道时代结束，多渠道架构史见
-> git 历史与 CHANGELOG）。本文档 = 飞书渠道的机制说明（路由/摘要/降噪/失败隔离）。
-> 配置方法、凭证、Stream 接入与排障手册见 **[飞书配置交接说明](feishu-handoff.md)（现行真源）**。
-> 状态：真源（通知能力基线）
-> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 定位：飞书单渠道的发送链路、路由策略、摘要总线、降噪机制与失败隔离说明
+> 状态：真源
+> 关联：[文档索引](INDEX.md)、[飞书配置交接说明](feishu-handoff.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
+
+2026-09-26 P5 起仅保留飞书单渠道（历史多渠道已移除）。配置凭证、Stream 长连接与排障以 [飞书配置交接说明](feishu-handoff.md) 为现行真源。
 
 ## 发送链路
 
@@ -27,7 +27,9 @@
 | --- | --- | --- |
 | `report` | `NOTIFICATION_REPORT_CHANNELS` | 单股推送、聚合日报、大盘复盘、合并推送 |
 | `alert` | `NOTIFICATION_ALERT_CHANNELS` | EventMonitor 触发通知 |
-| `system_error` | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | 预留能力；当前不新增自动系统错误生产者 |
+| `system_error` | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | 系统错误与管线护栏告警 |
+| `strategy_compare` | `NOTIFICATION_STRATEGY_COMPARE_CHANNELS` | 对比盘播报与审计通知 |
+| `strategy_autostop` | `NOTIFICATION_STRATEGY_AUTOSTOP_CHANNELS` | 策略自动停机告警 |
 
 - 配置值为渠道枚举（P5 后合法值实际只有 `feishu`）；留空 = 发到所有已配置静态渠道。
 - 非空时只发送到路由列表与已配置渠道的交集，交集为空不 fallback。

@@ -5,9 +5,12 @@ description: "分析股票和市场。当用户想要分析单个或多个股票
 
 # 股票分析器
 
-> 定位：本技能基于 src/services/analyzerservice.py 的逻辑，提供分析股票和整体市场的功能。 ｜ 最近修订：2026-09-03
-> 状态：参考
-> 关联：[文档索引](docs/INDEX.md)、[文档编写规范](docs/DOCUMENTATION-STANDARD.md)
+> 定位：面向外部 Agent 调用本项目的股票分析与大盘复盘能力说明（上游继承接口示例）
+> 状态：上游继承（参考）
+> 关联：[文档索引](docs/INDEX.md)、[OpenClaw Skill 集成](docs/openclaw-skill-integration.md)、[文档编写规范](docs/DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
+
+> **⚠ 状态说明（2026-12-03）**：本文为上游继承的接口示例文档；下文示例中的 `src/services/analyzer_service.py` 在本仓库已移除（当前主流程入口为 `src/core/pipeline.py`、`src/analyzer.py` 与 REST API `api/v1/endpoints/analysis.py`）。调用时请以现行 CLI / REST 接口为准。
 
 本技能基于 `src/analyzer.py` 的逻辑，提供分析股票和整体市场的功能。
 

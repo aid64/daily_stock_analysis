@@ -1,3 +1,8 @@
+---
+name: analyze-issue
+description: 分析 GitHub Issue，判断其真实性、优先级、仓库责任边界与建议动作。在用户要求分析、排查或评估 GitHub Issue 时使用。
+---
+
 # Analyze Issue
 
 分析 GitHub Issue，判断其真实性、优先级、仓库责任边界与建议动作。

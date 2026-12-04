@@ -49,7 +49,7 @@
 - 验收：一张 4×3 衰减矩阵；回答"最低佣金降到 X 元时策略净收益转正"。
 
 **F7 下修事件 PIT 化**（~1.5 天）
-- 新 `scripts/build_adj_logs.py`：全 universe 逐券 `bond_cb_adj_logs_jsl(symbol=6位代码)` → `data/pit/adj_logs.csv`（6 列官档口径）。（核注 2026-11-18：该文件在仓库全树不存在，属规划项）
+- 新 scripts/build_adj_logs.py（历史规划项，已取代、未落地）：全 universe 逐券 `bond_cb_adj_logs_jsl(symbol=6位代码)` → `data/pit/adj_logs.csv`（6 列官档口径）。
 - Panel 增派生列 `days_since_adj`（最近生效日距今）；`pit_snapshot_picks` 增可选 `min_days_since_adj` 过滤（默认关）。
 - 预期规模（调研）：全市场约 1/3 券有下修史、中位幅度 20.5%。
 - 验收：adj_logs 落盘 + 覆盖率报告；派生列在 Panel 单测中验证。
@@ -63,7 +63,7 @@
 
 ### 第 3 周：执行通道与收尾
 
-**F10 promotion gate 代码化**（~1 天）：`core/promotion_gate.py` 四条硬门槛（时长 ≥6 月、|预测-实现| ≤5pp、执行率 ≥90%、回撤比 ≤1.5x），输出 JSON 判定。（核注 2026-11-18：该文件在仓库全树不存在，属规划项）
+**F10 promotion gate 代码化**（历史规划项，已取代、未落地，~1 天）：core/promotion_gate.py 四条硬门槛（时长 ≥6 月、|预测-实现| ≤5pp、执行率 ≥90%、回撤比 ≤1.5x），输出 JSON 判定。
 
 ## 二、执行顺序与依赖
 

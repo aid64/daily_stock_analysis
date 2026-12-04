@@ -1,16 +1,11 @@
 # 多策略对比盘（Compare Deck）运维说明
 
-> 定位：18 槽前向纸面跟踪的槽位与资金、调度与撮合窗、三闸、审计三态与已知局限 ｜ 最近修订：2026-11-14
-> 2026-09-30 建立。**2026-10-13 与代码对账更新**：E2 水平门→回撤响应、F 缓冲带已移除、T+1 已由执行内核强制、补 K 槽（18 槽全覆盖）、"ERP"改名收敛为"PE 分位总闸"。
-> **2026-10-31 更新**：部分成交重试分级、PIT 10-29 截面修复、`DSA_PIT_Close` 16:40、盘前/审计 PIT 新鲜度门；拒绝码矩阵见 §2.1。
-> 执行引擎：`scripts/compare_deck_runner.py`（确定性 Python，单测 `tests/test_compare_deck_runner.py`）。
-> 本文档是对比盘的运维真源。关联文档：[数据源矩阵](data-source-matrix.md)、[真钱执行手册](real-money-playbook.md)、[决策层变更留痕](decision-layer-changelog.md)。
-> 策略证据与调研结论另存 `.scratch/dsa-strategy-validation/*.md`（本地任务目录，不入库）。
-> **2026-10-07 状态**：L 槽转观察态（上证发〔2024〕106号，持仓冻结不交易）；I/J/M/O/E/K/H 数据契约已按审查反例修正（`tests/test_deck_slot_contracts.py` 固化）。
-> **2026-10-10 状态**：任务08收敛批次已落地——审计三态结论+非零退出码、月度调仓注册表（子任务幂等/失败重试/非撮合窗顺延）、PE 分位总闸决策/执行分离且作用域对齐 deck_registry、撮合窗 15:00 截止、独占锁属主探活、E2 恢复整手买回、收盘通知顺序修正、测试全隔离（CI 干净检出可复现）。计划任务 `DSA_Deck_Intraday` 仍为 Disabled，待用户确认后再启用。
-> **2026-10-19 状态**：新增 **§2.1 成交口径边界**（口径真源）——澄清"20 分钟轮不驱动策略调仓"、各槽按声明节奏调仓、成交价/成交时点/信号 as-of 的完整关系，并如实记录三处口径边界与一处待收敛项（周频槽未成交时不重试）。
-> 状态：真源（对比盘运维）
-> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 定位：前向纸面对比盘的槽位与资金、调度与撮合窗、三闸、审计三态与已知局限运维真源
+> 状态：真源
+> 关联：[文档索引](INDEX.md)、[已知问题与结论一页摘要](strategy-compare-deck-known-issues.md)、[数据源矩阵](data-source-matrix.md)、[真钱执行手册](real-money-playbook.md)、[决策层变更留痕](decision-layer-changelog.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
+
+> 运维范围说明：按 [v6.0 策略重构计划](REFACTOR-PLAN-STRATEGY-CENTRIC.md)（Wave 3），本对比盘定位为**执行管道与滑点演练场**（不替代 `quant_research` 多年历史回测做策略选拔），18 槽将收敛为 5–6 个核心活槽，下文历史审计过程日志（§2.6–§2.104）将同步拆分归档。现行核心机制以 §1、§2.1 与 `scripts/compare_deck_runner.py` / `scripts/compare_deck_audit.py` 为准；策略证据存放在本地 `.scratch/dsa-strategy-validation/`（不入库）。
 
 ## 1. 槽位与资金
 

@@ -1,10 +1,13 @@
 # H1 预注册：成本感知的换手控制（rank-buffer + 最小交易阈值）
 
-> 定位：H1 成本感知换手控制（rank-buffer + 最小交易阈值）预注册，已冻结未执行 ｜ 最近修订：2026-11-14
-> 预注册日期：2026-09-01
-> 状态：冻结（已预注册，未执行）
-> 依据：ROADMAP §3.4 B1 + A1/A2 联合结论。本文在跑任何数据之前写定假设、参数、验收门槛与拒绝条件。
-> 关联：[文档索引](INDEX.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 定位：转债双低策略叠加持仓缓冲与最小交易阈值的预注册假设、参数与验收门槛
+> 状态：已作废（INVALIDATED — 已于 2026-09 运行，但 `two_stage.py` 存在实现缺陷）
+> 关联：[quant 文档索引](INDEX.md)、[项目交接](../HANDOFF.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
+
+> **⚠ 状态更新（2026-12-03）**：本文对应的 H1 实验已在 2026-09 运行并落盘 `output/h1_turnover_control.json`，但源码复核发现 `backtest/two_stage.py` 中 `_apply_h1_overrides` 未剔除新候选导致权重和超 1.0、`_rebalance_to_h1` 将跳过腿移出 `kept` 反而触发下游强制清仓且用人民币金额除以权重和。**本次实验结果作废，不得作为科学结论引用**。
+
+- 预注册日期：2026-09-01；依据：ROADMAP §3.4 B1 + A1/A2 联合结论。
 
 ## 1. 假设
 

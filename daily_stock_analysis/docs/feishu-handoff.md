@@ -1,11 +1,13 @@
 # 飞书通知与交互配置交接说明
 
-> 定位：飞书三条接入路径的区别、现行生产配置、发送与交互链路、出站台账与排障手册 ｜ 最近修订：2026-11-14
-> 目的：把本仓库**当前实际生效**的飞书配置一次讲清，供接手者在不问原作者的前提下独立排查与迁移。
-> 状态：真源（飞书配置）｜最近修订：2026-10-31（补充 `feishu_dispatch.jsonl` 台账）。
-> 编写时间：2026-09-15。范围：`daily_stock_analysis/` 的通知发送、事件交互（Stream Bot）、渠道路由、每日摘要。
-> 事实来源：`.env`（本机实际值）、`src/notification_sender/feishu_sender.py`、`bot/platforms/feishu_stream.py`、`src/notification_routing.py`、`src/services/notification_digest_service.py`，以及 `python main.py --check-notify` 实测输出。
-> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 定位：飞书三条接入路径的区别、现行生产配置、发送与交互链路、出站台账与排障手册
+> 状态：真源
+> 关联：[文档索引](INDEX.md)、[通知能力基线](notifications.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
+
+事实来源：本机 `.env`、`src/notification_sender/feishu_sender.py`、`bot/platforms/feishu_stream.py`、`src/notification_routing.py`（当前已登记 5 类路由，含 `strategy_compare` 与 `strategy_autostop`）、`src/services/notification_digest_service.py`。`GET /api/v1/assistant/runtime/status` 的 `feishu_stream_alive` 已修正为检查 `_fs_client.is_running`。
+
+> 注：本机 `.env` 截至 2026-12-03 实际处于 `NOTIFICATION_DAILY_DIGEST_ENABLED=false`（导致近 10 日单日推送 13–64 条），将在 v6.0 Wave 1 收敛噪音并切换为“14:30 信号切换行动卡 + 涨乐条件单参数”低噪高价值模式。
 
 ---
 
@@ -156,6 +158,8 @@ U1 漏斗第一步：App Bot 发送成功后，把飞书返回的 `message_id` �
 | `report` | `NOTIFICATION_REPORT_CHANNELS` | 个股/日报/大盘分析报告、账户决策包 |
 | `alert` | `NOTIFICATION_ALERT_CHANNELS` | 事件告警（价格/涨跌幅/成交量触发） |
 | `system_error` | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | 系统错误与管线护栏告警 |
+| `strategy_compare` | `NOTIFICATION_STRATEGY_COMPARE_CHANNELS` | 多策略对比盘播报与审计摘要 |
+| `strategy_autostop` | `NOTIFICATION_STRATEGY_AUTOSTOP_CHANNELS` | 策略自动熔断/停机告警 |
 
 本项目三者都显式设为 `feishu`，因此**只会有一个渠道**。若接手后新增了微信/邮件等渠道，必须同步这三个键，否则同一条消息会重复投递到各渠道。
 

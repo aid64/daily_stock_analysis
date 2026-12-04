@@ -1,11 +1,13 @@
 # ytm_true 接班实验预注册（2026-09-12）
 
-> 定位：ytm_true 接班实验预注册，含 holdout 边界与拒绝条件，已冻结未执行 ｜ 最近修订：2026-11-14
-> 依据：OPTIMIZATION-PLAN-V2 批次 C 后的 E1 修正版重跑——ytm_true 单臂 +13.11% 为四臂最强（双低同窗 -30.45%），是唯一存活的候选研究线。
-> 纪律：本文档在实验运行前写死全部门槛；实验只跑一次，fail 即关闭并记录，禁止调参续命；N=1 计入 experiments registry。
-> 数据边界：训练/验证窗口终点 = holdout 起点（2026-08-08）；holdout 数据只用于最终评估，不参与任何选择。
-> 状态：冻结
-> 关联：[文档索引](INDEX.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 定位：高 YTM 转债接班策略的预注册假设、成本压力档与 Holdout 验收门槛
+> 状态：已作废（INVALIDATED — 复用存在 100 倍票息 bug 与零过滤引擎的 E1 产物）
+> 关联：[quant 文档索引](INDEX.md)、[转债研究计划](CB-RESEARCH-PLAN.md)、[项目交接](../HANDOFF.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
+
+> **⚠ 状态更新（2026-12-03）**：本文于 2026-09-12 直接复用 `e1_composite_vs_baseline.json` 判 FAIL 关闭；但 2026-12-03 源码复核发现该产物基于 `rebuild_true_ytm.py` 100 倍票息错误（漏 `/ 100`）与零评级过滤的玩具模拟器，且未执行独立运行与实验注册。**本次 FAIL 裁决与 +13.11% 收益均不可采信，结论已作废**；由于 F7 零息 `ytm_proxy` 日频 RankIC 仍显著为正，该方向将在第 3 阶段修补代码 bug 后另行重新预注册验证。
+
+数据边界：训练/验证窗口终点 = holdout 起点（`2026-08-08`）；holdout 数据不参与任何选择。
 
 ## 一、假设与动机（可检验命题）
 

@@ -1,8 +1,9 @@
 # Repository Instructions
 
-> 定位：Canonical source: [AGENTS.md](../AGENTS.md). ｜ 最近修订：2026-08-14
+> 定位：GitHub Copilot / Coding Agent 规则镜像，与真源 `AGENTS.md` 冲突时以 `AGENTS.md` 为准
 > 状态：参考
-> 关联：[文档索引](../daily_stock_analysis/docs/INDEX.md)、[文档编写规范](../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 关联：[AGENTS.md](../AGENTS.md)、[文档索引](../daily_stock_analysis/docs/INDEX.md)、[文档编写规范](../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
 Canonical source: [`AGENTS.md`](../AGENTS.md).
 
@@ -43,8 +44,9 @@ If any instruction in this file conflicts with `AGENTS.md`, follow `AGENTS.md`.
 
 ## 验证命令
 
-以下三条与 `AGENTS.md` 验证矩阵一致，均为 CI `ai-governance` 的阻断项：
+以下四条与 `AGENTS.md` 及 `.github/workflows/ci.yml` 一致，均为 CI `ai-governance` 的阻断项：
 
-- `python daily_stock_analysis/scripts/check_docs.py --check`：文档索引注册、相对链接、H1、CHANGELOG 扁平格式
-- `python daily_stock_analysis/scripts/check_docs.py --strict-headers`：头注三要素（定位 / 状态 / 关联），缺失即失败
 - `python daily_stock_analysis/scripts/check_ai_assets.py`：`AGENTS.md` / `CLAUDE.md` / 指令镜像 / skills 关系
+- `python daily_stock_analysis/scripts/check_docs.py --check`：文档索引注册、相对链接、单 H1、CHANGELOG 扁平格式
+- `python daily_stock_analysis/scripts/check_docs.py --strict-headers`：头部元数据三要素（定位 / 状态 / 关联），缺失即失败
+- `python daily_stock_analysis/scripts/check_docs.py --strict-config-keys`：配置键与 `.env.example` / 文档 / 代码漂移校验

@@ -5,9 +5,10 @@ description: 调用 daily_stock_analysis API 做股票分析。当用户说「�
 
 # daily_stock_analysis
 
-> 定位：本 Skill 供 Grok Bot（2026-08-11 AI teammate）使用。通过 HTTP 调用已部署的 DSA，不要把 Bot 配成 LiteLLM p… ｜ 最近修订：2026-09-03
-> 状态：参考
-> 关联：[文档索引](../../INDEX.md)、[文档编写规范](../../DOCUMENTATION-STANDARD.md)
+> 定位：供外部 Grok Bot 通过 HTTP 调用 DSA REST 接口的最小 Skill 模板
+> 状态：上游继承（历史参考）
+> 关联：[Grok Bot 示例说明](README.md)、[文档索引](../../INDEX.md)、[文档编写规范](../../DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-03
 
 本 Skill 供 Grok Bot（2026-08-11 AI teammate）使用。通过 HTTP 调用已部署的 DSA，不要把 Bot 配成 LiteLLM provider。
 

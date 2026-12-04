@@ -50,7 +50,7 @@ Zeabur 会自动检测 `.github/workflows/docker-publish.yml` 文件，并使用
 
 1. 在项目页面，点击「构建规则」
 2. 选择「Dockerfile」
-3. Dockerfile 路径填写：`docker/Dockerfile`
+3. Dockerfile 路径填写：`daily_stock_analysis/docker/Dockerfile`（仓库已采用双子项目目录布局）
 4. 点击「保存」
 
 ### 2.3 启动服务

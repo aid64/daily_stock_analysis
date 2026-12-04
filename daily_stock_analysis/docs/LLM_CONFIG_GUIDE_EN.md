@@ -1,8 +1,9 @@
 # LLM Configuration Guide
 
-> Scope: Welcome! Whether you are a beginner newly exposed to AI or a veteran skilled with va…
-> Status: Reference (参考)
-> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Scope: Upstream-inherited English guide for configuring official, OpenAI-compatible, and local LLM providers.
+> Status: Reference (Upstream Inherited — bilingual sync suspended; see [LLM_CONFIG_GUIDE.md](LLM_CONFIG_GUIDE.md))
+> Related: [English Index](INDEX_EN.md), [Chinese LLM Config Guide](LLM_CONFIG_GUIDE.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Last Updated: 2026-12-03
 
 Welcome! Whether you are a beginner newly exposed to AI or a veteran skilled with various APIs, this guide will help you set up Large Language Models (LLMs) quickly.
 

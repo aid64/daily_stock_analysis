@@ -440,7 +440,7 @@ git push -u origin main
 | `TUSHARE_TOKEN` | Tushare Token | 可选 |
 | `GEMINI_MODEL` | 模型名称（默认 gemini-2.0-flash） | 可选 |
 
-> *注：通知渠道至少配置一个，支持多渠道同时推送
+> *注：当前生产版本仅支持飞书单渠道推送（App Bot 或群机器人 Webhook 二选一），详见 [飞书配置交接说明](feishu-handoff.md) 与 [通知能力基线](notifications.md)。
 
 #### 3. 验证 Workflow 文件
 
@@ -528,7 +528,7 @@ A: 每次运行约 2-5 分钟，一个月 22 个工作日 = 44-110 分钟，远�
 | --- | --- | --- |
 | Docker 镜像异常 | 把 Compose 中的镜像 tag 切回上一个已验证版本（示例 `ghcr.io/zhulinsen/daily_stock_analysis:v3.12.0`），执行 `docker compose up -d` 重建容器 | `docker compose ps` 全部 healthy，健康检查返回 200 |
 | 直接部署异常 | `git fetch --all --prune` 后切回上一个已验证 tag 或 commit，重装依赖并重启进程 | `python -m py_compile main.py server.py` 通过，端口可访问 |
-| Systemd 服务异常 | 同上切换代码后 `systemctl restart dsa` | `systemctl status dsa` 为 active (running)，日志无 traceback |
+| Systemd 服务异常 | 同上切换代码后 `systemctl restart stock-analyzer`（与上文服务名一致） | `systemctl status stock-analyzer` 为 active (running)，日志无 traceback |
 | 配置写坏 | 用 `.env` 备份恢复（备份对象见 [单机灾难恢复](disaster-recovery.md)） | 重启后能读到模型与数据源配置 |
 
 回滚期间先 `docker compose stop` 或 `systemctl stop` 停写，避免新旧进程同时写同一 `data/` 目录。

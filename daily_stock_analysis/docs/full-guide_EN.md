@@ -1,8 +1,9 @@
 # Complete Configuration & Deployment Guide
 
-> Scope: This document contains the complete configuration guide for the AI Stock Analysis Sy…
-> Status: Reference (参考)
-> Related: [Index](INDEX.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Scope: Upstream-inherited English configuration and deployment guide; refer to `full-guide.md` for current behavior.
+> Status: Reference (Upstream Inherited — bilingual sync suspended; see [full-guide.md](full-guide.md))
+> Related: [English Index](INDEX_EN.md), [Chinese Full Guide](full-guide.md), [Documentation Standard](DOCUMENTATION-STANDARD.md)
+> Last Updated: 2026-12-03
 
 This document contains the complete configuration guide for the AI Stock Analysis System, intended for users who need advanced features or special deployment methods.
 
