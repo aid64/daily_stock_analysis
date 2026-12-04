@@ -50,17 +50,16 @@
 
 ## 项目演进与重构（规划真源）
 
-> 阅读顺序：先看当前生效的重构计划，再按需追溯策略目录与执行蓝图。带 SUPERSEDED/OUTDATED 标注的文档仅作历史记录，不指导当前开发。
-> 从属链（v5.0 第七节）：重构计划 = 规划唯一真源；执行蓝图 = 已交付形态说明；策略目录 = 策略面登记真源；`strategies.yaml` = 策略参数真源（U0 确认台账为旁路 JSONL，不改写本文件）。
+> 阅读顺序：先看当前生效的 v6.0 重构计划，再按需追溯策略目录与历史执行蓝图。带“已交付/已取代”标注的文档仅作历史记录，不指导当前开发。
+> 从属链（v6.0）：重构计划 = 规划唯一真源；策略目录 = 策略面登记真源；`strategies.yaml` = 策略参数真源（U0 确认台账为旁路 JSONL，不改写本文件）；执行蓝图 = 历史已交付说明。
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
-| [策略中心重构计划](REFACTOR-PLAN-STRATEGY-CENTRIC.md) | **规划唯一真源（v5.0 使用中心计划）** | 核心论点"建设已超前于使用"（真实账本成交停 09-07、零执行 19 天）；中心从建议正确性转向：**U0 意图归化**（规则逐条用户签署——已生效：R1/R3/R4/R5 确认、R2 停用，台账 `data/rule_confirmations.jsonl` + 消费端门控）、**U1 执行漏斗**（第一步 message_id 留存已落地）、**U2 建议休眠**、**U4 耐久性**（备份任务 0x800710E0 已修、非交易日门补齐、打新非交易日守护——均已上线）、U3 后台线等 quant 产物。历史进度：P0✅→P0.5✅（09-26 修复首日成功，观察 09-27~29）→P0.9◐→P1✅→P1.5✅（代码/替代验收，首笔真实执行未发生）→P2✅→P3◐→P4◐→P4.5✅→P5◐。**第二波待做**：U1 漏斗（回应命令+聚合）、U2、卡片按钮形态 |
-| [策略目录](strategy-catalog.md) | 生效（策略面真源） | 策略登记与状态机；第五节含 09-26 两项目对账（17 池版 etf_momentum=管道第一候选，社区四资产版"未复现不推进"） |
-| [账户决策规则溯源](account-decision-rules.md) | 生效（头部已附 09-26 更正注） | 决策依据溯源；"价位=成本±%"为 P0 前旧描述，P0 起结构锚，见文内更正说明 |
-| [执行蓝图](EXECUTION-BLUEPRINT.md) | 已交付形态说明（①-⑤ 全 ✅） | 操作单/账本/治理/砍除/收尾产出的事实描述；规划权归重构计划 v5.0 |
-| 历史文档（审计/闭环/桌面/深度分析/run-diagnostics 等） | 已删除（09-27 U5） | 均为自标 ARCHIVED/OUTDATED 的时点记录，git 历史可回溯；现行状态以本表与重构计划为准 |
-| **策略部署管道真源链** | **跨项目契约** | `strategy-catalog.md`（策略面）→ 仓库根 `strategies.yaml`（参数/状态/证据引用）→ `src/services/strategy_intake.py`（裁决消费端，输入 `quant_research/output/strategy_intake/`，schema `strategy_intake_verdict_v1`，新鲜度门 5 交易日）→ `strategy_engine`（只评估 active）。**当前断点**：intake 目录不存在、quant 侧无裁决报告生产脚本，且 quant 自 09-13 起 8 周功能冻结（约 11-08 期满）——首批裁决报告的产出需冻结期满或用户豁免；ETF 动量的"禁止实盘（HANDOFF:47）vs shadow 候选"定性对账见 quant `HANDOFF.md` 第 0.3 节 |
+| [策略中心重构计划 v6.0](REFACTOR-PLAN-STRATEGY-CENTRIC.md) | **规划唯一真源（v6.0 集中接管路线）** | 面向 ¥13,000（1–2 万级）+ 华泰不免五（最低 ¥5）+ 无 QMT 的实盘方案：主引擎 **跨资产 9 池集中动量 ETF 轮动（`lb=25, Top-1, 缓冲带 20%`，0.2% 滑点 8 年年化 `+24.37%~+26.10%`）** + **14:25 飞书行动卡与华泰涨乐智能条件单** + **要约套利 / 低频真高股息动量卫星**。Wave 1 止血与 14:25 主闭环已上线，待补盘中实时溢价门控、卫星线回测与 18 槽对比盘精简 |
+| [策略目录](strategy-catalog.md) | 生效（策略面真源） | 策略状态机、v6.0 风险谱系、已验证主引擎与社区卫星候选、已排除清单及运行时共存契约 |
+| [账户决策规则溯源](account-decision-rules.md) | 历史参考（v5.0 前规则溯源） | 历史持仓决策包（结构锚价位/集中度/E2/破位分档）的来源与验证边界说明；当前规划归 v6.0 |
+| [执行蓝图](EXECUTION-BLUEPRINT.md) | 已交付（历史） | 早期操作单/账本/治理产出的历史形态说明；规划权已归 [REFACTOR-PLAN-STRATEGY-CENTRIC.md](REFACTOR-PLAN-STRATEGY-CENTRIC.md)（v6.0） |
+| **策略部署与信号契约链** | **跨项目契约** | ① v6.0 主线：`quant_research/scripts/run_cross_asset_v6.py` → `quant_research/output/cross_asset_v6_latest_signal.json` → `daily_stock_analysis/scripts/render_v6_action_card.py`（由 `run_v6_daily_1430.py` 与 `DSA_V6_CrossAsset_1430` 每日 14:25 驱动）；② 既有准入链：`strategy-catalog.md` → `strategies.yaml` → `src/services/strategy_intake.py`（消费 `quant_research/output/strategy_intake/`）。详见 [domain.md](../../docs/agents/domain.md) |
 
 ## 运维与可靠性
 

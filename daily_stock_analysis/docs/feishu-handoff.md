@@ -3,11 +3,11 @@
 > 定位：飞书三条接入路径的区别、现行生产配置、发送与交互链路、出站台账与排障手册
 > 状态：真源
 > 关联：[文档索引](INDEX.md)、[通知能力基线](notifications.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-03
+> 最近修订：2026-12-04
 
-事实来源：本机 `.env`、`src/notification_sender/feishu_sender.py`、`bot/platforms/feishu_stream.py`、`src/notification_routing.py`（当前已登记 5 类路由，含 `strategy_compare` 与 `strategy_autostop`）、`src/services/notification_digest_service.py`。`GET /api/v1/assistant/runtime/status` 的 `feishu_stream_alive` 已修正为检查 `_fs_client.is_running`。
+事实来源：本机 `.env`、`src/notification_sender/feishu_sender.py`、`bot/platforms/feishu_stream.py`、`src/notification_routing.py`（当前已登记 5 类路由，含 `strategy_compare` 与 `strategy_autostop`）、`src/services/notification_digest_service.py` 与 v6.0 14:25 行动卡推送链路（`scripts/run_v6_daily_1430.py` → `scripts/render_v6_action_card.py`）。`GET /api/v1/assistant/runtime/status` 的 `feishu_stream_alive` 已修正为检查 `_fs_client.is_running`。
 
-> 注：本机 `.env` 截至 2026-12-03 实际处于 `NOTIFICATION_DAILY_DIGEST_ENABLED=false`（导致近 10 日单日推送 13–64 条），将在 v6.0 Wave 1 收敛噪音并切换为“14:30 信号切换行动卡 + 涨乐条件单参数”低噪高价值模式。
+> 2026-12-04 治理状态：已清空 `.env` 中针对已清仓旧股（`000899`/`002475`）的 16 条僵尸告警规则并开启 `NOTIFICATION_DAILY_DIGEST_ENABLED=true`；工作日 `14:25` 由 `DSA_V6_CrossAsset_1430` 仅在发生真实操作（开仓/换仓/清仓防守）时向飞书推送精简行动卡与华泰涨乐条件单参数。
 
 ---
 

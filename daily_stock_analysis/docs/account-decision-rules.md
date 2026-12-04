@@ -1,14 +1,11 @@
 # 账户决策规则：来源、验证状态与已知缺口
 
-> 定位：账户决策包（卖出 / 减仓 / 持有）的规则来源、验证状态与已知缺口溯源 ｜ 最近修订：2026-11-14
-> **[更正 2026-09-26]** 本文写于 09-15，其后已发生两大变化：① 价位不再由"成本±固定百分比"生成，P0 已改用**结构锚**（近20日低/高 ± 1.5×日均波幅，`scripts/regen_price_rules.py` 按行情重跑），文中相关旧描述仅作历史；② 规划与阶段以 `REFACTOR-PLAN-STRATEGY-CENTRIC.md`（**当前 v5.0**）为准。本文保留价值：验证分级方法、诚实边界、破位分档语义仍有效。
-> 5.0 起 U0 将逐条向用户确认规则（确认/修改/停用）——确认后"系统登记的规则"将升级为"用户签署的纪律"。
+> 定位：历史持仓决策包（结构锚价位 / 集中度 / E2 择时 / 破位分档）的规则来源、验证状态与边界溯源
+> 状态：参考（历史规则溯源，当前规划真源为 v6.0）
+> 关联：[文档索引](INDEX.md)、[v6.0 策略重构计划](REFACTOR-PLAN-STRATEGY-CENTRIC.md)、[在线决策层变更留痕](decision-layer-changelog.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 最近修订：2026-12-04
 
-> 编写时间：2026-09-15。目的：说清"系统凭什么建议买/卖"这一件事，包括**规则从哪来**、**验证到什么程度**、以及**目前做不到什么**。
-> 对应实现：`src/services/account_decision_service.py`。
-> 相关文档：`docs/REFACTOR-PLAN-STRATEGY-CENTRIC.md`（当前 v5.0 规划真源）、`docs/feishu-handoff.md`（通知链路）。价位算法/破位阈值的验证纪律见 v4.1 计划 **P0.9 在线决策层回放基线**；每次重生成的判决 diff 记入 `docs/decision-layer-changelog.md`。
-> 状态：参考
-> 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
+> 说明：本文原写于 2026-09-15，文中出现的 `000899`/`002475` 仅为当时旧账户（已于 2026-12-04 归档停用）的历史案例，不再代表当前实盘持仓；当前实盘主线已切换至 [REFACTOR-PLAN-STRATEGY-CENTRIC.md](REFACTOR-PLAN-STRATEGY-CENTRIC.md)（v6.0 跨资产集中动量 ETF + 华泰涨乐条件单）。本文保留价值在于记录 `src/services/account_decision_service.py` 的优先级设计、结构锚改造与诚实边界。
 
 ---
 

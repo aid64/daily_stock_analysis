@@ -3,15 +3,14 @@
 > 定位：账本与配置的单机备份对象、计划任务注册命令与三类崩溃场景的还原步骤
 > 状态：真源
 > 关联：[文档索引](INDEX.md)、[多策略对比盘](strategy-compare-deck.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-03
+> 最近修订：2026-12-04
 
 账户真源为单机单 SQLite（`data/stock_analysis.db`，含 `portfolio_*` 表与 append-only 审计），本文定义备份集合、计划任务与崩溃还原路径。
 
-### 当前待补齐的 3 项灾备缺口（v6.0 Wave 1）
+### 2026-12-04 灾备加固状态
 
-1. 本机 Windows 任务 `DSA_Ledger_Backup` 仍挂载异步 `run_hidden.vbs`，校验失败退出码无法回传任务调度器，需改为同步透传退出码的 PowerShell 包装。
-2. `scripts/backup_ledger.py` 尚未纳入 `mandate.yaml`、`data/rule_confirmations.jsonl`、`data/feishu_dispatch.jsonl` 与 `output/simulation_ledger/`。
-3. 第二副本目前仅位于同物理盘 `C:\DSA-Backup`，仅防误删不防硬件损毁。
+1. **已完成**：本机 `DSA_Ledger_Backup` 与 `DSA_ETF_Signal` 已切换至同步透传退出码的 `run_hidden_sync.vbs`；`scripts/backup_ledger.py` 已补齐 `mandate.yaml`、`data/rule_confirmations.jsonl`、`data/feishu_dispatch.jsonl` 与 `output/simulation_ledger/` 备份并通过 `--verify` 实测。
+2. **仅剩已知物理局限**：第二副本目前位于同物理盘 `C:\DSA-Backup`，仅防逻辑误删不防整盘硬件损毁，接入外置盘或加密网盘后切换目标路径即可。
 
 ## 一、备份什么、备在哪
 

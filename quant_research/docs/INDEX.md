@@ -3,14 +3,14 @@
 > 定位：quant 子项目研究文档、预注册实验与交接真源的导航和真实状态入口
 > 状态：真源（导航层）
 > 关联：[DSA 文档中心](../../daily_stock_analysis/docs/INDEX.md)、[项目交接](../HANDOFF.md)、[一手信源调研](../PRIMARY_SOURCE_RESEARCH.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-03
+> 最近修订：2026-12-04
 
 ## 1. 先看哪篇
 
 | 我想 | 先看 | 说明 |
 |---|---|---|
-| 了解 quant 当前状态、2026-12-03 勘误与交接事项 | [HANDOFF.md](../HANDOFF.md) | 项目状态与交接真源 |
-| 看转债研究计划与需重验实验清单 | [CB-RESEARCH-PLAN.md](CB-RESEARCH-PLAN.md) | 研究计划真源（含 2026-12-03 勘误） |
+| 了解 quant 当前状态、v6.0 跨资产引擎实测与交接事项 | [HANDOFF.md](../HANDOFF.md) | 项目状态与交接真源（443 offline passed） |
+| 看转债研究计划与 D1/E3 修复重验结论 | [CB-RESEARCH-PLAN.md](CB-RESEARCH-PLAN.md) | 转债历史研究计划（D1/E3 已于 2026-12-04 修 Bug 重跑） |
 | 看历史路线与已交付范围 | [ROADMAP-V2.md](ROADMAP-V2.md) | 已交付执行记录，不指导新工作 |
 | 看模块成熟度与外部调研 | [ROADMAP.md](ROADMAP.md) | 参考文档 |
 | 看各预注册实验的真实状态 | 下方文档清单 | 区分“已关闭”与“已作废（代码口径缺陷）” |
@@ -18,10 +18,10 @@
 
 ## 2. 文档清单
 
-| 文档 | 真实状态（2026-12-03 核实） | 内容 |
+| 文档 | 真实状态（2026-12-04 核实） | 内容 |
 |---|---|---|
-| [HANDOFF.md](../HANDOFF.md) | 真源 | 项目状态、冻结期满说明、实验登记、交接事项与 2026-12-03 复核勘误 |
-| [CB-RESEARCH-PLAN.md](CB-RESEARCH-PLAN.md) | 真源（附勘误） | 转债策略诊断与接班研究计划；D1/D2/E1/E3 因代码口径缺陷作废，待第 3 阶段修 bug 后重验 |
+| [HANDOFF.md](../HANDOFF.md) | 真源 | 项目状态、v6.0 跨资产 ETF 严苛滑点实测、YTM/E3 修复重验结果与交接真源 |
+| [CB-RESEARCH-PLAN.md](CB-RESEARCH-PLAN.md) | 历史参考（已收口） | 转债策略诊断研究计划；8 周冻结已期满，D1（真 YTM 连续 6 年正 IC）与 E3（998 例 `fail`）已修 Bug 重跑，E1/H1 待大资金阶段重构 |
 | [ROADMAP.md](ROADMAP.md) | 参考 | 模块成熟度、外部调研与缺口盘点 |
 | [ROADMAP-V2.md](ROADMAP-V2.md) | 已交付 | F1–F8、R-B、G/E 系列历史执行记录 |
 | [ROADMAP-V2.2.md](ROADMAP-V2.2.md) | 已取代 | F7/F8 定义与实际执行不符，仅作历史规格 |

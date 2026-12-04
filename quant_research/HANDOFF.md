@@ -277,28 +277,26 @@ ytm_proxy 2021-26 稳健——分年证据见 `output/factor_diagnostics.json`�
 ```bash
 # 1. 环境自检（工作目录必须是 quant_research）
 cd d:\daily_stock_analysis\quant_research
-py -m pytest -q          # 预期 321 passed + 2 network deselected
+py -m pytest -q -m "not network"   # 预期 443 passed, 2 deselected
 
-# 2. PIT 覆盖率复核（不发网络请求）
+# 2. 刷新跨资产 ETF 快照并跑 v6.0 实盘信号（耗时 <1s）
+py scripts/build_cross_asset_snapshot.py
+py scripts/run_cross_asset_v6.py --signal-only --capital 13000
+
+# 3. PIT 覆盖率复核（不发网络请求）
 py scripts/build_pit_snapshot.py --validate-only --pit data/pit/convertible_pit.parquet --universe-file data/universe_cb_full.txt --start 2018-01-01 --end 2026-08-08
-
-# 3. 从 raw 缓存离线重组 PIT（iFinD 不稳定时的重建路径）
-py scripts/build_pit_snapshot.py --assemble-only --universe-file data/universe_cb_full.txt --pit data/pit/convertible_pit.parquet
-
-# 4. 复跑 Walk-Forward（结果应可复现，快照 SHA-256 见上表）
-py scripts/run_walk_forward.py --snapshot output/feeds_snapshot.pkl --start 2020-01-01 --end 2026-08-08 --train-years 3 --test-months 6 --grid lookback=60,90 --grid top_k=2,3 --grid ma_filter=200 --output output/walk_forward_etf_2020_2026.csv
 ```
 
 ### 新会话开场提示（可直接粘贴）
 
 ```text
-继续 d:\daily_stock_analysis\quant_research 的低门槛量化项目。
-先读 quant_research/HANDOFF.md **第 0 节（现状快照，以此为准）**、docs/CB-RESEARCH-PLAN.md（下一周期唯一真源）
-与 daily_stock_analysis/docs/quant_research_architecture_research.md。
-当前状态：321 tests passed；六层架构重构完成（core 包 / Runner / 实验注册 / 两段式转债回测）；
-8 周功能冻结中（至约 2026-11-08），唯一动作 = 双低季频 paper tracking 照常 + 影子执行数据积累 + PIT 尾部增量；
-冻结豁免口径见 HANDOFF §0.7（"修复既有契约的变更 + 纯防护性治理" ≠ 新研究/新工程）。
-禁止实盘：WF 纪律未通过。遵守根目录 AGENTS.md。
+继续 d:\daily_stock_analysis 的 v6.0 个人量化与半自动交易项目（¥13,000 起步，华泰不免五最低 5 元佣金）。
+先读 quant_research/HANDOFF.md 第 0 节 与 daily_stock_analysis/docs/REFACTOR-PLAN-STRATEGY-CENTRIC.md（v6.0 规划唯一真源）。
+当前状态：443 offline tests passed；8 周冻结已于 2026-11-08 期满；
+v6.0 跨资产 9 池集中动量 ETF 引擎与 14:25 飞书行动卡/涨乐条件单任务已上线；
+D1 真 YTM（连续 6 年正 IC）与 E3 下修（998 例，fail）已修 Bug 重验完成。
+待推进：补接 14:25 实时现价/QDII 溢价门控、解耦 runs/index.jsonl 心跳、实测要约套利与低频真高股息动量卫星线。
+遵守根目录 AGENTS.md。
 ```
 
 ## 6. 已知坑位（踩过的坑，勿重蹈）
