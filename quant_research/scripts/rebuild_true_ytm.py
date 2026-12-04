@@ -116,18 +116,18 @@ def ytm_true_at(
     if redeem is None or redeem <= 0:
         redeem = 100.0  # 默认面值赎回
 
-    # 未来现金流
+    # 未来现金流（cb_rates.coupon_rate 为百分数口径，如 1.5 表示 1.5%，对应每百元面值 1.5 元）
     cfs: List[Tuple[float, date]] = []
     for start, end, rate in schedule:
         if end <= val_date:
             continue
-        tax_mult = (1 - TAX_RATE) if tax_adjust else 1.0
-        # 当年票息可能跨区间边界——用区间利率 × 面值 100
-        coupon = 100.0 * rate * tax_mult
         pay_date = min(end, maturity)
+        # 中国可转债到期赎回价（maturity_call_price）已含最后一期票息，不再重复叠加末期票息
+        if pay_date >= maturity:
+            continue
+        tax_mult = (1 - TAX_RATE) if tax_adjust else 1.0
+        coupon = 100.0 * (rate / 100.0) * tax_mult
         cfs.append((coupon, pay_date))
-    # 到期赎回价（含最后一期利息——通常已在票息外，此处简化：赎回价含税直接回款，
-    # 最后一期票息若与赎回日重叠则按赎回价含息语义不再单独加票息）
     cfs.append((redeem, maturity))
     if not cfs:
         return None
@@ -208,36 +208,35 @@ def main() -> int:
     logger.info("ytm_true 截面落盘: %d 行（%d 只 × 抽样日）",
                 len(ytm_daily), ytm_daily["symbol"].nunique())
 
-    # 分年 RankIC 对照
+    # 分年 RankIC 对照（用完整日频 PIT 计算真实 20 个交易日前瞻收益，避免 5 日抽样把 20 期误拉成 100 交易日）
     from quant_research.core.factors import ic_by_year
-    panel = Panel(ytm_daily.rename(columns={}))
-    # Panel 用于 forward_returns（价格收益）；因子矩阵独立构造
-    panel_true = Panel(ytm_daily[["as_of", "symbol", "price"]])  # price=真转债价
-    fwd = panel_true.forward_returns(periods=20)
-
-    from quant_research.core.factors import ic_by_year
+    pit_valid = pit.copy()
+    pit_valid["as_of"] = pd.to_datetime(pit_valid["as_of"])
+    pit_valid["price"] = pd.to_numeric(pit_valid["price"], errors="coerce")
+    pit_valid = pit_valid[pit_valid["price"] > 0].dropna(subset=["price"])
+    panel_daily = Panel(pit_valid[["as_of", "symbol", "price"]])
+    fwd_daily = panel_daily.forward_returns(periods=20)
 
     def _pivot(df, val_col):
         return df.pivot_table(index="as_of", columns="symbol", values=val_col)
 
     ytm_true_matrix = _pivot(ytm_daily, "ytm_true")
-    ytm_proxy_matrix = _pivot(ytm_daily, "price")  # proxy = 零息近似（ytm_daily["price"] 当年存的是 proxy 值？不——price 列已修复为真价格，proxy 需重算）
+    fwd = fwd_daily.reindex(index=ytm_true_matrix.index, columns=ytm_true_matrix.columns)
 
-    # proxy 重算：ytm_true = (100/price)^(1/T)-1；T 从 maturity_date 算——简化：用原 ytm_proxy 逻辑
-    # 但 ytm_daily["price"] 现在是真价格——proxy = (100/price)^(1/T)-1
-    # T 需要 maturity_date——为简化，从 cashflows 取
-    cf = build_cashflows(
-        pd.read_parquet(OUT_DIR / "cb_rates.parquet"),
-        pd.read_parquet(OUT_DIR / "cb_terms.parquet"))
+    # 真正的零息近似 ytm_proxy = (redeem_price / dirty_price)^(1/T) - 1
     proxy_rows = []
     for _, row in ytm_daily.iterrows():
-        c = cf.get(row["symbol"])
+        c = cashflows.get(row["symbol"])
         if c is None:
             continue
-        ytm_p = ytm_true_at(c, pd.Timestamp(row["as_of"]).date(),
-                            float(row["price"]), tax_adjust=False)
-        proxy_rows.append({"as_of": row["as_of"], "symbol": row["symbol"],
-                           "ytm_proxy": ytm_p})
+        val_date = pd.Timestamp(row["as_of"]).date()
+        years = (c["maturity_date"] - val_date).days / 365.0
+        dirty = float(row["price"])
+        redeem = float(c["redeem_price"] or 100.0)
+        if years > 0 and dirty > 0 and redeem > 0:
+            ytm_p = (redeem / dirty) ** (1.0 / years) - 1.0
+            proxy_rows.append({"as_of": row["as_of"], "symbol": row["symbol"],
+                               "ytm_proxy": ytm_p})
     proxy_df = pd.DataFrame(proxy_rows)
     ytm_proxy_matrix = _pivot(proxy_df, "ytm_proxy")
 

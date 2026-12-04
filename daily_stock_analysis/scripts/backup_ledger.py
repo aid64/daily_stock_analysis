@@ -167,8 +167,14 @@ def run_backup(retention: int = RETENTION_DEFAULT, verify: bool = False) -> Path
 
     _copy_if_exists(_PROJECT_ROOT / ".env", day_dir / ".env")
     _copy_if_exists(_REPO_ROOT / "strategies.yaml", day_dir / "strategies.yaml")
+    _copy_if_exists(_REPO_ROOT / "mandate.yaml", day_dir / "mandate.yaml")
+    _copy_if_exists(_PROJECT_ROOT / "data" / "rule_confirmations.jsonl",
+                    day_dir / "rule_confirmations.jsonl")
+    _copy_if_exists(_PROJECT_ROOT / "data" / "feishu_dispatch.jsonl",
+                    day_dir / "feishu_dispatch.jsonl")
     _copy_if_exists(_OUTPUT / "decision_snapshot", day_dir / "decision_snapshot")
     _copy_if_exists(_OUTPUT / "order_sheets", day_dir / "order_sheets")
+    _copy_if_exists(_OUTPUT / "simulation_ledger", day_dir / "simulation_ledger")
 
     deck_dst = day_dir / "dsa-strategy-validation" / "compare_strategies.json"
     deck_copied = _copy_if_exists(_DECK_DIR / "compare_strategies.json", deck_dst)

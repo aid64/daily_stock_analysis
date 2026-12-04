@@ -136,12 +136,18 @@ def build_signal(snapshot_path: Path, strategy_config: Path) -> dict:
     }
 
 
+def _latest_snapshot_path() -> Path:
+    out_dir = _REPO / "output"
+    candidates = sorted(out_dir.glob("feeds_snapshot_v*.pkl"))
+    return candidates[-1] if candidates else (out_dir / "feeds_snapshot_v5.pkl")
+
+
 def main(argv: Optional[list] = None) -> int:
     # 路径全部由 __file__ 推导、CWD 无关（计划任务上下文 CWD=System32，
     # backup_ledger.py 同款纪律——2026-09-27 任务上下文实测教训）
     p = argparse.ArgumentParser(description="ETF 动量影子信号跟踪")
     p.add_argument("--snapshot",
-                   default=str(_REPO / "output" / "feeds_snapshot_v4.pkl"))
+                   default=str(_latest_snapshot_path()))
     p.add_argument("--strategy-config",
                    default=str(_REPO / "config" / "strategy" / "etf_momentum.yaml"))
     p.add_argument("--log",

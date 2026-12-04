@@ -83,21 +83,30 @@ def detect_revisions(
 
 def build_redemption_exclusion(
     calls: pd.DataFrame,
-) -> set:
-    """已进入强赎/到赎程序的券 → 排除集合（这些债没有博弈价值）"""
+) -> Dict[str, pd.Timestamp]:
+    """返回每只转债最早的强赎/到赎公告日 {ts_code: earliest_ann_date}。
+
+    仅当公告日 <= 下修事件日时才在事件窗中排除，杜绝未来强赎前视截断偏差。
+    """
     if calls.empty:
-        return set()
-    excluded = calls[
+        return {}
+    sub = calls[
         calls["is_call"].isin(["公告实施强赎", "公告到期赎回"])
-    ]["ts_code"].unique()
-    return set(excluded)
+    ].copy()
+    if sub.empty:
+        return {}
+    ann_col = "ann_date" if "ann_date" in sub.columns else "call_date"
+    sub["_ann_dt"] = pd.to_datetime(sub[ann_col], format="%Y%m%d", errors="coerce")
+    sub = sub.dropna(subset=["_ann_dt"])
+    earliest = sub.groupby("ts_code")["_ann_dt"].min()
+    return earliest.to_dict()
 
 
 def run_event_window(
     revisions: pd.DataFrame,
     price_panel: pd.DataFrame,
     equity_index: pd.Series,
-    excluded: set,
+    excluded: Any,
     hold_days: int = HOLD_DAYS,
     take_profit: float = TAKE_PROFIT,
 ) -> Dict[str, Any]:
@@ -106,7 +115,11 @@ def run_event_window(
     for _, rev in revisions.iterrows():
         ts_code = rev["ts_code"]
         event_date = rev["event_date"]
-        if ts_code in excluded:
+        if isinstance(excluded, dict):
+            ann_dt = excluded.get(ts_code)
+            if ann_dt is not None and pd.Timestamp(ann_dt) <= pd.Timestamp(event_date):
+                continue
+        elif ts_code in excluded:
             continue
         if ts_code not in price_panel.columns:
             continue

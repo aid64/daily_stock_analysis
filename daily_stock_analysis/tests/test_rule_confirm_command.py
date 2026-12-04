@@ -27,6 +27,13 @@ def _cmd():
 
 
 class TestRuleInventory:
+    def test_default_ledger_path_points_to_project_data_dir(self):
+        path = _ledger_path()
+        assert path.name == "rule_confirmations.jsonl"
+        assert path.parent.name == "data"
+        assert path.parent.parent.name == "daily_stock_analysis"
+        assert "src" not in path.parts
+
     def test_inventory_has_five_rules_with_unique_ids(self):
         ids = [r["id"] for r in RULE_INVENTORY]
         assert len(ids) == 5 and len(set(ids)) == 5

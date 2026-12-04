@@ -44,7 +44,7 @@ def pending_rule_ids() -> List[str]:
 
 
 def _ledger_path() -> Path:
-    return Path(__file__).resolve().parents[1] / "data" / LEDGER_FILENAME
+    return Path(__file__).resolve().parents[2] / "data" / LEDGER_FILENAME
 
 
 def load_rule_states() -> Dict[str, Dict[str, str]]:
