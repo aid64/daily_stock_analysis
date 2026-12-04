@@ -1,0 +1,115 @@
+# -*- coding: utf-8 -*-
+"""Satellite B（真高股息 + 中期动量）PIT 引擎离线单元测试"""
+from __future__ import annotations
+
+import pandas as pd
+
+from quant_research.backtest.high_dividend_momentum import (
+    HighDivConfig,
+    dividend_tax_rate,
+    is_main_board,
+    latest_pit_ni_ocf,
+    run_high_dividend_backtest,
+    select_candidates_pit,
+    stamp_duty_rate,
+)
+
+
+def test_main_board_and_stamp_duty_rules():
+    assert is_main_board("600519.SH") is True
+    assert is_main_board("000001.SZ") is True
+    assert is_main_board("688981.SH") is False  # 科创板排除
+    assert is_main_board("300750.SZ") is False  # 创业板排除
+    assert is_main_board("832566.BJ") is False  # 北交所排除
+    assert stamp_duty_rate("20230825") == 0.001
+    assert stamp_duty_rate("20230828") == 0.0005
+    assert dividend_tax_rate(1) == 0.20
+    assert dividend_tax_rate(6) == 0.10
+    assert dividend_tax_rate(13) == 0.0
+
+
+def test_pit_financials_never_leak_future_ann_date():
+    pit = {
+        "600001.SH": [
+            ("20230420", "20221231", 100.0, 120.0),
+            ("20240425", "20231231", 200.0, 50.0),
+        ]
+    }
+    # 2024-03-31 时 2023 年报尚未披露，只能读到 2022 年报 (100, 120)
+    assert latest_pit_ni_ocf(pit, "600001.SH", "20240331") == (100.0, 120.0)
+    # 2024-04-30 时可读到 2023 年报 (200, 50)
+    assert latest_pit_ni_ocf(pit, "600001.SH", "20240430") == (200.0, 50.0)
+
+
+def test_true_dividend_filter_rejects_fake_cashflow_and_borrow_to_pay():
+    db = pd.DataFrame({
+        "ts_code": ["600001.SH", "600002.SH", "600003.SH", "688001.SH"],
+        "close": [10.0, 10.0, 10.0, 10.0],
+        "dv_ttm": [6.0, 8.0, 9.0, 7.0],
+        "pe_ttm": [8.0, 8.0, 8.0, 8.0],
+        "total_mv": [1_000_000.0, 1_000_000.0, 1_000_000.0, 1_000_000.0],  # 100 亿元
+    })
+    # 600001: NI=10亿, OCF=12亿, 股息6亿 (真高股息，通过)
+    # 600002: NI=10亿, OCF=5亿 (OCF/NI=0.5 < 1，纸面利润被拒)
+    # 600003: NI=6亿, OCF=8亿, 股息9亿 (派息率 1.5 > 1，借债分红被拒)
+    pit = {
+        "600001.SH": [("20240401", "20231231", 10e8, 12e8)],
+        "600002.SH": [("20240401", "20231231", 10e8, 5e8)],
+        "600003.SH": [("20240401", "20231231", 6e8, 8e8)],
+        "688001.SH": [("20240401", "20231231", 10e8, 12e8)],
+    }
+    cfg = HighDivConfig(top_k=2, momentum_months=0, require_true_cash_div=True)
+    cands = select_candidates_pit(
+        "20240430", db, {}, {}, pit, {}, {"600001.SH": "甲", "600002.SH": "乙", "600003.SH": "丙"}, cfg
+    )
+    assert [c["ts_code"] for c in cands] == ["600001.SH"]
+
+
+def test_backtest_enforces_100_lot_huatai_fee_and_cash_months():
+    # 构造 3 个月合成行情验证整手、华泰最低 ¥5 佣金、印花税与 4 月空仓
+    mp = [
+        {"ym": "202403", "signal_date": "20240229", "exec_date": "20240301"},
+        {"ym": "202404", "signal_date": "20240329", "exec_date": "20240401"},
+        {"ym": "202405", "signal_date": "20240430", "exec_date": "20240506"},
+    ]
+    db = pd.DataFrame({
+        "ts_code": ["600001.SH"],
+        "close": [10.0],
+        "dv_ttm": [6.0],
+        "pe_ttm": [8.0],
+        "total_mv": [1_000_000.0],
+    })
+    daily_map = {
+        "20240229": pd.DataFrame({"ts_code": ["600001.SH"], "open": [10.0], "close": [10.0], "pct_chg": [0.0]}),
+        "20240301": pd.DataFrame({"ts_code": ["600001.SH"], "open": [10.0], "close": [10.2], "pct_chg": [2.0]}),
+        "20240329": pd.DataFrame({"ts_code": ["600001.SH"], "open": [10.5], "close": [10.5], "pct_chg": [1.0]}),
+        "20240401": pd.DataFrame({"ts_code": ["600001.SH"], "open": [11.0], "close": [11.0], "pct_chg": [1.0]}),
+        "20240430": pd.DataFrame({"ts_code": ["600001.SH"], "open": [11.0], "close": [11.0], "pct_chg": [0.0]}),
+        "20240506": pd.DataFrame({"ts_code": ["600001.SH"], "open": [11.2], "close": [11.5], "pct_chg": [1.0]}),
+    }
+    adj_map = {k: pd.DataFrame({"ts_code": ["600001.SH"], "adj_factor": [1.0]}) for k in daily_map}
+    snap = {
+        "last_trade_date": "20240506",
+        "month_pairs": mp,
+        "stock_basic": pd.DataFrame({"ts_code": ["600001.SH"], "name": ["高息样本"]}),
+        "namechange": pd.DataFrame(columns=["ts_code", "name", "start_date", "end_date"]),
+        "daily_basic": {"20240229": db, "20240329": db, "20240430": db},
+        "daily": daily_map,
+        "adj_factor": adj_map,
+        "income_annual": pd.DataFrame({
+            "ts_code": ["600001.SH"], "ann_date": ["20230401"], "f_ann_date": ["20230401"],
+            "end_date": ["20221231"], "n_income_attr_p": [10e8],
+        }),
+        "cashflow_annual": pd.DataFrame({
+            "ts_code": ["600001.SH"], "ann_date": ["20230401"], "f_ann_date": ["20230401"],
+            "end_date": ["20221231"], "n_cashflow_act": [12e8],
+        }),
+    }
+    cfg = HighDivConfig(top_k=1, initial_capital=13000.0, momentum_months=0, cash_months=(4,))
+    res = run_high_dividend_backtest(snap, cfg, start_ym="202403")
+    # 3月买、4月财报空仓卖、5月再买 → 3 笔成交
+    assert res.total_trades == 3
+    assert res.months_in_cash == 1
+    assert all(t["shares"] % 100 == 0 for t in res.trade_log)
+    assert all(t["comm"] >= 5.0 for t in res.trade_log)
+    assert res.total_stamp_duty > 0.0

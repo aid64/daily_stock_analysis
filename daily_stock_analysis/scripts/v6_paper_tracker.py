@@ -1,0 +1,449 @@
+# -*- coding: utf-8 -*-
+"""v6.0 四赛道前向纸面验证台账（零真钱、真实摩擦、同口径样本外赛跑）
+
+定位：
+面向“暂不实仓、优先验证并横向比较不同方向”的阶段，每日 14:25 使用真实腾讯盘中/收盘价、
+真实 IOPV 溢价拦闸、华泰不免五最低 ¥5 佣金、A 股卖出万五印花税与 100 股整手，平行跟踪 4 条
+¥13,000 虚拟验证赛道，产出客观的样本外前向成绩单：
+1. `B1_跨资产ETF_VolAdj`  ：跨资产 9 池波动率风险调整动量 Top-1（读 `cross_asset_v6_latest_signal.json`）
+2. `C_主板真高股息9M_Top2`：A 股主板真高股息+流动性≥5000万+9M 正动量 Top-2（读 `satellite_b_v6_latest_signal.json`，月度换仓）
+3. `BENCH_红利低波512890` ：被动买入持有 512890.SH（强标杆）
+4. `BENCH_沪深300_510300` ：被动买入持有 510300.SH（A 股 Beta 基线）
+
+硬边界：严格只读 `quant_research/output/*.json` 文件契约，禁止跨项目 Python import。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import math
+import shutil
+import sys
+import urllib.request
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_REPO_ROOT = _PROJECT_ROOT.parent
+DEFAULT_LEDGER = _PROJECT_ROOT / "output" / "v6_paper_ledger.json"
+DEFAULT_B1_SIGNAL = _REPO_ROOT / "quant_research" / "output" / "cross_asset_v6_latest_signal.json"
+DEFAULT_C_SIGNAL = _REPO_ROOT / "quant_research" / "output" / "satellite_b_v6_latest_signal.json"
+
+COMM_RATE = 0.0000845
+COMM_MIN = 5.0
+STAMP_SELL_STOCK = 0.0005
+SLIPPAGE_FRAC = 0.001  # 单边 10bp（往返 0.2% 保守模拟滑点）
+LOT_SIZE = 100
+
+SLEEVE_DEFS = (
+    ("B1_跨资产ETF_VolAdj", "etf", "跨资产9池波动率调整动量 Top-1（每日信号+缓冲带+IOPV拦闸）"),
+    ("C_主板真高股息9M_Top2", "stock", "主板真高股息(OCF>=NI&派息<=1)+成交额≥5000万+9M正动量 Top-2（月频）"),
+    ("BENCH_红利低波512890", "etf", "被动买入持有 512890.SH（主动策略必赢标杆）"),
+    ("BENCH_沪深300_510300", "etf", "被动买入持有 510300.SH（A 股宽基基准）"),
+)
+
+logger = logging.getLogger("v6_paper_tracker")
+
+
+def _to_tencent_code(sym: str) -> str:
+    code, _, exch = str(sym or "").upper().partition(".")
+    if exch == "SH" or (not exch and code.startswith(("5", "6"))):
+        return f"sh{code}"
+    return f"sz{code}"
+
+
+def fetch_quotes_tencent(symbols: Sequence[str], timeout: float = 8.0) -> Dict[str, float]:
+    """批量拉取腾讯实时/收盘现价（股票与 ETF 通用，fail-open 返回可用价格字典）。"""
+    uniq = sorted({s.upper() for s in symbols if s})
+    if not uniq:
+        return {}
+    code_map = {_to_tencent_code(s): s for s in uniq}
+    url = "https://qt.gtimg.cn/q=" + ",".join(code_map.keys())
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("gbk", errors="ignore")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("腾讯行情抓取失败: %r", exc)
+        return {}
+
+    out: Dict[str, float] = {}
+    for line in raw.strip().splitlines():
+        if "~" not in line:
+            continue
+        parts = line.split("~")
+        if len(parts) < 10:
+            continue
+        raw_code = parts[2].strip()
+        sym = next((s for s in uniq if s.startswith(raw_code + ".")), None)
+        if not sym:
+            continue
+        try:
+            px = float(parts[3])
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(px) and px > 0:
+            out[sym] = px
+    return out
+
+
+def init_ledger(initial_capital: float = 13000.0, start_date: Optional[str] = None) -> Dict[str, Any]:
+    sd = start_date or date.today().isoformat()
+    sleeves: Dict[str, Any] = {}
+    for name, asset_type, desc in SLEEVE_DEFS:
+        sleeves[name] = {
+            "asset_type": asset_type,
+            "desc": desc,
+            "cash": round(float(initial_capital), 2),
+            "positions": {},  # sym -> {"shares": int, "avg_cost": float, "entry_date": str, "hold_days": int}
+            "trades": [],
+            "total_fees": 0.0,
+            "last_rebalance_ym": "",
+            "equity_peak": round(float(initial_capital), 2),
+        }
+    return {
+        "schema_version": "v6_paper_ledger_v1",
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "start_date": sd,
+        "initial_capital": round(float(initial_capital), 2),
+        "sleeves": sleeves,
+        "marks": [],  # [{"date": "YYYY-MM-DD", "nav": {sleeve: float}, "blocked_premium": [...]}]
+    }
+
+
+def load_ledger(path: Path, initial_capital: float = 13000.0) -> Dict[str, Any]:
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            bak = path.with_suffix(".json.bak")
+            if bak.exists():
+                return json.loads(bak.read_text(encoding="utf-8"))
+            raise
+    return init_ledger(initial_capital=initial_capital)
+
+
+def save_ledger(path: Path, ledger: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        shutil.copy2(path, path.with_suffix(".json.bak"))
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _dividend_tax_rate_by_days(hold_days: int) -> float:
+    """A 股个人现金分红差别化个税：≤30 天 20%、31–365 天 10%、>365 天 0%。"""
+    if hold_days <= 30:
+        return 0.20
+    if hold_days <= 365:
+        return 0.10
+    return 0.0
+
+
+def apply_cash_dividend(
+    sleeve: Dict[str, Any],
+    symbol: str,
+    cash_per_share: float,
+    trade_date: str,
+    is_stock: bool = True,
+) -> Optional[Dict[str, Any]]:
+    """按持仓股数与持股天数登记税后现金分红入账（用于除权除息日真实总收益核算）。"""
+    pos = (sleeve.get("positions") or {}).get(symbol)
+    if not pos or not math.isfinite(cash_per_share) or cash_per_share <= 0:
+        return None
+    shares = int(pos.get("shares") or 0)
+    if shares <= 0:
+        return None
+    gross = shares * float(cash_per_share)
+    tax_r = _dividend_tax_rate_by_days(int(pos.get("hold_days") or 0)) if is_stock else 0.0
+    tax = gross * tax_r
+    net = gross - tax
+    sleeve["cash"] = round(float(sleeve["cash"]) + net, 2)
+    sleeve["total_fees"] = round(float(sleeve["total_fees"]) + tax, 2)
+    rec = {
+        "date": trade_date,
+        "side": "DIVIDEND",
+        "symbol": symbol,
+        "shares": shares,
+        "price": round(float(cash_per_share), 4),
+        "fee": round(tax, 2),
+        "net_cash": round(net, 2),
+    }
+    sleeve.setdefault("trades", []).append(rec)
+    return rec
+
+
+def _sleeve_nav(sleeve: Dict[str, Any], quotes: Dict[str, float]) -> float:
+    nav = float(sleeve["cash"])
+    for sym, pos in sleeve["positions"].items():
+        px = quotes.get(sym, float(pos.get("last_price") or pos.get("avg_cost") or 0.0))
+        nav += int(pos["shares"]) * px
+    return round(nav, 2)
+
+
+def _rebalance_sleeve(
+    sleeve: Dict[str, Any],
+    targets: Sequence[str],
+    quotes: Dict[str, float],
+    trade_date: str,
+    is_stock: bool,
+) -> List[Dict[str, Any]]:
+    """按目标持仓列表执行卖出 + 等权买入（严格 100 股整手 + 华泰最低 ¥5 + 印花税 + 滑点）。"""
+    fills: List[Dict[str, Any]] = []
+    target_set = set(targets)
+
+    # 1. 先卖出不在目标中的持仓
+    for sym in list(sleeve["positions"].keys()):
+        if sym in target_set:
+            continue
+        px = quotes.get(sym)
+        if px is None or not math.isfinite(px) or px <= 0:
+            continue
+        pos = sleeve["positions"].pop(sym)
+        shares = int(pos["shares"])
+        fill_px = px * (1.0 - SLIPPAGE_FRAC)
+        notional = shares * fill_px
+        comm = max(notional * COMM_RATE, COMM_MIN)
+        stamp = notional * STAMP_SELL_STOCK if is_stock else 0.0
+        sleeve["cash"] = round(float(sleeve["cash"]) + notional - comm - stamp, 2)
+        sleeve["total_fees"] = round(float(sleeve["total_fees"]) + comm + stamp, 2)
+        rec = {
+            "date": trade_date, "side": "SELL", "symbol": sym, "shares": shares,
+            "price": round(fill_px, 4), "fee": round(comm + stamp, 2),
+        }
+        sleeve["trades"].append(rec)
+        fills.append(rec)
+
+    # 2. 买入缺失目标
+    need = [s for s in targets if s not in sleeve["positions"]]
+    if need:
+        slots_left = len(need)
+        for sym in need:
+            px = quotes.get(sym)
+            if px is None or not math.isfinite(px) or px <= 0:
+                slots_left -= 1
+                continue
+            budget = float(sleeve["cash"]) / max(slots_left, 1)
+            fill_px = px * (1.0 + SLIPPAGE_FRAC)
+            est_comm = max(budget * COMM_RATE, COMM_MIN)
+            lots = int((budget - est_comm) // (fill_px * LOT_SIZE))
+            if lots <= 0:
+                slots_left -= 1
+                continue
+            shares = lots * LOT_SIZE
+            notional = shares * fill_px
+            comm = max(notional * COMM_RATE, COMM_MIN)
+            while lots > 0 and notional + comm > float(sleeve["cash"]):
+                lots -= 1
+                shares = lots * LOT_SIZE
+                notional = shares * fill_px
+                comm = max(notional * COMM_RATE, COMM_MIN)
+            if lots <= 0:
+                slots_left -= 1
+                continue
+            sleeve["cash"] = round(float(sleeve["cash"]) - notional - comm, 2)
+            sleeve["total_fees"] = round(float(sleeve["total_fees"]) + comm, 2)
+            sleeve["positions"][sym] = {
+                "shares": shares,
+                "avg_cost": round(fill_px, 4),
+                "last_price": round(px, 4),
+                "entry_date": trade_date,
+                "hold_days": 0,
+            }
+            rec = {
+                "date": trade_date, "side": "BUY", "symbol": sym, "shares": shares,
+                "price": round(fill_px, 4), "fee": round(comm, 2),
+            }
+            sleeve["trades"].append(rec)
+            fills.append(rec)
+            slots_left -= 1
+
+    return fills
+
+
+def step_paper_ledger(
+    ledger: Dict[str, Any],
+    b1_signal: Optional[Dict[str, Any]],
+    c_signal: Optional[Dict[str, Any]],
+    quotes: Dict[str, float],
+    trade_date: str,
+) -> Dict[str, Any]:
+    """幂等推进一个交易日：按今日信号更新 4 条赛道并写入当日净值 mark。"""
+    existing_dates = {m["date"] for m in ledger.get("marks") or []}
+    already_marked = trade_date in existing_dates
+
+    # 刷新既有持仓现价与持仓天数
+    for sleeve in ledger["sleeves"].values():
+        for sym, pos in sleeve["positions"].items():
+            if sym in quotes:
+                pos["last_price"] = round(float(quotes[sym]), 4)
+            if not already_marked and pos.get("entry_date") != trade_date:
+                pos["hold_days"] = int(pos.get("hold_days") or 0) + 1
+
+    actions_summary: Dict[str, List[Dict[str, Any]]] = {}
+    if not already_marked:
+        # 1. 被动基准一次性建仓
+        for s_name, bench_sym in (
+            ("BENCH_红利低波512890", "512890.SH"),
+            ("BENCH_沪深300_510300", "510300.SH"),
+        ):
+            sl = ledger["sleeves"][s_name]
+            if not sl["positions"] and bench_sym in quotes:
+                actions_summary[s_name] = _rebalance_sleeve(sl, [bench_sym], quotes, trade_date, is_stock=False)
+
+        # 2. B1 跨资产 ETF 轮动（每日按信号更新）
+        if b1_signal is not None:
+            sl_b1 = ledger["sleeves"]["B1_跨资产ETF_VolAdj"]
+            targets_b1 = list(b1_signal.get("selected") or [])
+            fills_b1 = _rebalance_sleeve(sl_b1, targets_b1, quotes, trade_date, is_stock=False)
+            if fills_b1:
+                actions_summary["B1_跨资产ETF_VolAdj"] = fills_b1
+
+        # 3. C 主板真高股息 + 9M 动量（每月仅调仓一次，首次空仓即建仓）
+        if c_signal is not None:
+            sl_c = ledger["sleeves"]["C_主板真高股息9M_Top2"]
+            sig_ym = str(c_signal.get("rebalance_ym") or trade_date[:7].replace("-", ""))
+            if not sl_c["positions"] or sl_c.get("last_rebalance_ym") != sig_ym:
+                targets_c = list(c_signal.get("selected") or [])
+                fills_c = _rebalance_sleeve(sl_c, targets_c, quotes, trade_date, is_stock=True)
+                sl_c["last_rebalance_ym"] = sig_ym
+                if fills_c:
+                    actions_summary["C_主板真高股息9M_Top2"] = fills_c
+
+    # 计算并落盘当日净值 mark
+    nav_row: Dict[str, float] = {}
+    for name, sleeve in ledger["sleeves"].items():
+        nav = _sleeve_nav(sleeve, quotes)
+        nav_row[name] = nav
+        if nav > float(sleeve.get("equity_peak") or 0.0):
+            sleeve["equity_peak"] = nav
+
+    mark_entry = {
+        "date": trade_date,
+        "nav": nav_row,
+        "blocked_high_premium": (b1_signal or {}).get("blocked_high_premium") or [],
+    }
+    if already_marked:
+        ledger["marks"] = [mark_entry if m["date"] == trade_date else m for m in ledger["marks"]]
+    else:
+        ledger["marks"].append(mark_entry)
+
+    return {"trade_date": trade_date, "nav": nav_row, "actions": actions_summary}
+
+
+def render_scorecard_markdown(ledger: Dict[str, Any]) -> str:
+    """输出简洁清晰的前向纸面验证成绩单 Markdown。"""
+    cap = float(ledger.get("initial_capital") or 13000.0)
+    marks = ledger.get("marks") or []
+    latest = marks[-1] if marks else None
+    latest_date = latest["date"] if latest else "尚未记录"
+    navs = (latest or {}).get("nav") or {}
+    bench_div_ret = (float(navs.get("BENCH_红利低波512890", cap)) / cap - 1.0) * 100.0
+
+    lines = [
+        f"## 🧪 v6.0 四赛道前向纸面验证成绩单（起始 {ledger.get('start_date')} ｜ 最新 {latest_date} ｜ 共 {len(marks)} 交易日）",
+        f"- **统一口径**：每赛道 ¥{cap:,.0f}，华泰不免五最低 ¥5 佣金 + 股票卖出万五印花税 + 0.2% 往返滑点 + 100 股整手",
+        "",
+        "| 赛道 | 最新净值 | 累计收益 | 相对红利低波超额 | 当前回撤 | 累计交易 | 累计税费 | 当前持仓 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for name, _, _ in SLEEVE_DEFS:
+        sl = ledger["sleeves"][name]
+        nav = float(navs.get(name, sl["cash"]))
+        ret = (nav / cap - 1.0) * 100.0
+        excess = ret - bench_div_ret
+        peak = max(float(sl.get("equity_peak") or cap), cap)
+        dd = (nav / peak - 1.0) * 100.0
+        holds = ", ".join(f"{s}×{p['shares']}" for s, p in sl["positions"].items()) or "空仓现金"
+        lines.append(
+            f"| {name} | ¥{nav:,.2f} | `{ret:+.2f}%` | `{excess:+.2f}%` | `{dd:.2f}%` | "
+            f"{len(sl['trades'])} | ¥{float(sl['total_fees']):.1f} | {holds} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def export_b1_paper_portfolio(ledger: Dict[str, Any], out_path: Path) -> Dict[str, Any]:
+    """将纸面账本中 B1 赛道的虚拟持仓与资金导出为 portfolio-json，使 B1 换仓缓冲带和冷却期真实生效。"""
+    sl = ledger["sleeves"]["B1_跨资产ETF_VolAdj"]
+    nav = float((ledger["marks"][-1]["nav"].get("B1_跨资产ETF_VolAdj") if ledger.get("marks") else sl["cash"]))
+    positions = {
+        sym: {
+            "shares": int(pos["shares"]),
+            "avg_cost": float(pos["avg_cost"]),
+            "hold_days": int(pos.get("hold_days") or 0),
+        }
+        for sym, pos in sl["positions"].items()
+    }
+    payload = {
+        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "account_name": "v6_paper_B1",
+        "total_cash": round(float(sl["cash"]), 2),
+        "total_equity": round(nav, 2),
+        "capital": round(nav, 2),
+        "positions": positions,
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return payload
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:  # noqa: BLE001
+                pass
+
+    ap = argparse.ArgumentParser(description="v6.0 四赛道前向纸面验证台账更新与成绩单输出")
+    ap.add_argument("--ledger", default=str(DEFAULT_LEDGER))
+    ap.add_argument("--b1-signal", default=str(DEFAULT_B1_SIGNAL))
+    ap.add_argument("--c-signal", default=str(DEFAULT_C_SIGNAL))
+    ap.add_argument("--capital", type=float, default=13000.0)
+    ap.add_argument("--trade-date", default=date.today().isoformat())
+    ap.add_argument("--report-only", action="store_true", help="仅打印当前成绩单，不拉行情也不写台账")
+    args = ap.parse_args(argv)
+
+    ledger_path = Path(args.ledger)
+    ledger = load_ledger(ledger_path, initial_capital=args.capital)
+    if args.report_only:
+        print(render_scorecard_markdown(ledger))
+        return 0
+
+    b1_p = Path(args.b1_signal)
+    c_p = Path(args.c_signal)
+    b1_sig = json.loads(b1_p.read_text(encoding="utf-8")) if b1_p.exists() else None
+    c_sig = json.loads(c_p.read_text(encoding="utf-8")) if c_p.exists() else None
+
+    # 收集所有涉及标的（基准 + 既有持仓 + 本日目标），一次抓齐腾讯行情
+    syms_needed = {"512890.SH", "510300.SH"}
+    for sl in ledger["sleeves"].values():
+        syms_needed.update(sl["positions"].keys())
+    if b1_sig:
+        syms_needed.update(b1_sig.get("selected") or [])
+    if c_sig:
+        syms_needed.update(c_sig.get("selected") or [])
+
+    quotes = fetch_quotes_tencent(sorted(syms_needed))
+    # 兜底：若腾讯缺某标的，使用信号自带的 ref_price/close
+    if b1_sig:
+        for o in b1_sig.get("actionable_orders") or []:
+            if o.get("symbol") not in quotes and o.get("ref_price"):
+                quotes[o["symbol"]] = float(o["ref_price"])
+    if c_sig:
+        for d in c_sig.get("selected_details") or []:
+            if d.get("symbol") not in quotes and d.get("close"):
+                quotes[d["symbol"]] = float(d["close"])
+
+    step_paper_ledger(ledger, b1_sig, c_sig, quotes, trade_date=args.trade_date)
+    save_ledger(ledger_path, ledger)
+    print(render_scorecard_markdown(ledger))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

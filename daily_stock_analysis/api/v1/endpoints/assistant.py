@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -317,3 +317,11 @@ async def stream_notifications(request: Request) -> StreamingResponse:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.get("/v6-lab")
+async def get_v6_lab() -> Dict[str, Any]:
+    """v6.0 策略验证实验室只读接口：四赛道纸面成绩单、双引擎最新信号与六方向 DSR 对比。"""
+    from src.services.v6_lab_service import load_v6_lab_snapshot
+
+    return load_v6_lab_snapshot()

@@ -22,6 +22,7 @@ from bot.commands.compare import CompareCommand
 from bot.commands.fill import FillCommand
 from bot.commands.rule_confirm import RuleConfirmCommand
 from bot.commands.rotation_signal import RotationSignalCommand
+from bot.commands.v6_lab import V6LabCommand
 from bot.commands.buy import BuyCommand
 from bot.commands.cancel_order import CancelOrderCommand
 from bot.commands.cash import CashDepositCommand, CashWithdrawCommand
@@ -50,6 +51,7 @@ ALL_COMMANDS = [
     FillCommand,
     RuleConfirmCommand,
     RotationSignalCommand,
+    V6LabCommand,
     BuyCommand,
     CancelOrderCommand,
     CashDepositCommand,
@@ -79,6 +81,7 @@ __all__ = [
     'FillCommand',
     'RuleConfirmCommand',
     'RotationSignalCommand',
+    'V6LabCommand',
     'BuyCommand',
     'CancelOrderCommand',
     'CashDepositCommand',
