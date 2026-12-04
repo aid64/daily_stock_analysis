@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -61,8 +62,11 @@ class CrossAssetConfig:
     min_commission: float = 5.0       # 华泰不免五最低 5 元
     slippage_bps: float = 10.0        # 单边滑点 bp（10bp = 往返 0.2%）
     lot_size: int = 100
-    max_qdii_premium_pct: float = 5.0  # 实盘跨境 ETF 溢价率拒追门控
+    max_qdii_premium_pct: float = 5.0  # 实盘跨境/商品 ETF 溢价率拒追门控
     park_in_defensive: bool = False   # False=空仓留现金/逆回购（省下货基往返10元底佣！）
+    vol_adjust: bool = True           # 波动率风险调整动量（Score / max(ann_vol, vol_floor) * vol_target），9/9 邻域全优
+    vol_floor: float = 0.15           # 年化波动率下限（防低波资产得分被极端放大）
+    vol_target: float = 0.20          # 归一化目标波动率尺度
 
 
 @dataclass
@@ -215,13 +219,17 @@ def score_universe(
             ma_arr = px_mtm[sym].iloc[bar_idx - cfg.ma_filter_days:bar_idx].to_numpy(dtype=float)
             if not np.all(np.isfinite(ma_arr)) or arr[-1] < float(np.mean(ma_arr)):
                 continue
-        # 实盘跨境溢价率门控
-        if qdii_premiums and sym in QDII_SYMBOLS:
+        # 实盘实时 IOPV 溢价率门控（覆盖跨境 QDII 与豆粕/黄金等商品 ETF，防止高溢价接盘双杀）
+        if qdii_premiums and sym in qdii_premiums:
             prem = qdii_premiums.get(sym)
             if prem is not None and np.isfinite(prem) and prem > cfg.max_qdii_premium_pct:
                 continue
         sc = weighted_r2_log_slope(arr)
         if np.isfinite(sc) and sc <= cfg.max_score:
+            if cfg.vol_adjust and len(arr) >= 3:
+                log_rets = np.diff(np.log(arr))
+                ann_vol = float(np.std(log_rets, ddof=1) * math.sqrt(252.0))
+                sc = sc / max(ann_vol, cfg.vol_floor) * cfg.vol_target
             scores[sym] = sc
     return scores
 
@@ -356,6 +364,9 @@ def run_cross_asset_backtest(
                     r2 = 0.0
                 sc = float((np.exp(np.clip(slope * 252.0, -10.0, 10.0)) - 1.0) * r2)
                 if np.isfinite(sc) and sc <= cfg.max_score:
+                    if cfg.vol_adjust and n_lb >= 3:
+                        ann_vol = float(np.std(np.diff(y), ddof=1) * math.sqrt(252.0))
+                        sc = sc / max(ann_vol, cfg.vol_floor) * cfg.vol_target
                     scores[sym] = sc
 
             targets = select_targets_with_buffer(scores, holds, hold_ages, cfg)

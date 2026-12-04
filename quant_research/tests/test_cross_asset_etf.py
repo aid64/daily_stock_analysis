@@ -84,13 +84,18 @@ class TestZeroLookaheadAndGuards:
         feeds = {
             "510300.SH": _make_trend_df("2024-01-02", 40, 0.002),
             "513100.SH": _make_trend_df("2024-01-02", 40, 0.004),
+            "159985.SZ": _make_trend_df("2024-01-02", 40, 0.005),
         }
         cfg = CrossAssetConfig(
-            symbols=("510300.SH", "513100.SH"), lookback=20, max_qdii_premium_pct=5.0
+            symbols=("510300.SH", "513100.SH", "159985.SZ"), lookback=20, max_qdii_premium_pct=5.0
         )
         px_raw, px_mtm = build_price_panel(feeds, cfg.symbols)
-        scores = score_universe(px_mtm, px_raw, 25, cfg, qdii_premiums={"513100.SH": 8.5})
+        # QDII（513100.SH）与非 QDII 商品 ETF（159985.SZ）溢价 > 5% 均须被拦截
+        scores = score_universe(
+            px_mtm, px_raw, 25, cfg, qdii_premiums={"513100.SH": 8.5, "159985.SZ": 6.2}
+        )
         assert "513100.SH" not in scores
+        assert "159985.SZ" not in scores
         assert "510300.SH" in scores
 
     def test_single_day_crash_guard_blocks_entry(self):
@@ -206,3 +211,50 @@ class TestQuantBugFixRegressions:
         out = mod.run_event_window(revs, panel, eq_idx, excl)
         syms = [e["ts_code"] for e in out["events"]]
         assert syms == ["110001.SH"]
+
+    def test_tushare_qfq_eliminates_etf_share_split_jump(self):
+        mod = _load_script("build_cross_asset_snapshot")
+
+        class _FakePro:
+            def fund_daily(self, ts_code, start_date, end_date):
+                if start_date.startswith("2015"):
+                    return pd.DataFrame()
+                # 模拟 2021-10-25 1 拆 2 拆分：前一日 1.60，次日 0.80
+                return pd.DataFrame({
+                    "ts_code": [ts_code, ts_code],
+                    "trade_date": ["20211022", "20211025"],
+                    "open": [1.60, 0.80],
+                    "high": [1.62, 0.81],
+                    "low": [1.58, 0.79],
+                    "close": [1.60, 0.80],
+                    "vol": [1000.0, 2000.0],
+                    "amount": [1600.0, 1600.0],
+                })
+
+            def fund_adj(self, ts_code, start_date, end_date):
+                if start_date.startswith("2015"):
+                    return pd.DataFrame()
+                return pd.DataFrame({
+                    "ts_code": [ts_code, ts_code],
+                    "trade_date": ["20211022", "20211025"],
+                    "adj_factor": [1.0, 2.0],
+                })
+
+        df = mod.fetch_etf_tushare_qfq(_FakePro(), "512890.SH")
+        assert len(df) == 2
+        # 复权后拆分日涨跌幅为 0%，且最新日 close 严格等于实盘名义价 0.80
+        assert df["close"].iloc[0] == pytest.approx(0.80, abs=1e-6)
+        assert df["close"].iloc[1] == pytest.approx(0.80, abs=1e-6)
+        assert df["raw_close"].iloc[0] == pytest.approx(1.60, abs=1e-6)
+
+    def test_vol_adjust_favors_smooth_low_vol_trend_over_noisy_high_vol(self):
+        # 相同总涨幅趋势，低波平滑资产经波动率调整后得分必须高于高波剧震资产
+        low_vol = _make_trend_df("2024-01-02", 40, 0.002)
+        high_vol = _make_trend_df("2024-01-02", 40, 0.0025)
+        jitter = np.where(np.arange(40) % 2 == 0, 1.015, 0.985)
+        high_vol["close"] = high_vol["close"] * jitter
+        feeds = {"518880.SH": low_vol, "512480.SH": high_vol}
+        cfg = CrossAssetConfig(symbols=("518880.SH", "512480.SH"), lookback=25, vol_adjust=True)
+        px_raw, px_mtm = build_price_panel(feeds, cfg.symbols)
+        scores = score_universe(px_mtm, px_raw, 30, cfg)
+        assert scores["518880.SH"] > scores["512480.SH"]

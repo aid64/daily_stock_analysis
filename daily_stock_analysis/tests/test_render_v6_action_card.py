@@ -127,3 +127,68 @@ def test_normalize_cn_etf_symbol():
     assert mod._normalize_cn_etf_symbol("513100") == "513100.SH"
     assert mod._normalize_cn_etf_symbol("159985") == "159985.SZ"
     assert mod._normalize_cn_etf_symbol("159985.SZ") == "159985.SZ"
+
+
+def test_fetch_live_etf_quotes_tencent_parses_iopv_and_premium(monkeypatch):
+    mod = _load_mod("run_v6_daily_1430")
+    fields = [""] * 85
+    fields[0] = "1"
+    fields[1] = "纳指ETF"
+    fields[2] = "513100"
+    fields[3] = "2.142"
+    fields[77] = "16.17"
+    fields[78] = "1.8439"
+    sample_body = ('v_sh513100="' + "~".join(fields) + '";\n').encode("gbk")
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return sample_body
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda req, timeout=8.0: _FakeResp())
+    quotes = mod.fetch_live_etf_quotes_tencent(("513100.SH",))
+    assert "513100.SH" in quotes
+    assert quotes["513100.SH"]["price"] == 2.142
+    assert quotes["513100.SH"]["iopv"] == 1.8439
+    assert quotes["513100.SH"]["premium_pct"] == 16.17
+
+
+def test_render_card_shows_blocked_high_premium_and_intraday_iopv():
+    mod = _load_mod("render_v6_action_card")
+    signal = {
+        "data_as_of": "2026-12-03",
+        "capital": 13000.0,
+        "mode": "INVEST",
+        "action_type": "BUY_NEW",
+        "blocked_high_premium": [
+            {"symbol": "513100.SH", "name": "纳指ETF国泰", "premium_pct": 16.17}
+        ],
+        "ranked_scores": [
+            {"symbol": "159985.SZ", "name": "豆粕ETF", "score": 0.62, "premium_pct": 4.88}
+        ],
+        "actionable_orders": [
+            {
+                "symbol": "159985.SZ",
+                "name": "豆粕ETF",
+                "score": 0.62,
+                "already_held": False,
+                "is_qdii": False,
+                "price_source": "intraday_live",
+                "live_iopv": 2.11,
+                "qdii_premium_pct": 4.88,
+                "ref_price": 2.213,
+                "suggested_shares": 5800,
+                "estimated_notional": 12835.4,
+                "estimated_fee_huatai": 5.0,
+            }
+        ],
+    }
+    md = mod.render_action_card_markdown(signal)
+    assert "已自动拦截高溢价标的" in md
+    assert "513100.SH" in md and "+16.17%" in md
+    assert "盘中实时价" in md and "IOPV `2.1100`" in md and "+4.88%" in md

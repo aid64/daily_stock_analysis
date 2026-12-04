@@ -89,19 +89,46 @@ def generate_live_signal(
     current_holds: Dict[str, int] | None = None,
     hold_ages: Dict[str, int] | None = None,
     qdii_premiums: Dict[str, float] | None = None,
+    live_prices: Dict[str, float] | None = None,
+    live_iopvs: Dict[str, float] | None = None,
 ) -> Dict[str, object]:
-    """生成最新交易日可执行信号 + 华泰涨乐财富通智能条件单参数（支持实盘持仓缓冲带与冷却期）。"""
+    """生成最新交易日可执行信号 + 华泰涨乐财富通智能条件单参数（支持实盘持仓缓冲带、盘中实时价与 IOPV 溢价门控）。"""
     holds_in = {k: int(v) for k, v in (current_holds or {}).items() if int(v) > 0}
     ages_in = {k: int(v) for k, v in (hold_ages or {}).items()}
+    live_px_map = {
+        str(k): float(v) for k, v in (live_prices or {}).items()
+        if v is not None and np.isfinite(float(v)) and float(v) > 0
+    }
+    live_iopv_map = {
+        str(k): float(v) for k, v in (live_iopvs or {}).items()
+        if v is not None and np.isfinite(float(v)) and float(v) > 0
+    }
+    prem_map = {
+        str(k): float(v) for k, v in (qdii_premiums or {}).items()
+        if v is not None and np.isfinite(float(v))
+    }
+
     px_raw, px_mtm = build_price_panel(feeds, list(cfg.symbols), price_col="close")
     as_of = px_raw.index[-1]
     dummy = pd.DataFrame([px_raw.iloc[-1].values], index=[as_of + pd.Timedelta(days=1)], columns=px_raw.columns)
     px_raw_ext = pd.concat([px_raw, dummy])
     px_mtm_ext = pd.concat([px_mtm, pd.DataFrame([px_mtm.iloc[-1].values], index=dummy.index, columns=px_mtm.columns)])
 
-    scores = score_universe(
-        px_mtm_ext, px_raw_ext, len(px_raw_ext) - 1, cfg, qdii_premiums=qdii_premiums
-    )
+    # 先算不带溢价过滤的原始得分，用于披露哪些高分标的被实时 IOPV 溢价门控拦截
+    raw_scores = score_universe(px_mtm_ext, px_raw_ext, len(px_raw_ext) - 1, cfg, qdii_premiums=None)
+    scores = score_universe(px_mtm_ext, px_raw_ext, len(px_raw_ext) - 1, cfg, qdii_premiums=prem_map)
+    blocked_high_premium = [
+        {
+            "symbol": sym,
+            "name": ETF_NAMES.get(sym, sym),
+            "raw_score": round(raw_scores[sym], 4),
+            "premium_pct": round(prem_map[sym], 2),
+            "threshold_pct": cfg.max_qdii_premium_pct,
+        }
+        for sym in sorted(raw_scores, key=lambda s: raw_scores[s], reverse=True)
+        if sym not in scores and sym in prem_map and prem_map[sym] > cfg.max_qdii_premium_pct
+    ]
+
     ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
     targets = select_targets_with_buffer(scores, holds_in, ages_in, cfg)
 
@@ -123,27 +150,32 @@ def generate_live_signal(
         budget_each = capital / len(targets)
         for sym in targets:
             df = feeds[sym]
-            last_px = float(df["close"].iloc[-1])
+            close_px = float(df["close"].iloc[-1])
+            ref_px = live_px_map.get(sym, close_px)
+            px_source = "intraday_live" if sym in live_px_map else "daily_close"
             atr14 = compute_atr14(df)
             est_fee = max(budget_each * cfg.commission_rate, cfg.min_commission)
-            lots = int((budget_each - est_fee) // (last_px * cfg.lot_size))
+            lots = int((budget_each - est_fee) // (ref_px * cfg.lot_size))
             shares = max(lots, 0) * cfg.lot_size
-            notional = round(shares * last_px, 2)
+            notional = round(shares * ref_px, 2)
             fee = round(max(notional * cfg.commission_rate, cfg.min_commission), 2) if shares > 0 else 0.0
-            cond = build_zhangle_conditional_orders(sym, last_px, shares, atr14=atr14) if shares > 0 else None
-            prem_val = (qdii_premiums or {}).get(sym)
+            cond = build_zhangle_conditional_orders(sym, ref_px, shares, atr14=atr14) if shares > 0 else None
+            prem_val = prem_map.get(sym)
+            iopv_val = live_iopv_map.get(sym)
             orders.append({
                 "symbol": sym,
                 "name": ETF_NAMES.get(sym, sym),
                 "score": round(scores[sym], 4),
                 "already_held": sym in holds_in,
                 "is_qdii": sym in QDII_SYMBOLS,
-                "qdii_premium_pct": round(float(prem_val), 2) if prem_val is not None else None,
+                "price_source": px_source,
+                "live_iopv": round(iopv_val, 4) if iopv_val is not None else None,
+                "qdii_premium_pct": round(prem_val, 2) if prem_val is not None else None,
                 "qdii_warning": (
                     f"下单前核对场内实时溢价率，若溢价 > {cfg.max_qdii_premium_pct:.1f}% 则跳过不追高"
-                    if sym in QDII_SYMBOLS else None
+                    if (sym in QDII_SYMBOLS or (prem_val is not None and prem_val >= 3.0)) else None
                 ),
-                "ref_price": round(last_px, 3),
+                "ref_price": round(ref_px, 3),
                 "atr14": round(atr14, 4) if atr14 else None,
                 "suggested_shares": shares,
                 "estimated_notional": notional,
@@ -155,6 +187,7 @@ def generate_live_signal(
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "data_as_of": as_of.strftime("%Y-%m-%d"),
         "capital": round(float(capital), 2),
+        "live_quotes_loaded": len(live_px_map),
         "config_summary": {
             "pool_size": len(cfg.symbols),
             "lookback": cfg.lookback,
@@ -162,6 +195,7 @@ def generate_live_signal(
             "min_hold_days": cfg.min_hold_days,
             "buffer_ratio": cfg.buffer_ratio,
             "buffer_abs": cfg.buffer_abs,
+            "max_premium_pct": cfg.max_qdii_premium_pct,
         },
         "mode": "INVEST" if targets else "DEFENSIVE_CASH_OR_REVERSE_REPO",
         "action_type": action_type,
@@ -169,8 +203,15 @@ def generate_live_signal(
         "sell_symbols": sell_symbols,
         "buy_symbols": buy_symbols,
         "selected": targets,
+        "blocked_high_premium": blocked_high_premium,
         "ranked_scores": [
-            {"symbol": s, "name": ETF_NAMES.get(s, s), "score": round(v, 4), "is_qdii": s in QDII_SYMBOLS}
+            {
+                "symbol": s,
+                "name": ETF_NAMES.get(s, s),
+                "score": round(v, 4),
+                "is_qdii": s in QDII_SYMBOLS,
+                "premium_pct": round(prem_map[s], 2) if s in prem_map else None,
+            }
             for s, v in ranked
         ],
         "actionable_orders": orders,
@@ -197,7 +238,7 @@ def main() -> int:
     ap.add_argument("--lookback", type=int, default=25)
     ap.add_argument("--top-k", type=int, default=1)
     ap.add_argument("--buffer-ratio", type=float, default=0.20)
-    ap.add_argument("--portfolio-json", default=None, help="实盘持仓与可用资金 JSON（供 14:30 缓冲带/冷却期判定）")
+    ap.add_argument("--portfolio-json", default=None, help="实盘持仓、实时价与溢价率 JSON")
     ap.add_argument("--signal-only", action="store_true", help="仅生成最新 14:30 信号（跳过 8 年全量回测，耗时 <1s）")
     args = ap.parse_args()
 
@@ -207,7 +248,9 @@ def main() -> int:
     capital = args.capital
     current_holds: Dict[str, int] = {}
     hold_ages: Dict[str, int] = {}
-    qdii_premiums: Dict[str, float] = {}
+    live_premiums: Dict[str, float] = {}
+    live_prices: Dict[str, float] = {}
+    live_iopvs: Dict[str, float] = {}
     if args.portfolio_json:
         p_path = Path(args.portfolio_json)
         if p_path.exists():
@@ -222,10 +265,10 @@ def main() -> int:
                     hold_ages[sym] = int(info.get("hold_days") or 0)
                 else:
                     current_holds[sym] = int(info)
-            qdii_premiums = {
-                str(k): float(v) for k, v in (pdata.get("qdii_premiums") or {}).items()
-                if v is not None
-            }
+            raw_prems = pdata.get("live_premiums") or pdata.get("qdii_premiums") or {}
+            live_premiums = {str(k): float(v) for k, v in raw_prems.items() if v is not None}
+            live_prices = {str(k): float(v) for k, v in (pdata.get("live_prices") or {}).items() if v is not None}
+            live_iopvs = {str(k): float(v) for k, v in (pdata.get("live_iopvs") or {}).items() if v is not None}
 
     if args.signal_only:
         live_cfg = _default_live_config(
@@ -233,7 +276,8 @@ def main() -> int:
         )
         sig = generate_live_signal(
             feeds, live_cfg, capital=capital,
-            current_holds=current_holds, hold_ages=hold_ages, qdii_premiums=qdii_premiums,
+            current_holds=current_holds, hold_ages=hold_ages,
+            qdii_premiums=live_premiums, live_prices=live_prices, live_iopvs=live_iopvs,
         )
         SIGNAL_PATH.write_text(json.dumps(sig, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps(sig, ensure_ascii=False, indent=2))

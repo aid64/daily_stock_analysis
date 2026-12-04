@@ -15,12 +15,14 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import subprocess
 import sys
+import urllib.request
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Sequence
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _REPO_ROOT = _PROJECT_ROOT.parent
@@ -28,8 +30,76 @@ _QUANT_SCRIPTS = _REPO_ROOT / "quant_research" / "scripts"
 _LIVE_PORTFOLIO_JSON = _PROJECT_ROOT / "output" / "v6_live_portfolio.json"
 _SIGNAL_JSON = _REPO_ROOT / "quant_research" / "output" / "cross_asset_v6_latest_signal.json"
 
+V6_CORE_ETF_SYMBOLS = (
+    "510300.SH", "510500.SH", "159915.SZ", "512480.SH",
+    "512890.SH", "518880.SH", "513100.SH", "513180.SH", "159985.SZ",
+)
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("v6_daily_1430")
+
+
+def _to_tencent_code(sym: str) -> str:
+    code, _, exch = sym.upper().partition(".")
+    prefix = "sh" if exch == "SH" else "sz"
+    return f"{prefix}{code}"
+
+
+def fetch_live_etf_quotes_tencent(
+    symbols: Sequence[str] = V6_CORE_ETF_SYMBOLS,
+    timeout: float = 8.0,
+) -> Dict[str, Dict[str, float]]:
+    """通过腾讯实时行情接口一次抓取盘中现价、实时 IOPV 与实时溢价率（失败 fail-open 返回空字典）。"""
+    if not symbols:
+        return {}
+    code_to_sym = {_to_tencent_code(s): s for s in symbols}
+    url = "https://qt.gtimg.cn/q=" + ",".join(code_to_sym.keys())
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("gbk", errors="ignore")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("腾讯实时行情抓取失败（降级使用日线收盘价）: %r", exc)
+        return {}
+
+    out: Dict[str, Dict[str, float]] = {}
+    for line in raw.strip().splitlines():
+        if "~" not in line:
+            continue
+        parts = line.split("~")
+        if len(parts) < 40:
+            continue
+        raw_code = parts[2].strip()
+        matched_sym = next((s for s in symbols if s.startswith(raw_code + ".")), None)
+        if not matched_sym:
+            continue
+        try:
+            last_px = float(parts[3])
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(last_px) or last_px <= 0:
+            continue
+        entry: Dict[str, float] = {"price": last_px}
+        iopv = None
+        if len(parts) > 78 and parts[78]:
+            try:
+                cand = float(parts[78])
+                if math.isfinite(cand) and cand > 0:
+                    iopv = cand
+            except (TypeError, ValueError):
+                iopv = None
+        if iopv is not None:
+            entry["iopv"] = iopv
+            entry["premium_pct"] = round((last_px / iopv - 1.0) * 100.0, 2)
+        elif len(parts) > 77 and parts[77]:
+            try:
+                prem_f = float(parts[77])
+                if math.isfinite(prem_f):
+                    entry["premium_pct"] = round(prem_f, 2)
+            except (TypeError, ValueError):
+                pass
+        out[matched_sym] = entry
+    return out
 
 
 def _normalize_cn_etf_symbol(sym: str) -> str:
@@ -54,36 +124,65 @@ def _is_cn_trading_day(today: date) -> bool:
         return today.weekday() < 5
 
 
-def export_live_portfolio(out_path: Path, default_capital: float = 13000.0) -> Dict[str, Any]:
-    """从 stock_analysis.db 活跃账户导出真实可用资金、总权益与持仓。"""
-    os.chdir(_PROJECT_ROOT)
-    sys.path.insert(0, str(_PROJECT_ROOT))
-    from src.services.portfolio_service import PortfolioService  # noqa: E402
-
-    svc = PortfolioService()
-    accounts = svc.list_accounts(include_inactive=False)
-    active = accounts[-1] if accounts else None
-
+def export_live_portfolio(
+    out_path: Path,
+    default_capital: float = 13000.0,
+    include_live_quotes: bool = True,
+    paper_ledger_path: Path | None = None,
+) -> Dict[str, Any]:
+    """导出账户可用资金、总权益、持仓与盘中实时行情/溢价率（支持实盘 DB 或纸面验证账本）。"""
     total_cash = default_capital
     total_equity = default_capital
     positions: Dict[str, Dict[str, Any]] = {}
     account_name = "default"
-    if active is not None:
-        acc_id = active["id"] if isinstance(active, dict) else active.id
-        account_name = active.get("name", str(acc_id)) if isinstance(active, dict) else getattr(active, "name", str(acc_id))
-        snap = svc.get_portfolio_snapshot(account_id=acc_id)
-        total_cash = float(snap.get("total_cash") or 0.0)
-        total_equity = float(snap.get("total_equity") or total_cash or default_capital)
-        for pos in snap.get("positions") or []:
-            qty = int(float(pos.get("quantity") or 0))
-            if qty <= 0:
-                continue
-            sym = _normalize_cn_etf_symbol(pos.get("symbol", ""))
-            positions[sym] = {
-                "shares": qty,
-                "avg_cost": float(pos.get("avg_cost") or 0.0),
-                "hold_days": int(pos.get("hold_days") or 5),
-            }
+
+    if paper_ledger_path is not None and paper_ledger_path.exists():
+        pdata = json.loads(paper_ledger_path.read_text(encoding="utf-8"))
+        sl = (pdata.get("sleeves") or {}).get("B1_跨资产ETF_VolAdj") or {}
+        marks = pdata.get("marks") or []
+        latest_nav = (marks[-1].get("nav") or {}).get("B1_跨资产ETF_VolAdj") if marks else None
+        total_cash = float(sl.get("cash") or default_capital)
+        total_equity = float(latest_nav or total_cash or default_capital)
+        account_name = "v6_paper_B1"
+        for sym, pos in (sl.get("positions") or {}).items():
+            qty = int(pos.get("shares") or 0)
+            if qty > 0:
+                positions[sym] = {
+                    "shares": qty,
+                    "avg_cost": float(pos.get("avg_cost") or 0.0),
+                    "hold_days": int(pos.get("hold_days") or 0),
+                }
+    elif paper_ledger_path is not None:
+        account_name = "v6_paper_B1"
+    else:
+        os.chdir(_PROJECT_ROOT)
+        sys.path.insert(0, str(_PROJECT_ROOT))
+        from src.services.portfolio_service import PortfolioService  # noqa: E402
+
+        svc = PortfolioService()
+        accounts = svc.list_accounts(include_inactive=False)
+        active = accounts[-1] if accounts else None
+        if active is not None:
+            acc_id = active["id"] if isinstance(active, dict) else active.id
+            account_name = active.get("name", str(acc_id)) if isinstance(active, dict) else getattr(active, "name", str(acc_id))
+            snap = svc.get_portfolio_snapshot(account_id=acc_id)
+            total_cash = float(snap.get("total_cash") or 0.0)
+            total_equity = float(snap.get("total_equity") or total_cash or default_capital)
+            for pos in snap.get("positions") or []:
+                qty = int(float(pos.get("quantity") or 0))
+                if qty <= 0:
+                    continue
+                sym = _normalize_cn_etf_symbol(pos.get("symbol", ""))
+                positions[sym] = {
+                    "shares": qty,
+                    "avg_cost": float(pos.get("avg_cost") or 0.0),
+                    "hold_days": int(pos.get("hold_days") or 5),
+                }
+
+    live_quotes = fetch_live_etf_quotes_tencent(V6_CORE_ETF_SYMBOLS) if include_live_quotes else {}
+    live_prices = {s: q["price"] for s, q in live_quotes.items() if "price" in q}
+    live_iopvs = {s: q["iopv"] for s, q in live_quotes.items() if "iopv" in q}
+    live_premiums = {s: q["premium_pct"] for s, q in live_quotes.items() if "premium_pct" in q}
 
     payload = {
         "exported_at": datetime.now().isoformat(timespec="seconds"),
@@ -92,12 +191,16 @@ def export_live_portfolio(out_path: Path, default_capital: float = 13000.0) -> D
         "total_equity": round(total_equity, 2),
         "capital": round(total_equity, 2),
         "positions": positions,
+        "live_prices": live_prices,
+        "live_iopvs": live_iopvs,
+        "live_premiums": live_premiums,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    high_prem = {s: p for s, p in live_premiums.items() if p > 5.0}
     logger.info(
-        "已导出实盘账户快照: account=%s total_equity=%.2f cash=%.2f positions=%d",
-        account_name, total_equity, total_cash, len(positions),
+        "已导出实盘账户快照: account=%s total_equity=%.2f cash=%.2f positions=%d live_quotes=%d high_premium=%s",
+        account_name, total_equity, total_cash, len(positions), len(live_prices), high_prem or "无",
     )
     return payload
 
@@ -110,8 +213,17 @@ def _run_step(cmd: list[str], label: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        _reconf = getattr(_stream, "reconfigure", None)
+        if callable(_reconf):
+            try:
+                _reconf(encoding="utf-8", errors="replace")
+            except Exception:  # noqa: BLE001
+                pass
     ap = argparse.ArgumentParser(description="v6.0 跨资产 ETF 每日 14:30 自动信号与推送")
-    ap.add_argument("--skip-fetch", action="store_true", help="跳过新浪日线刷新，复用现有 feeds_snapshot_v6.pkl")
+    ap.add_argument("--skip-fetch", action="store_true", help="跳过ETF复权日线刷新，复用现有 feeds_snapshot_v6.pkl")
+    ap.add_argument("--skip-live-quotes", action="store_true", help="跳过腾讯盘中实时行情与 IOPV 溢价率抓取")
+    ap.add_argument("--paper-ledger", action="store_true", help="前向纸面验证模式：同步更新 B1/C/双基准 4 赛道虚拟台账")
     ap.add_argument("--send", action="store_true", help="将行动卡推送到飞书")
     ap.add_argument("--always-send", action="store_true", help="即便今日无换仓动作也推送飞书（默认仅在有操作时推）")
     ap.add_argument("--force", action="store_true", help="忽略非交易日守卫强制运行")
@@ -123,7 +235,13 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("非交易日 (%s)，v6 14:30 任务跳过。", today.isoformat())
         return 0
 
-    export_live_portfolio(_LIVE_PORTFOLIO_JSON, default_capital=args.capital)
+    paper_ledger_path = (_PROJECT_ROOT / "output" / "v6_paper_ledger.json") if args.paper_ledger else None
+    export_live_portfolio(
+        _LIVE_PORTFOLIO_JSON,
+        default_capital=args.capital,
+        include_live_quotes=not args.skip_live_quotes,
+        paper_ledger_path=paper_ledger_path,
+    )
 
     py_exe = sys.executable
     if not args.skip_fetch:
@@ -139,6 +257,36 @@ def main(argv: list[str] | None = None) -> int:
         ],
         "compute_v6_signal",
     )
+
+    if args.paper_ledger:
+        # 仅在进入新自然月（或尚无月度信号文件）时调用轻量 --live 增量刷新 Satellite B（~3 秒，零重拉 8 年快照）
+        c_holds: list[str] = []
+        last_c_ym = ""
+        if paper_ledger_path and paper_ledger_path.exists():
+            pdata = json.loads(paper_ledger_path.read_text(encoding="utf-8"))
+            c_sl = (pdata.get("sleeves") or {}).get("C_主板真高股息9M_Top2") or {}
+            c_holds = list((c_sl.get("positions") or {}).keys())
+            last_c_ym = str(c_sl.get("last_rebalance_ym") or "")
+        cur_ym = today.strftime("%Y%m")
+        sat_sig_path = _REPO_ROOT / "quant_research" / "output" / "satellite_b_v6_latest_signal.json"
+        if (not sat_sig_path.exists()) or (last_c_ym != cur_ym):
+            sat_cmd = [py_exe, str(_QUANT_SCRIPTS / "export_satellite_b_signal.py")]
+            if not args.skip_fetch:
+                sat_cmd.append("--live")
+            if c_holds:
+                sat_cmd.extend(["--holds", ",".join(c_holds)])
+            _run_step(sat_cmd, "export_satellite_b_signal")
+        _run_step(
+            [
+                py_exe,
+                str(_PROJECT_ROOT / "scripts" / "v6_paper_tracker.py"),
+                "--capital",
+                str(args.capital),
+                "--trade-date",
+                today.isoformat(),
+            ],
+            "update_v6_paper_ledger",
+        )
 
     render_cmd = [
         py_exe,

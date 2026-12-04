@@ -56,6 +56,14 @@ def render_action_card_markdown(signal: Dict[str, Any]) -> str:
     if sell_symbols:
         lines.append(f"- **先卖出清仓**：`{', '.join(sell_symbols)}`（14:30–14:50 按对手价/最新价出清）")
 
+    blocked_prems = list(signal.get("blocked_high_premium") or [])
+    if blocked_prems:
+        blk_str = "、".join(
+            f"{b.get('name', b.get('symbol'))}(`{b.get('symbol', '')}`) 溢价 `{float(b.get('premium_pct', 0.0)):+.2f}%` > `{b.get('threshold_pct', 5.0)}%`"
+            for b in blocked_prems
+        )
+        lines.append(f"- **🛡 已自动拦截高溢价标的**：{blk_str}")
+
     if mode != "INVEST" or not orders:
         lines.append("- **防守说明**：跨资产核心池无正动量过闸标的，空仓规避下行磨损，14:30–15:00 可顺手做 1 天期国债逆回购（沪 `204001` / 深 `131810`）。")
     else:
@@ -64,23 +72,29 @@ def render_action_card_markdown(signal: Dict[str, Any]) -> str:
             name = o.get("name", sym)
             score = o.get("score", 0.0)
             ref_px = o.get("ref_price", 0.0)
+            px_tag = "盘中实时价" if o.get("price_source") == "intraday_live" else "昨日收盘价"
             shares = int(o.get("suggested_shares") or 0)
             notional = float(o.get("estimated_notional") or 0.0)
             fee = float(o.get("estimated_fee_huatai") or 0.0)
             held_tag = "【当前已持有】" if o.get("already_held") else ""
+            iopv = o.get("live_iopv")
+            prem = o.get("qdii_premium_pct")
+            iopv_str = (
+                f" ｜ 实时 IOPV `{iopv:.4f}` / 溢价 `{prem:+.2f}%`"
+                if (iopv is not None and prem is not None) else ""
+            )
             lines.append(
                 f"\n### {idx}. {name}（`{sym}`）{held_tag}｜得分 `{score:+.3f}`"
             )
             if o.get("already_held"):
-                lines.append(f"- **建议操作**：继续持有，维持既有止损/回落卖出条件单（参考价 `{ref_px:.3f}`）。")
+                lines.append(f"- **建议操作**：继续持有，维持既有止损/回落卖出条件单（{px_tag} `{ref_px:.3f}`{iopv_str}）。")
             else:
                 lines.append(
-                    f"- **建议下单**：买入 `{shares:,}` 份（参考价 `{ref_px:.3f}`，约 `¥{notional:,.0f}`，华泰预估佣金 `¥{fee:.2f}`）"
+                    f"- **建议下单**：买入 `{shares:,}` 份（{px_tag} `{ref_px:.3f}`{iopv_str}，约 `¥{notional:,.0f}`，华泰预估佣金 `¥{fee:.2f}`）"
                 )
             if o.get("qdii_warning"):
-                prem = o.get("qdii_premium_pct")
-                prem_str = f"（当前估算溢价 `{prem:+.2f}%`）" if prem is not None else ""
-                lines.append(f"- **⚠ 跨境溢价门控**：{o['qdii_warning']}{prem_str}")
+                prem_str = f"（当前实时溢价 `{prem:+.2f}%`）" if prem is not None else ""
+                lines.append(f"- **⚠ 溢价提示**：{o['qdii_warning']}{prem_str}")
 
             cond = o.get("zhangle_conditional_orders") or {}
             hs = cond.get("hard_stop_order") or {}
@@ -112,7 +126,18 @@ def load_signal(path: Path) -> Dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _ensure_utf8_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _ensure_utf8_stdio()
     ap = argparse.ArgumentParser(description="渲染/推送 v6.0 跨资产轮动 14:30 飞书行动卡")
     ap.add_argument("--signal", default=str(DEFAULT_SIGNAL_PATH))
     ap.add_argument("--send", action="store_true", help="经既有 NotificationService 发送至飞书")
@@ -125,7 +150,11 @@ def main(argv: list[str] | None = None) -> int:
 
     sig = load_signal(Path(args.signal))
     md = render_action_card_markdown(sig)
-    print(md)
+    try:
+        print(md)
+    except UnicodeEncodeError:
+        enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+        print(md.encode(enc, errors="replace").decode(enc, errors="replace"))
 
     if args.send:
         if args.only_when_actionable and not is_actionable_signal(sig):
