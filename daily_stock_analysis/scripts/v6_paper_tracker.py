@@ -264,24 +264,62 @@ def _rebalance_sleeve(
     return fills
 
 
+def fetch_ex_dividends_tushare(symbols: Sequence[str], trade_date: str) -> Dict[str, float]:
+    """查询当日（ex_date == YYYYMMDD）持仓股票的每股现金分红（元，税前）；无 token 或失败返回空字典。"""
+    stock_syms = sorted({s.upper() for s in symbols if s and not s.startswith(("5", "15"))})
+    if not stock_syms:
+        return {}
+    tok = ""
+    env_p = _PROJECT_ROOT / ".env"
+    if env_p.exists():
+        for line in env_p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("TUSHARE_TOKEN="):
+                tok = line.split("=", 1)[1].strip().strip('"').strip("'")
+                break
+    if not tok:
+        return {}
+    ymd = trade_date.replace("-", "")
+    out: Dict[str, float] = {}
+    try:
+        import tushare as ts
+
+        pro = ts.pro_api(tok)
+        for sym in stock_syms:
+            df = pro.dividend(ts_code=sym, fields="ts_code,ex_date,cash_div_tax,div_proc")
+            if df is None or df.empty:
+                continue
+            hit = df[(df["ex_date"].astype(str) == ymd) & (df["div_proc"].astype(str) == "实施")]
+            if not hit.empty:
+                val = float(hit["cash_div_tax"].iloc[0] or 0.0)
+                if math.isfinite(val) and val > 0:
+                    out[sym] = val
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Tushare 除权除息查询失败（忽略）: %r", exc)
+    return out
+
+
 def step_paper_ledger(
     ledger: Dict[str, Any],
     b1_signal: Optional[Dict[str, Any]],
     c_signal: Optional[Dict[str, Any]],
     quotes: Dict[str, float],
     trade_date: str,
+    dividends: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
-    """幂等推进一个交易日：按今日信号更新 4 条赛道并写入当日净值 mark。"""
+    """幂等推进一个交易日：按今日信号更新 4 条赛道并写入当日净值 mark（支持自动除息现金入账）。"""
     existing_dates = {m["date"] for m in ledger.get("marks") or []}
     already_marked = trade_date in existing_dates
 
-    # 刷新既有持仓现价与持仓天数
+    # 刷新既有持仓现价与持仓天数；如当日为除息日则先按持股天数登记税后现金分红
     for sleeve in ledger["sleeves"].values():
+        is_stock = sleeve.get("asset_type") == "stock"
         for sym, pos in sleeve["positions"].items():
             if sym in quotes:
                 pos["last_price"] = round(float(quotes[sym]), 4)
             if not already_marked and pos.get("entry_date") != trade_date:
                 pos["hold_days"] = int(pos.get("hold_days") or 0) + 1
+            if not already_marked and dividends and sym in dividends:
+                apply_cash_dividend(sleeve, sym, float(dividends[sym]), trade_date, is_stock=is_stock)
 
     actions_summary: Dict[str, List[Dict[str, Any]]] = {}
     if not already_marked:
@@ -439,7 +477,13 @@ def main(argv: list[str] | None = None) -> int:
             if d.get("symbol") not in quotes and d.get("close"):
                 quotes[d["symbol"]] = float(d["close"])
 
-    step_paper_ledger(ledger, b1_sig, c_sig, quotes, trade_date=args.trade_date)
+    held_stocks = sorted({
+        sym for sl in ledger["sleeves"].values()
+        if sl.get("asset_type") == "stock"
+        for sym in (sl.get("positions") or {}).keys()
+    })
+    ex_divs = fetch_ex_dividends_tushare(held_stocks, args.trade_date) if held_stocks else {}
+    step_paper_ledger(ledger, b1_sig, c_sig, quotes, trade_date=args.trade_date, dividends=ex_divs)
     save_ledger(ledger_path, ledger)
     print(render_scorecard_markdown(ledger))
     return 0

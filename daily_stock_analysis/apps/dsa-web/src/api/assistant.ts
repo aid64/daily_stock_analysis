@@ -68,6 +68,66 @@ export interface OrderSheetSummary {
   total_sell_value?: number;
 }
 
+export interface V6PaperSleeve {
+  name: string;
+  nav: number;
+  return_pct: number;
+  excess_vs_div_pct: number;
+  drawdown_pct: number;
+  trades: number;
+  total_fees: number;
+  positions: Record<string, { shares: number; avg_cost?: number; last_price?: number }>;
+}
+
+export interface V6DirectionRow {
+  cagr_pct: number;
+  mdd_pct: number;
+  sharpe: number;
+  calmar: number;
+  dsr_prob?: number;
+  worst_year_pct: number;
+  pos_years: string;
+  verdict?: string;
+}
+
+export interface V6LabSnapshot {
+  paper_tracking: {
+    start_date: string | null;
+    latest_date: string | null;
+    trading_days: number;
+    initial_capital: number;
+    sleeves: V6PaperSleeve[];
+  } | null;
+  b1_signal: {
+    data_as_of?: string;
+    selected?: string[];
+    action_type?: string;
+    blocked_high_premium?: Array<{ symbol: string; name?: string; premium_pct: number }>;
+  } | null;
+  c_signal: {
+    rebalance_ym?: string;
+    signal_date?: string;
+    selected_details?: Array<{
+      symbol: string;
+      name: string;
+      dv_ttm_pct: number;
+      pe_ttm: number;
+      mom_pct: number;
+    }>;
+  } | null;
+  direction_comparison: {
+    dsr_n_trials?: number;
+    strategies?: Record<string, V6DirectionRow>;
+  } | null;
+  walk_forward_audit: {
+    walk_forward_oos_2020_2026?: Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number }>;
+    block_bootstrap_95ci_2019_2026?: Record<
+      string,
+      { cagr_ci95_pct: [number, number]; sharpe_ci95: [number, number]; prob_beat_512890: number }
+    >;
+  } | null;
+}
+
 export const assistantApi = {
   getHealthView: () =>
     apiClient.get<Record<string, unknown>>('/api/v1/assistant/health-view'),
@@ -77,4 +137,6 @@ export const assistantApi = {
     apiClient.get<Record<string, unknown>>('/api/v1/assistant/order-sheets', {
       params: { limit },
     }),
+  getV6Lab: () =>
+    apiClient.get<V6LabSnapshot>('/api/v1/assistant/v6-lab'),
 };

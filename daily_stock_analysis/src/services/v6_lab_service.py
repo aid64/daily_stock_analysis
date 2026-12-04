@@ -20,6 +20,7 @@ PAPER_LEDGER_PATH = _PROJECT_ROOT / "output" / "v6_paper_ledger.json"
 B1_SIGNAL_PATH = _REPO_ROOT / "quant_research" / "output" / "cross_asset_v6_latest_signal.json"
 C_SIGNAL_PATH = _REPO_ROOT / "quant_research" / "output" / "satellite_b_v6_latest_signal.json"
 DIRECTION_CMP_PATH = _REPO_ROOT / "quant_research" / "output" / "direction_comparison_2019_2026.json"
+WF_AUDIT_PATH = _REPO_ROOT / "quant_research" / "output" / "v6_walk_forward_bootstrap_audit.json"
 
 
 def _read_json(path: Path) -> Optional[Dict[str, Any]]:
@@ -38,12 +39,14 @@ def load_v6_lab_snapshot(
     b1_signal_path: Path = B1_SIGNAL_PATH,
     c_signal_path: Path = C_SIGNAL_PATH,
     direction_cmp_path: Path = DIRECTION_CMP_PATH,
+    wf_audit_path: Path = WF_AUDIT_PATH,
 ) -> Dict[str, Any]:
-    """聚合 v6.0 四赛道纸面成绩单、最新双引擎信号与六方向历史 DSR 对比摘要。"""
+    """聚合 v6.0 四赛道纸面成绩单、最新双引擎信号、六方向历史 DSR 与 Walk-Forward/Bootstrap 审计摘要。"""
     ledger = _read_json(paper_ledger_path)
     b1 = _read_json(b1_signal_path)
     c_sig = _read_json(c_signal_path)
     cmp_doc = _read_json(direction_cmp_path)
+    wf_audit = _read_json(wf_audit_path)
 
     paper_summary: Optional[Dict[str, Any]] = None
     if ledger:
@@ -81,6 +84,7 @@ def load_v6_lab_snapshot(
         "b1_signal": b1,
         "c_signal": c_sig,
         "direction_comparison": cmp_doc,
+        "walk_forward_audit": wf_audit,
     }
 
 
