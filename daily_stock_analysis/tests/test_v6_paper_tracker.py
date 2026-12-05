@@ -34,6 +34,7 @@ def test_step_paper_ledger_builds_all_4_sleeves_and_is_idempotent(tmp_path):
     assert set(r1["nav"].keys()) == {
         "B1_跨资产ETF_VolAdj",
         "C_主板真高股息9M_Top2",
+        "E_真13k双仓_B1+C低价",
         "BENCH_红利低波512890",
         "BENCH_沪深300_510300",
     }
@@ -118,3 +119,59 @@ def test_monthly_c_rebalance_retries_if_quotes_missing_on_first_day():
     )
     assert ledger["sleeves"]["C_主板真高股息9M_Top2"]["last_rebalance_ym"] == "202612"
     assert set(ledger["sleeves"]["C_主板真高股息9M_Top2"]["positions"].keys()) == {"601838.SH", "601083.SH"}
+
+
+def test_etf_cash_dividend_is_tax_free_and_e_sleeve_filters_high_price_stocks():
+    mod = _load_mod()
+    # 1) ETF 现金分红免红利个税（is_stock=False）
+    etf_sl = {
+        "cash": 100.0,
+        "total_fees": 0.0,
+        "positions": {"510300.SH": {"shares": 3100, "hold_days": 5, "entry_date": "2026-12-04"}},
+        "trades": [],
+    }
+    rec = mod.apply_cash_dividend(etf_sl, "510300.SH", 0.05, "2026-12-10", is_stock=False)
+    assert rec is not None and rec["fee"] == 0.0 and rec["net_cash"] == 155.0
+    assert etf_sl["cash"] == 255.0
+
+    # 2) E_真13k双仓_B1+C低价：自动过滤 >28 元个股并遵守单行业<=1
+    c_sig = {
+        "rebalance_ym": "202612",
+        "selected": ["601088.SH", "601838.SH"],
+        "top_candidates": [
+            {"symbol": "601088.SH", "close": 40.0, "industry": "煤炭"},  # >28元应跳过
+            {"symbol": "601838.SH", "close": 20.89, "industry": "银行"},
+            {"symbol": "000001.SZ", "close": 12.22, "industry": "银行"},  # 同行业银行应跳过
+            {"symbol": "601083.SH", "close": 13.55, "industry": "水运"},
+        ],
+    }
+    picked = mod.select_low_price_c_targets(c_sig, max_price=28.0, top_k=2)
+    assert picked == ["601838.SH", "601083.SH"]
+
+    ledger = mod.init_ledger(initial_capital=13000.0, start_date="2026-12-04")
+    quotes = {
+        "159985.SZ": 2.20, "512890.SH": 1.245, "510300.SH": 4.08,
+        "601088.SH": 40.0, "601838.SH": 20.89, "601083.SH": 13.55,
+    }
+    mod.step_paper_ledger(ledger, {"selected": ["159985.SZ"]}, c_sig, quotes, trade_date="2026-12-04")
+    sl_e = ledger["sleeves"]["E_真13k双仓_B1+C低价"]
+    assert "159985.SZ" in sl_e["sub_b1"]["positions"]
+    assert set(sl_e["sub_c"]["positions"].keys()) == {"601838.SH", "601083.SH"}
+    assert "601088.SH" not in sl_e["sub_c"]["positions"]
+
+    # 3) 除息日与调仓卖出同日发生时，必须先登记税后现金分红再卖出
+    cash_before = sl_e["sub_c"]["cash"]
+    mod.step_paper_ledger(
+        ledger,
+        {"selected": ["159985.SZ"]},
+        {"rebalance_ym": "202701", "selected": [], "top_candidates": []},
+        quotes,
+        trade_date="2027-01-04",
+        dividends={"601838.SH": 1.0, "510300.SH": 0.05},
+    )
+    div_recs = [t for t in sl_e["sub_c"]["trades"] if t["side"] == "DIVIDEND"]
+    assert len(div_recs) == 1 and div_recs[0]["symbol"] == "601838.SH"
+    assert sl_e["sub_c"]["cash"] > cash_before
+    # 基准 510300 也收到了免税 ETF 分红
+    bench_div = [t for t in ledger["sleeves"]["BENCH_沪深300_510300"]["trades"] if t["side"] == "DIVIDEND"]
+    assert len(bench_div) == 1 and bench_div[0]["fee"] == 0.0

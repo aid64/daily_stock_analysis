@@ -40,6 +40,7 @@ LOT_SIZE = 100
 SLEEVE_DEFS = (
     ("B1_跨资产ETF_VolAdj", "etf", "跨资产9池波动率调整动量 Top-1（每日信号+缓冲带+IOPV拦闸）"),
     ("C_主板真高股息9M_Top2", "stock", "主板真高股息(OCF>=NI&派息<=1)+成交额≥5000万+9M正动量 Top-2（月频）"),
+    ("E_真13k双仓_B1+C低价", "hybrid", "真实¥13k单账户整手分仓（¥6.5k B1 + ¥6.5k C9M Top2 ≤28元，各自独立复利）"),
     ("BENCH_红利低波512890", "etf", "被动买入持有 512890.SH（主动策略必赢标杆）"),
     ("BENCH_沪深300_510300", "etf", "被动买入持有 510300.SH（A 股宽基基准）"),
 )
@@ -89,20 +90,76 @@ def fetch_quotes_tencent(symbols: Sequence[str], timeout: float = 8.0) -> Dict[s
     return out
 
 
+def _new_sleeve_state(asset_type: str, desc: str, initial_capital: float) -> Dict[str, Any]:
+    cap = round(float(initial_capital), 2)
+    base: Dict[str, Any] = {
+        "asset_type": asset_type,
+        "desc": desc,
+        "cash": cap,
+        "positions": {},  # sym -> {"shares": int, "avg_cost": float, "entry_date": str, "hold_days": int}
+        "trades": [],
+        "total_fees": 0.0,
+        "last_rebalance_ym": "",
+        "equity_peak": cap,
+    }
+    if asset_type == "hybrid":
+        half = round(cap / 2.0, 2)
+        base["sub_b1"] = _new_sleeve_state("etf", "真13k子仓-B1", half)
+        base["sub_c"] = _new_sleeve_state("stock", "真13k子仓-C低价", round(cap - half, 2))
+    return base
+
+
+def _sync_hybrid_sleeve(sleeve: Dict[str, Any]) -> None:
+    """把混合分仓的两个独立子账本汇总至顶层标准字段，兼容既有成绩单与 Web/API 消费端。"""
+    sb = sleeve["sub_b1"]
+    sc = sleeve["sub_c"]
+    sleeve["cash"] = round(float(sb["cash"]) + float(sc["cash"]), 2)
+    sleeve["total_fees"] = round(float(sb["total_fees"]) + float(sc["total_fees"]), 2)
+    sleeve["positions"] = {**(sb.get("positions") or {}), **(sc.get("positions") or {})}
+    sleeve["trades"] = list(sb.get("trades") or []) + list(sc.get("trades") or [])
+    sleeve["last_rebalance_ym"] = str(sc.get("last_rebalance_ym") or "")
+
+
+def select_low_price_c_targets(
+    c_signal: Optional[Dict[str, Any]],
+    *,
+    max_price: float = 28.0,
+    top_k: int = 2,
+) -> List[str]:
+    """从 Satellite B 月度信号候选中按单股价<=max_price 且单行业<=1 选出适配 ¥6,500 子仓的 Top-K。"""
+    if not c_signal:
+        return []
+    pool = c_signal.get("top_candidates") or c_signal.get("selected_details") or []
+    if not pool:
+        return list(c_signal.get("selected") or [])[:top_k]
+    chosen: List[str] = []
+    seen_ind: set[str] = set()
+    for row in pool:
+        if len(chosen) >= top_k:
+            break
+        sym = str(row.get("symbol") or "").strip()
+        if not sym or sym in chosen:
+            continue
+        try:
+            px = float(row.get("close") or 0.0)
+        except (TypeError, ValueError):
+            px = 0.0
+        if px <= 0 or px > max_price:
+            continue
+        ind = str(row.get("industry") or "").strip()
+        if ind and ind in seen_ind:
+            continue
+        chosen.append(sym)
+        if ind:
+            seen_ind.add(ind)
+    return chosen
+
+
 def init_ledger(initial_capital: float = 13000.0, start_date: Optional[str] = None) -> Dict[str, Any]:
     sd = start_date or date.today().isoformat()
     sleeves: Dict[str, Any] = {}
     for name, asset_type, desc in SLEEVE_DEFS:
-        sleeves[name] = {
-            "asset_type": asset_type,
-            "desc": desc,
-            "cash": round(float(initial_capital), 2),
-            "positions": {},  # sym -> {"shares": int, "avg_cost": float, "entry_date": str, "hold_days": int}
-            "trades": [],
-            "total_fees": 0.0,
-            "last_rebalance_ym": "",
-            "equity_peak": round(float(initial_capital), 2),
-        }
+        sleeves[name] = _new_sleeve_state(asset_type, desc, initial_capital)
     return {
         "schema_version": "v6_paper_ledger_v1",
         "created_at": datetime.now().isoformat(timespec="seconds"),
@@ -113,14 +170,24 @@ def init_ledger(initial_capital: float = 13000.0, start_date: Optional[str] = No
     }
 
 
+def _ensure_all_sleeves(ledger: Dict[str, Any]) -> Dict[str, Any]:
+    """向后兼容：加载旧 4 赛道台账时自动补齐新增赛道（如 E_真13k双仓_B1+C低价）。"""
+    cap = float(ledger.get("initial_capital") or 13000.0)
+    sleeves = ledger.setdefault("sleeves", {})
+    for name, asset_type, desc in SLEEVE_DEFS:
+        if name not in sleeves:
+            sleeves[name] = _new_sleeve_state(asset_type, desc, cap)
+    return ledger
+
+
 def load_ledger(path: Path, initial_capital: float = 13000.0) -> Dict[str, Any]:
     if path.exists():
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            return _ensure_all_sleeves(json.loads(path.read_text(encoding="utf-8")))
         except Exception:  # noqa: BLE001
             bak = path.with_suffix(".json.bak")
             if bak.exists():
-                return json.loads(bak.read_text(encoding="utf-8"))
+                return _ensure_all_sleeves(json.loads(bak.read_text(encoding="utf-8")))
             raise
     return init_ledger(initial_capital=initial_capital)
 
@@ -277,10 +344,12 @@ def _rebalance_sleeve(
 
 
 def fetch_ex_dividends_tushare(symbols: Sequence[str], trade_date: str) -> Dict[str, float]:
-    """查询当日（ex_date == YYYYMMDD）持仓股票的每股现金分红（元，税前）；无 token 或失败返回空字典。"""
-    stock_syms = sorted({s.upper() for s in symbols if s and not s.startswith(("5", "15"))})
-    if not stock_syms:
+    """查询当日（ex_date == YYYYMMDD）持仓股票（dividend）与场内 ETF（fund_div）的每股/每份税前现金分红（元）。"""
+    uniq = sorted({s.upper() for s in symbols if s})
+    if not uniq:
         return {}
+    stock_syms = [s for s in uniq if not s.startswith(("5", "15"))]
+    etf_syms = [s for s in uniq if s.startswith(("5", "15"))]
     tok = ""
     env_p = _PROJECT_ROOT / ".env"
     if env_p.exists():
@@ -305,9 +374,35 @@ def fetch_ex_dividends_tushare(symbols: Sequence[str], trade_date: str) -> Dict[
                 val = float(hit["cash_div_tax"].iloc[0] or 0.0)
                 if math.isfinite(val) and val > 0:
                     out[sym] = val
+        for sym in etf_syms:
+            df = pro.fund_div(ts_code=sym, fields="ts_code,ex_date,div_cash,div_proc")
+            if df is None or df.empty:
+                continue
+            hit = df[(df["ex_date"].astype(str) == ymd) & (df["div_proc"].astype(str) == "实施")]
+            if not hit.empty:
+                val = float(hit["div_cash"].iloc[0] or 0.0)
+                if math.isfinite(val) and val > 0:
+                    out[sym] = val
     except Exception as exc:  # noqa: BLE001
         logger.warning("Tushare 除权除息查询失败（忽略）: %r", exc)
     return out
+
+
+def _refresh_positions_and_dividends(
+    sleeve: Dict[str, Any],
+    quotes: Dict[str, float],
+    trade_date: str,
+    already_marked: bool,
+    dividends: Optional[Dict[str, float]],
+    is_stock: bool,
+) -> None:
+    for sym, pos in sleeve["positions"].items():
+        if sym in quotes:
+            pos["last_price"] = round(float(quotes[sym]), 4)
+        if not already_marked and pos.get("entry_date") != trade_date:
+            pos["hold_days"] = int(pos.get("hold_days") or 0) + 1
+        if not already_marked and dividends and sym in dividends:
+            apply_cash_dividend(sleeve, sym, float(dividends[sym]), trade_date, is_stock=is_stock)
 
 
 def step_paper_ledger(
@@ -318,20 +413,20 @@ def step_paper_ledger(
     trade_date: str,
     dividends: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
-    """幂等推进一个交易日：按今日信号更新 4 条赛道并写入当日净值 mark（支持自动除息现金入账）。"""
+    """幂等推进一个交易日：按今日信号更新全部赛道（含真实 ¥13k 双仓分仓）并写入当日净值 mark。"""
+    _ensure_all_sleeves(ledger)
     existing_dates = {m["date"] for m in ledger.get("marks") or []}
     already_marked = trade_date in existing_dates
 
-    # 刷新既有持仓现价与持仓天数；如当日为除息日则先按持股天数登记税后现金分红
+    # 刷新既有持仓现价与持仓天数；如当日为除息日则先按持股自然日登记税后现金分红（股票差别化扣税，ETF 免税）
     for sleeve in ledger["sleeves"].values():
-        is_stock = sleeve.get("asset_type") == "stock"
-        for sym, pos in sleeve["positions"].items():
-            if sym in quotes:
-                pos["last_price"] = round(float(quotes[sym]), 4)
-            if not already_marked and pos.get("entry_date") != trade_date:
-                pos["hold_days"] = int(pos.get("hold_days") or 0) + 1
-            if not already_marked and dividends and sym in dividends:
-                apply_cash_dividend(sleeve, sym, float(dividends[sym]), trade_date, is_stock=is_stock)
+        if sleeve.get("asset_type") == "hybrid":
+            _refresh_positions_and_dividends(sleeve["sub_b1"], quotes, trade_date, already_marked, dividends, is_stock=False)
+            _refresh_positions_and_dividends(sleeve["sub_c"], quotes, trade_date, already_marked, dividends, is_stock=True)
+            _sync_hybrid_sleeve(sleeve)
+        else:
+            is_stock = sleeve.get("asset_type") == "stock"
+            _refresh_positions_and_dividends(sleeve, quotes, trade_date, already_marked, dividends, is_stock=is_stock)
 
     actions_summary: Dict[str, List[Dict[str, Any]]] = {}
     if not already_marked:
@@ -365,6 +460,25 @@ def step_paper_ledger(
                     sl_c["last_rebalance_ym"] = sig_ym
                 if fills_c:
                     actions_summary["C_主板真高股息9M_Top2"] = fills_c
+
+        # 4. E 真实 ¥13k 单账户独立双仓（¥6.5k B1 + ¥6.5k C9M Top2 ≤28元，两子仓各自独立复利）
+        sl_e = ledger["sleeves"].get("E_真13k双仓_B1+C低价")
+        if sl_e is not None and sl_e.get("asset_type") == "hybrid":
+            e_fills: List[Dict[str, Any]] = []
+            if b1_signal is not None:
+                e_fills.extend(_rebalance_sleeve(sl_e["sub_b1"], list(b1_signal.get("selected") or []), quotes, trade_date, is_stock=False))
+            if c_signal is not None:
+                sc = sl_e["sub_c"]
+                sig_ym = str(c_signal.get("rebalance_ym") or trade_date[:7].replace("-", ""))
+                if not sc["positions"] or sc.get("last_rebalance_ym") != sig_ym:
+                    low_targets = select_low_price_c_targets(c_signal, max_price=28.0, top_k=2)
+                    fills_ec = _rebalance_sleeve(sc, low_targets, quotes, trade_date, is_stock=True)
+                    if (not low_targets) or (set(sc["positions"].keys()) == set(low_targets)) or bool(fills_ec):
+                        sc["last_rebalance_ym"] = sig_ym
+                    e_fills.extend(fills_ec)
+            _sync_hybrid_sleeve(sl_e)
+            if e_fills:
+                actions_summary["E_真13k双仓_B1+C低价"] = e_fills
 
     # 计算并落盘当日净值 mark
     nav_row: Dict[str, float] = {}
@@ -480,6 +594,7 @@ def main(argv: list[str] | None = None) -> int:
         syms_needed.update(b1_sig.get("selected") or [])
     if c_sig:
         syms_needed.update(c_sig.get("selected") or [])
+        syms_needed.update(select_low_price_c_targets(c_sig, max_price=28.0, top_k=2))
 
     quotes = fetch_quotes_tencent(sorted(syms_needed))
     # 兜底：若腾讯缺某标的，使用信号自带的 ref_price/close
@@ -488,16 +603,15 @@ def main(argv: list[str] | None = None) -> int:
             if o.get("symbol") not in quotes and o.get("ref_price"):
                 quotes[o["symbol"]] = float(o["ref_price"])
     if c_sig:
-        for d in c_sig.get("selected_details") or []:
+        for d in list(c_sig.get("selected_details") or []) + list(c_sig.get("top_candidates") or []):
             if d.get("symbol") not in quotes and d.get("close"):
                 quotes[d["symbol"]] = float(d["close"])
 
-    held_stocks = sorted({
+    held_all = sorted({
         sym for sl in ledger["sleeves"].values()
-        if sl.get("asset_type") == "stock"
         for sym in (sl.get("positions") or {}).keys()
     })
-    ex_divs = fetch_ex_dividends_tushare(held_stocks, args.trade_date) if held_stocks else {}
+    ex_divs = fetch_ex_dividends_tushare(held_all, args.trade_date) if held_all else {}
     step_paper_ledger(ledger, b1_sig, c_sig, quotes, trade_date=args.trade_date, dividends=ex_divs)
     save_ledger(ledger_path, ledger)
     print(render_scorecard_markdown(ledger))

@@ -201,3 +201,21 @@ def test_render_card_shows_blocked_high_premium_and_intraday_iopv():
     assert "513100.SH" in md and "+16.17%" in md
     assert "跨境高溢价自动替补" in md and "513520.SH" in md and "+2.63%" in md
     assert "盘中实时价" in md and "IOPV `2.1100`" in md and "+4.88%" in md
+
+
+def test_is_cn_trading_day_uses_real_calendar_and_2027_cache(tmp_path, monkeypatch):
+    import json
+    from datetime import date
+
+    mod = _load_mod("run_v6_daily_1430")
+    # 2026-10-01 周四（国庆法定节假日）必须判 False，2026-12-07 周一必须判 True
+    assert mod._is_cn_trading_day(date(2026, 10, 1)) is False
+    assert mod._is_cn_trading_day(date(2026, 12, 7)) is True
+    assert mod._is_cn_trading_day(date(2026, 12, 5)) is False
+
+    # 2027-01-01 周五（元旦）超出本地 XSHG 日历，必须走 Tushare 年度缓存判 False
+    cal_cache = tmp_path / "sse_trade_cal_cache.json"
+    cal_cache.write_text(json.dumps({"2027": {"20270101": 0, "20270104": 1}}), encoding="utf-8")
+    monkeypatch.setattr(mod, "_TRADE_CAL_CACHE", cal_cache)
+    assert mod._is_cn_trading_day(date(2027, 1, 1)) is False
+    assert mod._is_cn_trading_day(date(2027, 1, 4)) is True

@@ -117,14 +117,78 @@ def _normalize_cn_etf_symbol(sym: str) -> str:
     return s
 
 
+_TRADE_CAL_CACHE = _PROJECT_ROOT / "output" / "sse_trade_cal_cache.json"
+
+
+def _load_tushare_token_from_env() -> str:
+    tok = os.environ.get("TUSHARE_TOKEN", "").strip()
+    if tok:
+        return tok
+    env_p = _PROJECT_ROOT / ".env"
+    if env_p.exists():
+        for line in env_p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("TUSHARE_TOKEN="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def _is_sse_trading_day_tushare(today: date, cache_path: Path = _TRADE_CAL_CACHE) -> bool | None:
+    """当 exchange-calendars 日历越界（如 2027 年初）时，按年缓存 Tushare SSE 交易日历判定法定节假日。"""
+    yr = str(today.year)
+    ymd = today.strftime("%Y%m%d")
+    cache: Dict[str, Dict[str, int]] = {}
+    if cache_path.exists():
+        try:
+            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cache = loaded
+        except Exception:  # noqa: BLE001
+            cache = {}
+
+    if yr not in cache or ymd not in cache[yr]:
+        tok = _load_tushare_token_from_env()
+        if not tok:
+            return None
+        try:
+            import tushare as ts
+
+            pro = ts.pro_api(tok)
+            df = pro.trade_cal(exchange="SSE", start_date=f"{yr}0101", end_date=f"{yr}1231")
+            if df is None or df.empty:
+                return None
+            year_map = {str(r.cal_date): int(r.is_open) for r in df.itertuples(index=False)}
+            cache[yr] = year_map
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache_path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, cache_path)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Tushare 年度交易日历拉取失败: %r", exc)
+            return None
+
+    val = (cache.get(yr) or {}).get(ymd)
+    return bool(val) if val is not None else None
+
+
 def _is_cn_trading_day(today: date) -> bool:
+    """精确判定 A 股交易日：优先 exchange-calendars (is_market_open)，越界年份走 Tushare 年度缓存，均不可用才退化工作日。"""
     sys.path.insert(0, str(_PROJECT_ROOT))
     try:
-        from src.core.trading_calendar import is_trading_day  # noqa: E402
-        return bool(is_trading_day(today))
+        import exchange_calendars as xcals
+        from src.core.trading_calendar import is_market_open  # noqa: E402
+
+        cal = xcals.get_calendar("XSHG")
+        if cal.first_session.date() <= today <= cal.last_session.date():
+            return bool(is_market_open("cn", today))
+        logger.info("日期 %s 超出本地 XSHG 日历范围（%s..%s），切换 Tushare 年度日历判定", today, cal.first_session.date(), cal.last_session.date())
     except Exception as exc:  # noqa: BLE001
-        logger.warning("交易日历模块不可用，降级为工作日判定: %r", exc)
-        return today.weekday() < 5
+        logger.warning("本地交易日历判定异常，尝试 Tushare 兜底: %r", exc)
+
+    ts_res = _is_sse_trading_day_tushare(today)
+    if ts_res is not None:
+        return ts_res
+    logger.warning("所有交易日历源均不可用，降级为工作日判定 (%s)", today)
+    return today.weekday() < 5
 
 
 def export_live_portfolio(
