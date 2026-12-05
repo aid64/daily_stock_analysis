@@ -168,6 +168,14 @@ def test_render_card_shows_blocked_high_premium_and_intraday_iopv():
         "blocked_high_premium": [
             {"symbol": "513100.SH", "name": "纳指ETF国泰", "premium_pct": 16.17}
         ],
+        "qdii_substitutions": [
+            {
+                "blocked_symbol": "513100.SH",
+                "substitute_symbol": "513520.SH",
+                "substitute_name": "日经ETF",
+                "substitute_premium_pct": 2.63,
+            }
+        ],
         "ranked_scores": [
             {"symbol": "159985.SZ", "name": "豆粕ETF", "score": 0.62, "premium_pct": 4.88}
         ],
@@ -191,4 +199,5 @@ def test_render_card_shows_blocked_high_premium_and_intraday_iopv():
     md = mod.render_action_card_markdown(signal)
     assert "已自动拦截高溢价标的" in md
     assert "513100.SH" in md and "+16.17%" in md
+    assert "跨境高溢价自动替补" in md and "513520.SH" in md and "+2.63%" in md
     assert "盘中实时价" in md and "IOPV `2.1100`" in md and "+4.88%" in md

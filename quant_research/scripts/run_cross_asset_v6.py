@@ -31,6 +31,7 @@ from quant_research.backtest.cross_asset_etf import (  # noqa: E402
     build_price_panel,
     build_zhangle_conditional_orders,
     compute_atr14,
+    resolve_active_pool_with_substitutes,
     run_cross_asset_backtest,
     score_universe,
     select_targets_with_buffer,
@@ -108,15 +109,31 @@ def generate_live_signal(
         if v is not None and np.isfinite(float(v))
     }
 
-    px_raw, px_mtm = build_price_panel(feeds, list(cfg.symbols), price_col="close")
+    # 若核心跨境标的（如 513100.SH）实时溢价 > 阈值，自动激活同类别低溢价替补（如 513520.SH）
+    active_symbols, qdii_substitutions = resolve_active_pool_with_substitutes(
+        cfg.symbols,
+        qdii_premiums=prem_map,
+        max_premium_pct=cfg.max_qdii_premium_pct,
+        available_symbols=list(feeds.keys()),
+    )
+    for sub in qdii_substitutions:
+        sub["blocked_name"] = ETF_NAMES.get(str(sub["blocked_symbol"]), str(sub["blocked_symbol"]))
+        sub["substitute_name"] = ETF_NAMES.get(str(sub["substitute_symbol"]), str(sub["substitute_symbol"]))
+    active_cfg = (
+        CrossAssetConfig(**{**cfg.__dict__, "symbols": active_symbols})
+        if active_symbols != cfg.symbols
+        else cfg
+    )
+
+    px_raw, px_mtm = build_price_panel(feeds, list(active_cfg.symbols), price_col="close")
     as_of = px_raw.index[-1]
     dummy = pd.DataFrame([px_raw.iloc[-1].values], index=[as_of + pd.Timedelta(days=1)], columns=px_raw.columns)
     px_raw_ext = pd.concat([px_raw, dummy])
     px_mtm_ext = pd.concat([px_mtm, pd.DataFrame([px_mtm.iloc[-1].values], index=dummy.index, columns=px_mtm.columns)])
 
     # 先算不带溢价过滤的原始得分，用于披露哪些高分标的被实时 IOPV 溢价门控拦截
-    raw_scores = score_universe(px_mtm_ext, px_raw_ext, len(px_raw_ext) - 1, cfg, qdii_premiums=None)
-    scores = score_universe(px_mtm_ext, px_raw_ext, len(px_raw_ext) - 1, cfg, qdii_premiums=prem_map)
+    raw_scores = score_universe(px_mtm_ext, px_raw_ext, len(px_raw_ext) - 1, active_cfg, qdii_premiums=None)
+    scores = score_universe(px_mtm_ext, px_raw_ext, len(px_raw_ext) - 1, active_cfg, qdii_premiums=prem_map)
     blocked_high_premium = [
         {
             "symbol": sym,
@@ -204,6 +221,7 @@ def generate_live_signal(
         "buy_symbols": buy_symbols,
         "selected": targets,
         "blocked_high_premium": blocked_high_premium,
+        "qdii_substitutions": qdii_substitutions,
         "ranked_scores": [
             {
                 "symbol": s,

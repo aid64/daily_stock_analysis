@@ -15,6 +15,7 @@ from quant_research.backtest.cross_asset_etf import (
     build_price_panel,
     build_zhangle_conditional_orders,
     compute_atr14,
+    resolve_active_pool_with_substitutes,
     run_cross_asset_backtest,
     score_universe,
     select_targets_with_buffer,
@@ -258,3 +259,26 @@ class TestQuantBugFixRegressions:
         px_raw, px_mtm = build_price_panel(feeds, cfg.symbols)
         scores = score_universe(px_mtm, px_raw, 30, cfg)
         assert scores["518880.SH"] > scores["512480.SH"]
+
+    def test_qdii_substitute_chain_activates_first_low_premium_etf(self):
+        base = ("510300.SH", "513100.SH", "518880.SH")
+        avail = ("510300.SH", "513100.SH", "518880.SH", "159941.SZ", "513500.SH", "513520.SH")
+        # 1) 513100 溢价正常（1.2% <= 5%）时不启用替补
+        pool_ok, subs_ok = resolve_active_pool_with_substitutes(
+            base, qdii_premiums={"513100.SH": 1.2, "513520.SH": 2.0}, max_premium_pct=5.0, available_symbols=avail
+        )
+        assert pool_ok == base
+        assert subs_ok == []
+
+        # 2) 513100/159941/513500 全部高溢价，自动跳过并启用低溢价 513520.SH
+        pool_sub, subs = resolve_active_pool_with_substitutes(
+            base,
+            qdii_premiums={"513100.SH": 15.9, "159941.SZ": 14.3, "513500.SH": 9.0, "513520.SH": 2.63},
+            max_premium_pct=5.0,
+            available_symbols=avail,
+        )
+        assert "513520.SH" in pool_sub
+        assert len(subs) == 1
+        assert subs[0]["blocked_symbol"] == "513100.SH"
+        assert subs[0]["substitute_symbol"] == "513520.SH"
+        assert len(subs[0]["skipped_high_premium_candidates"]) == 2

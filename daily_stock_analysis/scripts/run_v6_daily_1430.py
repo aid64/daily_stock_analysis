@@ -34,6 +34,9 @@ V6_CORE_ETF_SYMBOLS = (
     "510300.SH", "510500.SH", "159915.SZ", "512480.SH",
     "512890.SH", "518880.SH", "513100.SH", "513180.SH", "159985.SZ",
 )
+# 当主跨境 ETF 高溢价被拦截时的替补池（同一次 qt.gtimg.cn 批量拉取实时价与 IOPV，零额外延迟）
+V6_QDII_SUBSTITUTE_SYMBOLS = ("159941.SZ", "513500.SH", "513520.SH")
+V6_LIVE_QUOTE_SYMBOLS = V6_CORE_ETF_SYMBOLS + V6_QDII_SUBSTITUTE_SYMBOLS
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("v6_daily_1430")
@@ -179,7 +182,7 @@ def export_live_portfolio(
                     "hold_days": int(pos.get("hold_days") or 5),
                 }
 
-    live_quotes = fetch_live_etf_quotes_tencent(V6_CORE_ETF_SYMBOLS) if include_live_quotes else {}
+    live_quotes = fetch_live_etf_quotes_tencent(V6_LIVE_QUOTE_SYMBOLS) if include_live_quotes else {}
     live_prices = {s: q["price"] for s, q in live_quotes.items() if "price" in q}
     live_iopvs = {s: q["iopv"] for s, q in live_quotes.items() if "iopv" in q}
     live_premiums = {s: q["premium_pct"] for s, q in live_quotes.items() if "premium_pct" in q}

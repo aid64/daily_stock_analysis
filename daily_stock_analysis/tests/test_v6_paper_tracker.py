@@ -92,3 +92,29 @@ def test_apply_cash_dividend_tiered_china_tax():
     sl["positions"]["601838.SH"]["hold_days"] = 400
     rec3 = mod.apply_cash_dividend(sl, "601838.SH", 1.0, "2028-06-20", is_stock=True)
     assert rec3 is not None and rec3["fee"] == 0.0 and rec3["net_cash"] == 300.0
+
+    # 自然日口径校验：仅 22 个交易日（hold_days=22）但自然日已满 35 天应按 10% 而非 20% 扣税
+    sl["positions"]["601838.SH"] = {"shares": 300, "hold_days": 22, "entry_date": "2026-12-01"}
+    rec4 = mod.apply_cash_dividend(sl, "601838.SH", 1.0, "2027-01-05", is_stock=True)
+    assert rec4 is not None and rec4["fee"] == 30.0 and rec4["net_cash"] == 270.0
+
+
+def test_monthly_c_rebalance_retries_if_quotes_missing_on_first_day():
+    mod = _load_mod()
+    ledger = mod.init_ledger(initial_capital=13000.0, start_date="2026-12-04")
+    c_sig = {"rebalance_ym": "202612", "selected": ["601838.SH", "601083.SH"]}
+    # 首日行情缺失：不得把 last_rebalance_ym 标成 202612 跳过整月
+    mod.step_paper_ledger(ledger, None, c_sig, {}, trade_date="2026-12-04")
+    assert ledger["sleeves"]["C_主板真高股息9M_Top2"]["last_rebalance_ym"] == ""
+    assert not ledger["sleeves"]["C_主板真高股息9M_Top2"]["positions"]
+
+    # 次日行情恢复：自动补完成建仓并记录 last_rebalance_ym
+    mod.step_paper_ledger(
+        ledger,
+        None,
+        c_sig,
+        {"601838.SH": 20.0, "601083.SH": 13.5, "512890.SH": 1.25, "510300.SH": 4.1},
+        trade_date="2026-12-07",
+    )
+    assert ledger["sleeves"]["C_主板真高股息9M_Top2"]["last_rebalance_ym"] == "202612"
+    assert set(ledger["sleeves"]["C_主板真高股息9M_Top2"]["positions"].keys()) == {"601838.SH", "601083.SH"}

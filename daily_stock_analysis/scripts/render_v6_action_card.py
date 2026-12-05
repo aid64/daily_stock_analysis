@@ -64,6 +64,16 @@ def render_action_card_markdown(signal: Dict[str, Any]) -> str:
         )
         lines.append(f"- **🛡 已自动拦截高溢价标的**：{blk_str}")
 
+    subs = list(signal.get("qdii_substitutions") or [])
+    if subs:
+        sub_str = "、".join(
+            f"`{s.get('blocked_symbol', '')}` → 替补启用 {s.get('substitute_name', s.get('substitute_symbol'))}(`{s.get('substitute_symbol', '')}`"
+            + (f" 溢价 `{float(s['substitute_premium_pct']):+.2f}%`" if s.get("substitute_premium_pct") is not None else "")
+            + ")"
+            for s in subs
+        )
+        lines.append(f"- **🔄 跨境高溢价自动替补**：{sub_str}")
+
     if mode != "INVEST" or not orders:
         lines.append("- **防守说明**：跨资产核心池无正动量过闸标的，空仓规避下行磨损，14:30–15:00 可顺手做 1 天期国债逆回购（沪 `204001` / 深 `131810`）。")
     else:

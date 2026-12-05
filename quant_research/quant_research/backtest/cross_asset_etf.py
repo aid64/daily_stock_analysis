@@ -39,6 +39,58 @@ QDII_SYMBOLS = frozenset({
     "513030.SH", "513520.SH", "513050.SH",
 })
 
+# 当主海外跨境标的因实时 IOPV 溢价 > 5% 被门控拦截时，按经济相关性由近及远自动寻找低溢价替补
+QDII_SUBSTITUTE_CHAINS: Dict[str, Tuple[str, ...]] = {
+    "513100.SH": ("159941.SZ", "513500.SH", "513520.SH"),
+}
+
+
+def resolve_active_pool_with_substitutes(
+    symbols: Sequence[str],
+    qdii_premiums: Optional[Dict[str, float]],
+    max_premium_pct: float,
+    available_symbols: Optional[Sequence[str]] = None,
+    chains: Optional[Dict[str, Tuple[str, ...]]] = None,
+) -> Tuple[Tuple[str, ...], List[Dict[str, object]]]:
+    """当核心池中的跨境标的触发高溢价拦闸时，自动在对应替补链中启用首个未超阈值的可用标的。"""
+    chain_map = chains if chains is not None else QDII_SUBSTITUTE_CHAINS
+    avail = set(available_symbols) if available_symbols is not None else None
+    prems = qdii_premiums or {}
+    active: List[str] = list(symbols)
+    active_set = set(active)
+    substitutions: List[Dict[str, object]] = []
+
+    for sym in symbols:
+        p = prems.get(sym)
+        if p is None or not np.isfinite(p) or p <= max_premium_pct:
+            continue
+        candidates = chain_map.get(sym) or ()
+        chosen: Optional[str] = None
+        skipped: List[Dict[str, object]] = []
+        for cand in candidates:
+            if cand in active_set:
+                continue
+            if avail is not None and cand not in avail:
+                continue
+            cp = prems.get(cand)
+            if cp is not None and np.isfinite(cp) and cp > max_premium_pct:
+                skipped.append({"symbol": cand, "premium_pct": round(float(cp), 2)})
+                continue
+            chosen = cand
+            break
+        if chosen is not None:
+            active.append(chosen)
+            active_set.add(chosen)
+            cp_val = prems.get(chosen)
+            substitutions.append({
+                "blocked_symbol": sym,
+                "blocked_premium_pct": round(float(p), 2),
+                "substitute_symbol": chosen,
+                "substitute_premium_pct": round(float(cp_val), 2) if (cp_val is not None and np.isfinite(cp_val)) else None,
+                "skipped_high_premium_candidates": skipped,
+            })
+    return tuple(active), substitutions
+
 
 @dataclass(frozen=True)
 class CrossAssetConfig:

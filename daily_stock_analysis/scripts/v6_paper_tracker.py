@@ -143,6 +143,17 @@ def _dividend_tax_rate_by_days(hold_days: int) -> float:
     return 0.0
 
 
+def _calendar_hold_days(pos: Dict[str, Any], trade_date: str) -> int:
+    """按 A 股红利税法规计算自然日持股天数（缺 entry_date 时回退 hold_days）。"""
+    ed = str(pos.get("entry_date") or "").strip()
+    if ed and trade_date:
+        try:
+            return max(0, (date.fromisoformat(trade_date) - date.fromisoformat(ed)).days)
+        except ValueError:
+            pass
+    return int(pos.get("hold_days") or 0)
+
+
 def apply_cash_dividend(
     sleeve: Dict[str, Any],
     symbol: str,
@@ -150,7 +161,7 @@ def apply_cash_dividend(
     trade_date: str,
     is_stock: bool = True,
 ) -> Optional[Dict[str, Any]]:
-    """按持仓股数与持股天数登记税后现金分红入账（用于除权除息日真实总收益核算）。"""
+    """按持仓股数与自然日持股天数登记税后现金分红入账（用于除权除息日真实总收益核算）。"""
     pos = (sleeve.get("positions") or {}).get(symbol)
     if not pos or not math.isfinite(cash_per_share) or cash_per_share <= 0:
         return None
@@ -158,7 +169,8 @@ def apply_cash_dividend(
     if shares <= 0:
         return None
     gross = shares * float(cash_per_share)
-    tax_r = _dividend_tax_rate_by_days(int(pos.get("hold_days") or 0)) if is_stock else 0.0
+    cal_days = _calendar_hold_days(pos, trade_date)
+    tax_r = _dividend_tax_rate_by_days(cal_days) if is_stock else 0.0
     tax = gross * tax_r
     net = gross - tax
     sleeve["cash"] = round(float(sleeve["cash"]) + net, 2)
@@ -340,14 +352,17 @@ def step_paper_ledger(
             if fills_b1:
                 actions_summary["B1_跨资产ETF_VolAdj"] = fills_b1
 
-        # 3. C 主板真高股息 + 9M 动量（每月仅调仓一次，首次空仓即建仓）
+        # 3. C 主板真高股息 + 9M 动量（每月仅调仓一次，首次空仓即建仓；若行情缺失导致未完成调仓则保留次日重试）
         if c_signal is not None:
             sl_c = ledger["sleeves"]["C_主板真高股息9M_Top2"]
             sig_ym = str(c_signal.get("rebalance_ym") or trade_date[:7].replace("-", ""))
             if not sl_c["positions"] or sl_c.get("last_rebalance_ym") != sig_ym:
                 targets_c = list(c_signal.get("selected") or [])
                 fills_c = _rebalance_sleeve(sl_c, targets_c, quotes, trade_date, is_stock=True)
-                sl_c["last_rebalance_ym"] = sig_ym
+                held_set = set(sl_c["positions"].keys())
+                target_set_c = set(targets_c)
+                if (not targets_c) or (held_set == target_set_c) or bool(fills_c):
+                    sl_c["last_rebalance_ym"] = sig_ym
                 if fills_c:
                     actions_summary["C_主板真高股息9M_Top2"] = fills_c
 

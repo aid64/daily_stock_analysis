@@ -21,6 +21,7 @@ B1_SIGNAL_PATH = _REPO_ROOT / "quant_research" / "output" / "cross_asset_v6_late
 C_SIGNAL_PATH = _REPO_ROOT / "quant_research" / "output" / "satellite_b_v6_latest_signal.json"
 DIRECTION_CMP_PATH = _REPO_ROOT / "quant_research" / "output" / "direction_comparison_2019_2026.json"
 WF_AUDIT_PATH = _REPO_ROOT / "quant_research" / "output" / "v6_walk_forward_bootstrap_audit.json"
+STRESS_AUDIT_PATH = _REPO_ROOT / "quant_research" / "output" / "v6_stress_audit.json"
 
 
 def _read_json(path: Path) -> Optional[Dict[str, Any]]:
@@ -40,13 +41,15 @@ def load_v6_lab_snapshot(
     c_signal_path: Path = C_SIGNAL_PATH,
     direction_cmp_path: Path = DIRECTION_CMP_PATH,
     wf_audit_path: Path = WF_AUDIT_PATH,
+    stress_audit_path: Path = STRESS_AUDIT_PATH,
 ) -> Dict[str, Any]:
-    """聚合 v6.0 四赛道纸面成绩单、最新双引擎信号、六方向历史 DSR 与 Walk-Forward/Bootstrap 审计摘要。"""
+    """聚合 v6.0 纸面成绩单、最新双引擎信号、六方向历史 DSR、WF/Bootstrap 与对抗式压测审计摘要。"""
     ledger = _read_json(paper_ledger_path)
     b1 = _read_json(b1_signal_path)
     c_sig = _read_json(c_signal_path)
     cmp_doc = _read_json(direction_cmp_path)
     wf_audit = _read_json(wf_audit_path)
+    stress_audit = _read_json(stress_audit_path)
 
     paper_summary: Optional[Dict[str, Any]] = None
     if ledger:
@@ -116,6 +119,7 @@ def load_v6_lab_snapshot(
         "c_signal": c_sig,
         "direction_comparison": cmp_doc,
         "walk_forward_audit": wf_audit,
+        "stress_audit": stress_audit,
     }
 
 
@@ -148,7 +152,11 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
     c_sig = snapshot.get("c_signal")
     if c_sig:
         dets = c_sig.get("selected_details") or []
-        sel_s = "、".join(f"{d.get('name')}({d.get('symbol')}, 股息{d.get('dv_ttm_pct')}%)" for d in dets) or "空仓"
+        sel_parts = []
+        for d in dets:
+            ind = f"/{d['industry']}" if d.get("industry") else ""
+            sel_parts.append(f"{d.get('name')}({d.get('symbol')}{ind}, 股息{d.get('dv_ttm_pct')}%)")
+        sel_s = "、".join(sel_parts) or "空仓"
         lines.append(f"C 主板真高股息9M [{c_sig.get('rebalance_ym')}]：{sel_s}")
 
     cmp_doc = snapshot.get("direction_comparison")
