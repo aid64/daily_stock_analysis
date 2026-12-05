@@ -18,7 +18,6 @@ import hashlib
 import json
 import re
 import subprocess
-import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib import request as urlrequest
@@ -446,6 +445,7 @@ def main() -> int:
         _nm for _nm, _s in (led.get("strategies") or {}).items()
         if not (_s.get("holds") or [])
     }
+    _retired_slots = set(((led.get("_control") or {}).get("retired_slots") or ()))
     try:
         _eqs: dict[str, list[float]] = {}
         for _m in marks:
@@ -470,7 +470,7 @@ def main() -> int:
             if _best < _FLAT_WARN:
                 continue
             _desc = f"{_nm}(连续{_best}档¥{_ser[-1]:,.2f})"
-            (_flat_known if (_nm in _KNOWN_IDLE or _nm in _empty_slots) else _flat_warn).append(_desc)
+            (_flat_known if (_nm in _KNOWN_IDLE or _nm in _empty_slots or _nm in _retired_slots) else _flat_warn).append(_desc)
         if _flat_warn:
             _tail = (f"；另有 {len(_flat_known)} 个已定性空仓槽位长期不动" if _flat_known else "")
             check("净值停滞", "WARN",
@@ -495,7 +495,7 @@ def main() -> int:
         _act_sorted = sorted(_act_days.keys())
         _stale_notes = []
         for _nm, _s in (led.get("strategies") or {}).items():
-            if not isinstance(_s, dict):
+            if not isinstance(_s, dict) or _nm in _retired_slots:
                 continue
             _note = str(_s.get("note") or "")
             # 取 note 里最后一个日期：note 可能写「起始日 2026-10-19 起 23 个交易日」，
@@ -534,7 +534,7 @@ def main() -> int:
     try:
         _big_fields = []
         for _nm, _s in (led.get("strategies") or {}).items():
-            if not isinstance(_s, dict):
+            if not isinstance(_s, dict) or _nm in _retired_slots:
                 continue
             for _k, _v in _s.items():
                 if isinstance(_v, (list, dict)):
@@ -563,7 +563,7 @@ def main() -> int:
         _fee_bad = []
         _fee_n = 0
         for _nm, _s in (led.get("strategies") or {}).items():
-            if not isinstance(_s, dict):
+            if not isinstance(_s, dict) or _nm in _retired_slots:
                 continue
             _ek = _s.get("_executed_keys") or {}
             _keys = 0

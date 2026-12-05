@@ -174,4 +174,12 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
                     f"- {key}：CAGR {row['cagr_pct']:+.1f}% / MDD {row['mdd_pct']:+.1f}% / "
                     f"Sharpe {row['sharpe']:+.2f} / DSR {row.get('dsr_prob', 0):.2f}"
                 )
+    stress = snapshot.get("stress_audit")
+    split_13k = (stress or {}).get("true_13k_single_account_split") if isinstance(stress, dict) else None
+    if isinstance(split_13k, dict) and isinstance(split_13k.get("split_13k_6500b1_6500c_top2_px28"), dict):
+        sp = split_13k["split_13k_6500b1_6500c_top2_px28"]
+        lines.append(
+            f"- 真实¥13k双仓(6.5k B1+6.5k C Top2≤28元)：CAGR {sp['cagr_pct']:+.1f}% / "
+            f"MDD {sp['mdd_pct']:+.1f}% / Sharpe {sp['sharpe']:+.2f}"
+        )
     return "\n".join(lines)

@@ -282,3 +282,34 @@ class TestQuantBugFixRegressions:
         assert subs[0]["blocked_symbol"] == "513100.SH"
         assert subs[0]["substitute_symbol"] == "513520.SH"
         assert len(subs[0]["skipped_high_premium_candidates"]) == 2
+
+    def test_build_snapshot_preserves_cached_qfq_on_tushare_failure(self, tmp_path, monkeypatch):
+        import pickle
+
+        mod = _load_script("build_cross_asset_snapshot")
+        pkl_p = tmp_path / "feeds_snapshot_v6.pkl"
+        meta_p = tmp_path / "feeds_snapshot_v6_meta.json"
+        cached_df = pd.DataFrame({
+            "date": pd.to_datetime(["2026-12-03", "2026-12-04"]),
+            "open": [1.24, 1.245], "high": [1.25, 1.25], "low": [1.23, 1.24],
+            "close": [1.24, 1.245], "raw_close": [1.24, 1.245], "adj_factor": [2.0, 2.0],
+        })
+        # 预置 8 只带 adj_factor 的旧复权缓存
+        small_universe = {f"51000{i}.SH": (f"sh51000{i}", f"ETF{i}") for i in range(8)}
+        with pkl_p.open("wb") as f:
+            pickle.dump({s: cached_df.copy() for s in small_universe}, f)
+
+        monkeypatch.setattr(mod, "CROSS_ASSET_UNIVERSE", small_universe)
+        monkeypatch.setattr(mod, "OUT_PKL", pkl_p)
+        monkeypatch.setattr(mod, "OUT_META", meta_p)
+        monkeypatch.setattr(mod, "_load_tushare_token", lambda: None)
+        sina_called = []
+        monkeypatch.setattr(mod, "fetch_etf_sina", lambda code: (sina_called.append(code), pd.DataFrame())[1])
+        monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
+
+        rc = mod.main()
+        assert rc == 0
+        # Tushare 不可用时必须保留现有带 adj_factor 的复权缓存，不得静默降级至未复权新浪源
+        assert sina_called == []
+        assert pkl_p.exists() and meta_p.exists()
+        assert not pkl_p.with_suffix(".pkl.tmp").exists()

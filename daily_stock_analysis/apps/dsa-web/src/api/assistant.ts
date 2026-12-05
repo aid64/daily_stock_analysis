@@ -139,6 +139,7 @@ export interface V6LabSnapshot {
     b1_stress_tests?: Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar: number }>;
     c3_stress_tests?: Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar: number; excluded?: string[] }>;
     subperiod_stability?: Record<string, Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number }>>;
+    true_13k_single_account_split?: Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar: number }>;
   } | null;
 }
 

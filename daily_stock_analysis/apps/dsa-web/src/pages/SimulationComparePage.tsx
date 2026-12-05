@@ -31,6 +31,11 @@ const STRESS_LABELS: Record<string, string> = {
   leave_top3_out: '永久封禁前 3 大盈利股',
   leave_top5_out: '永久封禁前 5 大盈利股',
   ablation_dv_only_no_mom: '关闭动量 (仅高股息)',
+  single_13k_b1: '单引擎 100% B1 (¥13k)',
+  single_13k_c3_top2: '单引擎 100% C3 Top2 (¥13k)',
+  split_13k_6500b1_6500c_top1: '真 ¥13k 双仓 (6.5k B1 + 6.5k C Top1)',
+  split_13k_6500b1_6500c_top2_px28: '真 ¥13k 双仓 (6.5k B1 + 6.5k C Top2 ≤28元)',
+  scaled_26k_13kb1_13kc_top2: '扩容 ¥26k 双仓 (13k B1 + 13k C Top2)',
 };
 
 export default function SimulationComparePage() {
@@ -312,6 +317,36 @@ export default function SimulationComparePage() {
                   </table>
                 </div>
               </div>
+              {v6Lab.stress_audit.true_13k_single_account_split ? (
+                <div className="mt-4 border-t pt-3 min-w-0 overflow-x-auto">
+                  <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="text-xs font-semibold">真实 ¥13,000 单账户整手分仓对比（无假想免佣再平衡）</span>
+                    <span className="text-xs text-muted-foreground">两子仓各自独立复利相加 · 华泰不免五最低 ¥5</span>
+                  </div>
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b text-left text-muted-foreground">
+                        <th className="py-1.5 pr-2">实操分仓方案</th>
+                        <th className="py-1.5 pr-2 text-right">CAGR</th>
+                        <th className="py-1.5 pr-2 text-right">MDD</th>
+                        <th className="py-1.5 pr-2 text-right">Sharpe</th>
+                        <th className="py-1.5 text-right">Calmar</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.entries(v6Lab.stress_audit.true_13k_single_account_split).map(([k, r]) => (
+                        <tr key={k} className="border-b last:border-0">
+                          <td className="py-1.5 pr-2 font-medium">{STRESS_LABELS[k] ?? k}</td>
+                          <td className="py-1.5 pr-2 text-right">{fmtSignedPct(r.cagr_pct)}</td>
+                          <td className="py-1.5 pr-2 text-right">{r.mdd_pct.toFixed(2)}%</td>
+                          <td className="py-1.5 pr-2 text-right">{r.sharpe.toFixed(2)}</td>
+                          <td className="py-1.5 text-right">{r.calmar.toFixed(2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
             </Card>
           ) : null}
         </div>

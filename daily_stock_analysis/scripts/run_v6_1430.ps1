@@ -14,7 +14,7 @@ $Ts = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
 Add-Content -Path $LogFile -Value "=== $Ts START DSA_V6_CrossAsset_1430 (paper-verify) ===" -Encoding UTF8
 
 Set-Location $ProjectRoot
-# 默认静默四赛道前向纸面验证模式（更新 B1/C/双基准虚拟台账，不推实盘催单飞书）；如需实盘推送改加 --send
+# Silent paper-tracking mode by default (updates B1/C/benchmark paper ledger without Feishu order prompts); add --send for live alerts
 $Output = & py (Join-Path $ScriptDir "run_v6_daily_1430.py") --paper-ledger 2>&1
 $ExitCode = $LASTEXITCODE
 if ($Output) {

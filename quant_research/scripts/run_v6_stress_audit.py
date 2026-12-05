@@ -194,6 +194,31 @@ def main() -> int:
             "D_50_50": _stats(nd),
         }
 
+    # 5. 真实 ¥13,000 单账户整手+不免五分仓实测（两子仓各自独立复利相加，无假想免佣再平衡）
+    rb_65 = run_cross_asset_backtest(
+        etf_feeds, CrossAssetConfig(**{**b1_base_cfg.__dict__, "initial_capital": 6500.0}), start_date="2019-01-01"
+    )
+    nb_65 = rb_65.nav_series.resample("ME").last().dropna()
+    rc_65_t1 = run_high_dividend_backtest(
+        div_snap, HighDivConfig(**{**c3_base_cfg.__dict__, "initial_capital": 6500.0, "top_k": 1}), start_ym="201901"
+    )
+    rc_65_t2_28 = run_high_dividend_backtest(
+        div_snap,
+        HighDivConfig(**{**c3_base_cfg.__dict__, "initial_capital": 6500.0, "top_k": 2, "max_stock_price": 28.0}),
+        start_ym="201901",
+    )
+    def _sum_sleeves(a: pd.Series, b: pd.Series) -> pd.Series:
+        df = pd.concat([a.rename("a"), b.rename("b")], axis=1, sort=True).dropna()
+        return df["a"] + df["b"]
+
+    true_13k_split = {
+        "single_13k_b1": _stats(nav_b1_base),
+        "single_13k_c3_top2": _stats(nav_c3_base),
+        "split_13k_6500b1_6500c_top1": _stats(_sum_sleeves(nb_65, rc_65_t1.equity_curve.resample("ME").last().dropna())),
+        "split_13k_6500b1_6500c_top2_px28": _stats(_sum_sleeves(nb_65, rc_65_t2_28.equity_curve.resample("ME").last().dropna())),
+        "scaled_26k_13kb1_13kc_top2": _stats(_sum_sleeves(nav_b1_base, nav_c3_base)),
+    }
+
     report = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "bench_512890_full": _stats(nav_bench),
@@ -202,6 +227,7 @@ def main() -> int:
         "c3_top5_contributors": [{"symbol": s, "net_pnl_yuan": p} for s, p in top5],
         "subperiod_stability": subperiods,
         "capital_scaling": scaling,
+        "true_13k_single_account_split": true_13k_split,
     }
     OUT_JSON.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -229,6 +255,10 @@ def main() -> int:
             f" | C3={v['C3']['cagr_pct']:+6.2f}%(税费占本金{v['C3']['fee_drag_pct_of_cap']:.1f}%)"
             f" | D={v['D_50_50']['cagr_pct']:+6.2f}% MDD={v['D_50_50']['mdd_pct']:+6.2f}%"
         )
+
+    print("\n=== 5. 真实 ¥13,000 单账户整手分仓实测（无假想免佣再平衡） ===")
+    for sk, sv in true_13k_split.items():
+        print(f"  {sk:<34s} | CAGR={sv['cagr_pct']:+6.2f}% | MDD={sv['mdd_pct']:+6.2f}% | Sh={sv['sharpe']:+5.2f} | Cal={sv['calmar']:+5.2f}")
 
     print(f"\n压力审计报告已写入: {OUT_JSON}")
     return 0

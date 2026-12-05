@@ -137,19 +137,41 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001
             print(f"[WARN] Tushare 初始化失败，降级新浪源: {exc}", file=sys.stderr)
 
+    # 预加载现有复权快照作为兜底缓存，防止 Tushare 瞬时限流时静默降级为未复权新浪源导致伪拆分跳变
+    existing_feeds: Dict[str, pd.DataFrame] = {}
+    if OUT_PKL.exists():
+        try:
+            with OUT_PKL.open("rb") as f:
+                loaded = pickle.load(f)
+            if isinstance(loaded, dict):
+                existing_feeds = loaded
+        except Exception as exc:  # noqa: BLE001
+            print(f"[WARN] 读取旧快照失败（将全新构建）: {exc}", file=sys.stderr)
+
     feeds: Dict[str, pd.DataFrame] = {}
     meta_symbols = {}
-    src_counts = {"tushare_qfq": 0, "sina_raw": 0}
+    src_counts = {"tushare_qfq": 0, "cached_qfq": 0, "sina_raw": 0}
     for sym, (sina_code, name) in CROSS_ASSET_UNIVERSE.items():
         df = pd.DataFrame()
         used_src = "sina_raw"
         if pro is not None:
-            try:
-                df = fetch_etf_tushare_qfq(pro, sym)
-                if not df.empty:
-                    used_src = "tushare_qfq"
-            except Exception as exc:  # noqa: BLE001
-                print(f"[WARN] Tushare {sym} 失败，降级新浪: {exc}", file=sys.stderr)
+            for attempt in range(2):
+                try:
+                    df = fetch_etf_tushare_qfq(pro, sym)
+                    if not df.empty:
+                        used_src = "tushare_qfq"
+                        break
+                except Exception as exc:  # noqa: BLE001
+                    if attempt == 0:
+                        time.sleep(1.0)
+                    else:
+                        print(f"[WARN] Tushare {sym} 重试仍失败: {exc}", file=sys.stderr)
+        if df.empty and sym in existing_feeds and isinstance(existing_feeds[sym], pd.DataFrame) and not existing_feeds[sym].empty:
+            prev_df = existing_feeds[sym]
+            if "adj_factor" in prev_df.columns:
+                df = prev_df
+                used_src = "cached_qfq"
+                print(f"[KEEP] {sym} ({name}): 保留现有复权缓存（避免降级未复权源）", file=sys.stderr)
         if df.empty:
             try:
                 df = fetch_etf_sina(sina_code)
@@ -181,19 +203,27 @@ def main() -> int:
         return 1
 
     OUT_PKL.parent.mkdir(parents=True, exist_ok=True)
-    with OUT_PKL.open("wb") as f:
-        pickle.dump(feeds, f)
+    tmp_pkl = OUT_PKL.with_suffix(".pkl.tmp")
+    with tmp_pkl.open("wb") as f:
+        pickle.dump(feeds, f, protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(tmp_pkl, OUT_PKL)
 
     sha = hashlib.sha256(OUT_PKL.read_bytes()).hexdigest()
     meta = {
         "built_at": datetime.now().isoformat(timespec="seconds"),
-        "source": "tushare.fund_daily+fund_adj(qfq)" if src_counts["tushare_qfq"] else "akshare.fund_etf_hist_sina",
+        "source": (
+            "tushare.fund_daily+fund_adj(qfq)"
+            if (src_counts["tushare_qfq"] or src_counts["cached_qfq"])
+            else "akshare.fund_etf_hist_sina"
+        ),
         "source_counts": src_counts,
         "sha256": sha,
         "n_symbols": len(feeds),
         "symbols": meta_symbols,
     }
-    OUT_META.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_meta = OUT_META.with_suffix(".json.tmp")
+    tmp_meta.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp_meta, OUT_META)
     print(f"\nSaved {OUT_PKL} ({len(feeds)} ETFs, sources={src_counts}, sha256={sha[:16]}...)")
     return 0
 
