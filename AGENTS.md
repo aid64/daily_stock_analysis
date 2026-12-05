@@ -1,32 +1,42 @@
 # AGENTS.md
 
-> 定位：本仓库 AI 协作规则、开发工作流与验证矩阵的唯一真源
+> 定位：本仓库 AI 协作规则、双项目架构边界、v6.0 研究纪律与验证矩阵的唯一真源
 > 状态：真源
-> 关联：[文档索引](daily_stock_analysis/docs/INDEX.md)、[文档编写规范](daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)、[双项目边界](docs/agents/domain.md)
-> 最近修订：2026-12-03
+> 关联：[文档索引](daily_stock_analysis/docs/INDEX.md)、[文档编写规范](daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)、[双项目边界](docs/agents/domain.md)、[v6.0 策略重构计划](daily_stock_analysis/docs/REFACTOR-PLAN-STRATEGY-CENTRIC.md)、[quant 交接](quant_research/HANDOFF.md)
+> 最近修订：2026-12-05
 
 如果本文件与仓库中的脚本、工作流、代码现状不一致，以实际可执行内容为准，并在相关改动中顺手修正文档，避免规则继续漂移。
 
 ## 1. 硬规则
 
-- 遵循现有目录边界：
-  - 后端逻辑优先放在 `daily_stock_analysis/src/`、`daily_stock_analysis/data_provider/`、`daily_stock_analysis/api/`、`daily_stock_analysis/bot/`
-  - Web 前端改动在 `daily_stock_analysis/apps/dsa-web/`
-  - 桌面端改动在 `daily_stock_analysis/apps/dsa-desktop/`
-  - 部署与流水线改动在 `daily_stock_analysis/scripts/`、`.github/workflows/`、`daily_stock_analysis/docker/`
+- 遵循双项目与目录边界：
+  - 后端与半自动交易助手：`daily_stock_analysis/src/`、`daily_stock_analysis/data_provider/`、`daily_stock_analysis/api/`、`daily_stock_analysis/bot/`
+  - 独立量化研究子项目：`quant_research/quant_research/`、`quant_research/scripts/`、`quant_research/tests/`
+  - Web 前端：`daily_stock_analysis/apps/dsa-web/`
+  - 桌面端：`daily_stock_analysis/apps/dsa-desktop/`
+  - 部署、任务脚本与流水线：`daily_stock_analysis/scripts/`、`.github/workflows/`、`daily_stock_analysis/docker/`
+  - 策略身份与账户约束真源：仓库根 `strategies.yaml`、`mandate.yaml`
+- **双项目硬隔离**：禁止 `daily_stock_analysis/` 与 `quant_research/` 跨项目 Python `import`；所有跨项目文件或子进程契约必须先在 [docs/agents/domain.md](docs/agents/domain.md) 登记后再实现。
 - 未经明确确认，不执行 `git commit`、`git tag`、`git push`。
 - commit message 使用英文，不添加 `Co-Authored-By`。
-- 不写死密钥、账号、路径、模型名、端口或环境差异逻辑。
-- 优先复用现有模块、配置入口、脚本和测试，不新增平行实现。
+- 不写死密钥、账号、路径、模型名、端口或环境差异逻辑；Windows 任务封装脚本 `daily_stock_analysis/scripts/*.ps1` 必须使用动态 `$PSScriptRoot` 且**严格纯 ASCII**（通过 `check_ps1_encoding.py` 门禁，兼容中文 Windows PowerShell 5.1）。
+- 优先复用现有模块、配置入口、脚本和测试，不新增平行实现；禁止提交零生产代码导入的“镜像自测”假测试。
 - 默认稳定性优先于“顺手优化”；非当前任务直接需要的重构、抽象和基础设施迁移一律克制。
+- **v6.0 研究与实盘纪律（¥13,000 + 华泰不免五最低 ¥5 约束）**：
+  - 所有策略回测必须计入真实华泰不免五最低 ¥5 佣金、100 股/份整手、印花税、A 股差别化红利税、往返滑点与零前视撮合（例如 09:30 开盘涨跌停闸不得读取 15:00 收盘 `pct_chg`）；
+  - ETF 日线快照必须优先使用官方复权因子（`tushare_qfq` + 原子落盘 + `cached_qfq` 防降级），严禁未复权拆分伪跳变污染动量信号；
+  - 策略从研究推进到运行态必须走 `quant_research/output/strategy_intake/`（`strategy_intake_verdict_v1`）→ `src/services/strategy_intake.py` → `strategies.yaml`；在未满 3–6 个月独立前向纸面验证前保持 `promotion_cap=shadow`、默认静默纸面记账（不发实盘催单轰炸）。
+- **Web / Desktop 同源兼容硬约束**：
+  - `apps/dsa-web/vite.config.ts` 为兼容 Electron `file://` 使用 `base: './'`，`api/app.py` 必须保障嵌套 SPA 路由（如 `/assistant/compare`）的 `./assets/*` 请求返回正确 JS/CSS MIME 与路径穿越防护；
+  - `apps/dsa-web/src/api/index.ts` 默认执行 `camelcaseKeys`，凡返回动态字典键（股票代码、中文策略名、压测键）或保留 snake_case 契约的接口（如 `/api/v1/assistant/*`）必须显式传 `{ skipCamelCase: true }`。
 - 新增配置项时，必须同步更新 `daily_stock_analysis/.env.example` 和相关文档。
-- 涉及用户可见能力、CLI/API 行为、部署方式、通知方式、报告结构变化时，必须同步更新相关文档与 `daily_stock_analysis/docs/CHANGELOG.md`。
+- 涉及用户可见能力、CLI/API 行为、部署方式、通知方式、报告结构变化时，必须同步更新相关文档与 `daily_stock_analysis/docs/CHANGELOG.md`（受 CI `--changelog-coverage` 门禁检查）。
 - 修改报告格式、报告渲染效果或 Web UI 界面时，PR 描述必须附受影响报告 / 页面截图；涉及前后差异时优先附前后对比，无法截图时说明原因与替代可视证据。
 - Issue / PR 过程截图、审查截图、一次性验收截图和临时可视证据不得作为仓库文件合入；应放在 PR 描述、PR 评论、GitHub 附件、Actions artifact 或外部可访问证据链接中。产品长期文档确需保留的示意图除外，但文件名和文档语义必须脱离具体 issue / PR 编号。
 - `daily_stock_analysis/docs/CHANGELOG.md` 的 `[Unreleased]` 段使用**扁平格式**：每条独立一行，格式为 `- [类型] 描述`，类型取值：`新功能`/`改进`/`修复`/`文档`/`测试`/`chore`；**禁止在 `[Unreleased]` 内新增 `### 类目标题`**，以减少并发 PR 的 merge 冲突。发版时由 maintainer 汇总整理成带标题的正式格式。
 - `README.md` 只用于项目定位、核心能力总览、快速开始、主要入口、赞助/合作等首页级信息；非必要不更新 README，避免持续膨胀。
 - 更细的模块行为、页面交互、专题配置、排障说明、字段契约、实现语义和边界条件，优先更新对应 `daily_stock_analysis/docs/*.md` 或专题文档，不写入 README。
-- 变更中英双语文档之一时，需评估另一份是否需要同步；若未同步，交付说明里要写明原因。
+- 按 [DOCUMENTATION-STANDARD.md](daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md) 分层治理：L1 本地真源文档统一中文维护，不再承担私有分叉的假双语同步税；仅在改动对外双语文档时评估另一份是否同步。
 - 注释、docstring、日志文案以清晰准确为准，不强制要求英文，但应与文件语境保持一致。
 
 ## 1.1 PR 标题规范（非阻断建议）
@@ -60,66 +70,72 @@ python daily_stock_analysis/scripts/check_ai_assets.py
 
 ## 3. 仓库速览
 
-- 项目定位：股票智能分析系统，覆盖 A 股、港股、美股。
-- 主流程：抓取数据 -> 技术分析/新闻检索 -> LLM 分析 -> 生成报告 -> 通知推送。
-- 关键入口：
-  - `daily_stock_analysis/main.py`：分析任务主入口
-  - `daily_stock_analysis/server.py`：FastAPI 服务入口
-  - `daily_stock_analysis/apps/dsa-web/`：Web 前端
-  - `daily_stock_analysis/apps/dsa-desktop/`：Electron 桌面端
-  - `.github/workflows/`：CI、发布、每日任务
-- 核心职责：
-  - `daily_stock_analysis/src/core/`：主流程编排
-  - `daily_stock_analysis/src/services/`：业务服务层
-  - `daily_stock_analysis/src/repositories/`：数据访问层
-  - 报告生成：`daily_stock_analysis/src/report_language.py`、`daily_stock_analysis/src/schemas/report_schema.py`、`daily_stock_analysis/src/services/report_renderer.py`（历史目录 src/reports 已不存在，勿再引用）
-  - `daily_stock_analysis/src/schemas/`：Schema / 数据结构
-  - `daily_stock_analysis/data_provider/`：多数据源适配与 fallback
-  - `daily_stock_analysis/api/`：FastAPI API
-  - `daily_stock_analysis/bot/`：机器人接入
-  - `daily_stock_analysis/scripts/`：本地脚本
-  - `.github/scripts/`：GitHub 自动化脚本
-  - `daily_stock_analysis/tests/`：pytest 测试
-  - `daily_stock_analysis/docs/`：文档与说明
+- 项目定位：面向个人 A/港/美股智能分析与 1–2 万元华泰不免五约束下的双引擎量化验证与半自动交易工作台。
+- 顶层架构（根仓库内两大独立子项目 + 共享策略/账户真源）：
+  - `strategies.yaml` / `mandate.yaml`：策略生命周期状态机（`registered → shadow → active / rejected / dormant`）与账户约束真源。
+  - `daily_stock_analysis/`（DSA 产品与运行端）：
+    - `main.py` / `server.py`：主任务与 FastAPI 服务入口（Windows 守护脚本 `scripts/keepalive_server.ps1`）
+    - `src/core/`、`src/services/`、`src/repositories/`、`src/schemas/`：主流程、业务服务与数据层
+    - v6.0 策略验证与准入层：`src/services/v6_lab_service.py`（只读聚合 `/api/v1/assistant/v6-lab` 与飞书 `/v6验证`）、`src/services/strategy_intake.py`（`strategy_intake_verdict_v1` 幂等准入）、`scripts/run_v6_daily_1430.py` + `scripts/v6_paper_tracker.py` + `scripts/render_v6_action_card.py` + `scripts/run_v6_1430.ps1`（计划任务 `DSA_V6_CrossAsset_1430` 每日 14:25 静默前向纸面验证）
+    - 报告生成：`src/report_language.py`、`src/schemas/report_schema.py`、`src/services/report_renderer.py`（历史目录 `src/reports` 已不存在，勿再引用）
+    - `data_provider/`、`api/`、`bot/`、`scripts/`（含 `compare_deck_runner.py` 6 活槽与 `compare_deck_audit.py`）、`tests/`、`docs/`
+    - `apps/dsa-web/`（React/Vite Web 前端，含 `/assistant/compare` v6.0 策略验证实验室）与 `apps/dsa-desktop/`（Electron 桌面端）
+  - `quant_research/`（独立量化研究与审计子项目）：
+    - `quant_research/backtest/cross_asset_etf.py`：B1 跨资产 9 池 `Score/Vol` 动量引擎 + 实时 IOPV 门控 + `QDII_SUBSTITUTE_CHAINS` 自动替补链
+    - `quant_research/backtest/high_dividend_momentum.py`：C3 主板真高股息（`OCF>=NI & 分红<=NI` + 流动性 + 9M 动量 + `max_per_industry=1` + 09:30 零前视开盘闸 + 差别化红利税）PIT 引擎
+    - `quant_research/core/experiments.py` & `core/holdout.py`：实验注册表（`status="operational"` 解耦运营心跳，真实试验数 `N` 用于 DSR 校正）与 Holdout 闸
+    - `scripts/`：快照构建（`build_cross_asset_snapshot.py`、`build_dividend_pit_snapshot.py`）、实盘信号导出（`run_cross_asset_v6.py`、`export_satellite_b_signal.py --live`）、统计与对抗审计（`compare_all_directions.py`、`run_v6_walk_forward_audit.py`、`run_v6_stress_audit.py`、`build_v6_intake_verdicts.py`）
+    - `tests/`：离线量化单测集（`py -m pytest -q -m "not network"`）
 
 ## 4. 常用命令
 
-### 运行应用
+> Windows 本机默认使用 `py` 启动器；Linux / CI 使用 `python`。
+
+### 运行应用与 v6.0 验证链路
 
 ```bash
 # 在 daily_stock_analysis/ 子目录下执行
-python main.py
-python main.py --debug
-python main.py --dry-run
-python main.py --stocks 600519,hk00700,AAPL
-python main.py --market-review
-python main.py --schedule
 python main.py --serve
-python main.py --serve-only
-uvicorn server:app --reload --host 0.0.0.0 --port 8000
+python scripts/run_v6_daily_1430.py --paper-ledger --skip-fetch --force
+python scripts/v6_paper_tracker.py --report-only
+python scripts/compare_deck_audit.py
+
+# 在 quant_research/ 子目录下执行
+python scripts/export_satellite_b_signal.py --live
+python scripts/compare_all_directions.py
+python scripts/run_v6_walk_forward_audit.py
+python scripts/run_v6_stress_audit.py
+python scripts/build_v6_intake_verdicts.py
 ```
 
-### 后端验证
+### 后端、量化与治理验证
 
 ```bash
 # 在 daily_stock_analysis/ 子目录下执行
-pip install -r requirements.txt
-pip install flake8 pytest
 ./scripts/ci_gate.sh
+python scripts/check_ps1_encoding.py
+python scripts/check_ai_assets.py
+python scripts/check_docs.py --check
+python scripts/check_docs.py --strict-headers
+python scripts/check_docs.py --strict-config-keys
+python scripts/check_docs.py --changelog-coverage
+python -m flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
 python -m pytest -m "not network"
-python -m py_compile <changed_python_files>
+
+# 在 quant_research/ 子目录下执行
+python -m pytest -q -m "not network"
 ```
 
 ### Web / Desktop
 
 ```bash
-# 在 daily_stock_analysis/ 子目录下执行
-cd apps/dsa-web
+# 在 daily_stock_analysis/apps/dsa-web/ 下执行
 npm ci
 npm run lint
+npm test -- --run
 npm run build
 
-cd ../dsa-desktop
+# 在 daily_stock_analysis/apps/dsa-desktop/ 下执行
 npm install
 npm run build
 ```
@@ -136,11 +152,11 @@ gh run view <run_id> --log-failed
 
 1. 先判断任务类型：`fix / feat / refactor / docs / chore / test / review`
 2. 先读现有实现、配置、测试、脚本、工作流和文档，再动手修改。
-3. 识别改动边界：后端 / API / Web / Desktop / Workflow / Docs / AI 协作资产。
-4. 先判断是否命中高风险区域：配置语义、API / Schema、数据源 fallback、报告结构、认证、调度、发布流程、桌面端启动链路。
+3. 识别改动边界：后端 / API / Web / Desktop / `quant_research` / Workflow / Docs / AI 协作资产。
+4. 先判断是否命中高风险区域：配置语义、API / Schema / `apiClient` 拦截器、数据源复权与 fallback、零前视回测撮合、策略准入状态机、认证、调度、发布流程、桌面端启动链路。
 5. 只做和当前任务直接相关的最小改动，不顺手夹带无关重构。
-6. 如果发现文档、脚本、工作流描述不一致，优先信任实际代码与工作流，再决定是否顺手修正文档。
-7. 改完后按下面的验证矩阵执行检查。
+6. 如果发现文档、脚本、工作流描述不一致，优先信任实际代码与工作流，再顺手修正对应文档。
+7. 改完后按下面的验证矩阵执行检查；涉及 Web 页面渲染改动时优先做真实浏览器端到端检查。
 8. 最终交付默认要说明：
    - 改了什么
    - 为什么这么改
@@ -158,7 +174,7 @@ gh run view <run_id> --log-failed
 | 检查项 | 来源 | 说明 | 是否阻断 |
 | --- | --- | --- | --- |
 | `ai-governance` | `.github/workflows/ci.yml` | 校验 `AGENTS.md` / `CLAUDE.md` / `.github` 指令 / `.claude/skills` 关系；执行 `check_docs.py --check`、`--strict-headers` 与 `--strict-config-keys` | 是 |
-| `backend-gate` | `.github/workflows/ci.yml` | 执行 `./scripts/ci_gate.sh`（分 3 shard），并聚合 `quant-tests` 与 `security-scan` | 是 |
+| `backend-gate` | `.github/workflows/ci.yml` | 执行 `./scripts/ci_gate.sh`（含 `py_compile`、`check_ps1_encoding.py`、`check_docs.py --changelog-coverage`、`flake8` 与 3-shard pytest），并聚合 `quant-tests` 与 `security-scan` | 是 |
 | `security-scan` | `.github/workflows/ci.yml` | Bandit 高危静态安全扫描（后端改动触发） | 是（经 `backend-gate`） |
 | `quant-tests` | `.github/workflows/ci.yml` | `quant_research/` 改动时执行 `python -m pytest -q -m "not network"`；结果由 `backend-gate` 聚合阻断 | 是（经 `backend-gate`） |
 | `docker-build` | `.github/workflows/ci.yml` | Docker 构建与关键模块导入 smoke | 是 |
@@ -172,50 +188,51 @@ gh run view <run_id> --log-failed
 ### 按改动面执行
 
 - Python 后端改动：
-  - 适用范围：`daily_stock_analysis/main.py`、`daily_stock_analysis/src/`、`daily_stock_analysis/data_provider/`、`daily_stock_analysis/api/`、`daily_stock_analysis/bot/`、`daily_stock_analysis/tests/`
-  - 优先执行：在 `daily_stock_analysis/` 下执行 `./scripts/ci_gate.sh`
+  - 适用范围：`daily_stock_analysis/main.py`、`daily_stock_analysis/src/`、`daily_stock_analysis/data_provider/`、`daily_stock_analysis/api/`、`daily_stock_analysis/bot/`、`daily_stock_analysis/scripts/`、`daily_stock_analysis/tests/`
+  - 优先执行：在 `daily_stock_analysis/` 下执行 `./scripts/ci_gate.sh`（Windows 下至少覆盖 `check_ps1_encoding.py`、`check_docs.py --changelog-coverage`、`flake8` 与关联 `pytest`）
   - 最低要求：`python -m py_compile <changed_python_files>`
-  - 若影响 API、任务编排、报告生成、通知发送、数据源 fallback、认证、调度，交付说明中要写明是否覆盖了对应路径。
+  - 若影响 API、任务编排、报告生成、通知发送、数据源 fallback、认证、调度、策略准入，交付说明中要写明是否覆盖了对应路径。
 
 - Web 前端改动：
   - 适用范围：`daily_stock_analysis/apps/dsa-web/`
-  - 默认执行：`cd daily_stock_analysis/apps/dsa-web && npm ci && npm run lint && npm run build`
-  - 若涉及 API 联调、路由、状态管理、Markdown/图表渲染或认证状态，交付说明中要明确说明联动面和未覆盖风险。
+  - 默认执行：`cd daily_stock_analysis/apps/dsa-web && npm run lint && npm test -- --run && npm run build`
+  - 若涉及 API 联调、嵌套路由、`apiClient` 字段转换、状态管理、Markdown/图表渲染或认证状态，交付说明中要明确说明联动面和未覆盖风险，必要时附浏览器实测验收结果。
 
-- quant_research 改动：
-  - 适用范围：`quant_research/**`（独立子项目，与 dsa 主项目并行；`quant_research/vendor/**` 不入库，干净克隆下 N 槽条件式跳过，见 `daily_stock_analysis/docs/strategy-compare-deck.md` §13）
-  - 默认执行：在 `quant_research/` 下执行 `python -m pytest -q -m "not network"`
-  - 若触及研究入口（`run_backtest` / `run_cb_backtest` / `run_grid` / `run_walk_forward` / `run_overfit_audit` 等），须确认 holdout 闸（`quant_research/core/holdout.py`）仍在生效；quant 冻结纪律见 `quant_research/HANDOFF.md` §0.1/§0.7。
+- `quant_research` 改动：
+  - 适用范围：`quant_research/**`（独立子项目，与 dsa 主项目并行；`quant_research/vendor/**` 不入库）
+  - 默认执行：在 `quant_research/` 下执行 `python -m pytest -q -m "not network"`，并对改动文件运行 `flake8`
+  - 若触及研究入口（`run_backtest` / `run_cb_backtest` / `run_grid` / `run_walk_forward` / `run_overfit_audit` 等），须确认 Holdout 闸（`quant_research/core/holdout.py`）仍在生效；若改动双引擎策略、快照或审计脚本，须确认零前视、官复权、真实费率与 `docs/agents/domain.md` 契约一致。
 
 - 桌面端改动：
   - 适用范围：`daily_stock_analysis/apps/dsa-desktop/`、`daily_stock_analysis/scripts/run-desktop.ps1`、`daily_stock_analysis/scripts/build-desktop*.ps1`、`daily_stock_analysis/scripts/build-*.sh`、`daily_stock_analysis/docs/desktop-package.md`
-  - 默认执行：先构建 Web，再构建桌面端
+  - 默认执行：先构建 Web，再构建桌面端，并执行 `python daily_stock_analysis/scripts/check_ps1_encoding.py`
   - 如受平台限制未能完整验证，需要明确说明是否验证了 Web 构建产物、Electron 构建以及 Release 工作流影响。
 
 - API / Schema / 认证联动改动：
   - 适用范围：`daily_stock_analysis/api/**`、`daily_stock_analysis/src/schemas/**`、`daily_stock_analysis/src/services/**`、`daily_stock_analysis/apps/dsa-web/**`、`daily_stock_analysis/apps/dsa-desktop/**`
   - 至少覆盖对应后端验证 + 受影响客户端构建验证。
-  - 若涉及登录、Cookie、会话、轮询状态、字段增删或枚举变化，必须明确写出兼容性影响。
+  - 若涉及登录、Cookie、会话、轮询状态、字段增删、大小写转换或枚举变化，必须明确写出兼容性影响。
 
 - 文档与治理文件改动：
-  - 适用范围：`README.md`、`daily_stock_analysis/docs/**`、`AGENTS.md`、`.github/copilot-instructions.md`、`.github/instructions/**`、`.claude/skills/**`
-  - 不强制代码测试。
+  - 适用范围：`README.md`、`daily_stock_analysis/docs/**`、`quant_research/HANDOFF.md`、`strategies.yaml`、`AGENTS.md`、`.github/copilot-instructions.md`、`.github/instructions/**`、`.claude/skills/**`、`docs/agents/**`
+  - 不强制代码测试（改动 `strategies.yaml` 时须跑 `test_strategy_engine.py` 与 `test_strategy_intake.py`）。
   - 需确认命令、配置项、文件名、工作流名称与实际仓库一致。
-  - 文档分类/状态/索引/双语规范以 `daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md` 为准；提交前执行 `python daily_stock_analysis/scripts/check_docs.py --check`。
-  - 头注三要素由 CI 的 `--strict-headers` 阻断；本地体检或专项清理仍可用 `python daily_stock_analysis/scripts/check_docs.py --headers`（只报告，不阻断）。
+  - 文档规范以 `daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md` 为准；提交前执行：
+    - `python daily_stock_analysis/scripts/check_docs.py --check`
+    - `python daily_stock_analysis/scripts/check_docs.py --strict-headers`
+    - `python daily_stock_analysis/scripts/check_docs.py --strict-config-keys`
+    - `python daily_stock_analysis/scripts/check_ai_assets.py`（改动 AI 协作治理资产时必跑）
   - 正文反引号路径引用可加跑 `python daily_stock_analysis/scripts/check_docs.py --refs`（只报告未解析项，不进 CI 阻断链）。
-  - 配置键漂移由 CI 的 `--strict-config-keys` 阻断（比对 `.env.example`、配置类文档与后端代码）；本地排查可先用 `python daily_stock_analysis/scripts/check_docs.py --config-keys` 只看报告，不加 `--strict` 不会阻断。
-  - 改动 AI 协作治理资产时，执行 `python daily_stock_analysis/scripts/check_ai_assets.py`。
 
 - 工作流 / 脚本 / Docker 改动：
   - 适用范围：`.github/**`、`daily_stock_analysis/scripts/**`、`daily_stock_analysis/docker/**`
-  - 运行最接近改动面的本地验证。
-  - 交付时说明影响了哪条流水线、发布路径或部署路径。
+  - 运行最接近改动面的本地验证（含 `check_ps1_encoding.py`）。
+  - 交付时说明影响了哪条流水线、计划任务、发布路径或部署路径。
   - 若未执行 Docker / GitHub Actions 相关验证，明确说明原因与潜在风险。
 
 - 网络或三方依赖相关改动：
   - 先跑离线或确定性检查。
-  - 优先确认 timeout、retry、fallback、异常文案、降级路径是否仍然成立。
+  - 优先确认 timeout、retry、fallback、异常文案、原子落盘与降级路径是否仍然成立。
   - 若未执行在线验证，必须明确写出原因。
 
 ## 7. 稳定性护栏
@@ -225,11 +242,11 @@ gh run view <run_id> --log-failed
   - 新配置优先做到“不配置也可运行，配置后增强能力”，避免叠加开关和互斥模式。
 
 - 数据源与 fallback：
-  - 修改 `daily_stock_analysis/data_provider/` 时，要关注数据源优先级、失败降级、字段标准化、缓存与超时策略。
-  - 单一数据源失败不应拖垮整个分析流程，除非需求明确要求 fail-fast。
+  - 修改 `daily_stock_analysis/data_provider/` 或 `quant_research/scripts/build_*_snapshot.py` 时，要关注数据源优先级、复权一致性、原子写入、失败降级、缓存与超时策略。
+  - 单一数据源失败不应拖垮整个分析流程，也不得静默用未复权脏数据覆盖已验证的复权缓存。
 
 - API / Web / Desktop 兼容：
-  - 改 API / Schema / 认证 / 报告载荷时，要同时检查后端、Web、Desktop 的兼容性。
+  - 改 API / Schema / 认证 / 报告载荷 / 静态资源托管时，要同时检查后端、Web、Desktop 的兼容性。
   - 默认优先追加字段、保留旧字段或提供兼容层，避免无提示破坏现有客户端。
 
 - 报告 / Prompt / 通知：
