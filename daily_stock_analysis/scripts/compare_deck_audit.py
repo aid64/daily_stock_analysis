@@ -1264,6 +1264,16 @@ def main() -> int:
         check("runner 日历兜底", "WARN", "%s；今日兜底状态无法确认" % _rfb_note)
     else:
         check("runner 日历兜底", "PASS", "%s；今日未观察到兜底" % _rfb_note)
+    # v6.0 四赛道前向纸面验证台账新鲜度检查（非阻断观测项）
+    _v6_p = PROJECT_DIR / "output" / "v6_paper_ledger.json"
+    if _v6_p.exists():
+        try:
+            _v6_d = json.loads(_v6_p.read_text(encoding="utf-8"))
+            _v6_marks = _v6_d.get("marks") or []
+            _v6_last = _v6_marks[-1].get("date") if _v6_marks else "空"
+            check("v6 前向台账", "PASS", f"latest={_v6_last} 共 {len(_v6_marks)} 交易日")
+        except Exception as _v6_exc:  # noqa: BLE001
+            check("v6 前向台账", "WARN", f"解析失败: {_v6_exc!r}")
     _emit()
     n_fail = sum(1 for r in results if r["status"] == "FAIL")
     return 1 if n_fail else 0

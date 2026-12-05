@@ -6,8 +6,8 @@ param(
     [ValidateSet("active","full")][string]$Scope = "active"
 )
 $ErrorActionPreference = "Stop"
-$ProjectRoot = "D:\daily_stock_analysis\daily_stock_analysis"
-$QuantRoot   = "D:\daily_stock_analysis\quant_research"
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$QuantRoot   = Join-Path (Split-Path -Parent $ProjectRoot) "quant_research"
 $LogFile     = Join-Path $ProjectRoot "logs\pit_refresh.log"
 $TailPy      = Join-Path $QuantRoot "scripts\update_pit_tail.py"
 $AssemblePy  = Join-Path $QuantRoot "scripts\build_pit_snapshot.py"

@@ -3,7 +3,7 @@
 # ASCII-only (PowerShell 5.1 reads BOM-less UTF-8 as ANSI on zh-CN).
 # ============================================================
 $ErrorActionPreference = "Stop"
-$ProjectRoot = "D:\daily_stock_analysis\daily_stock_analysis"
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
 $LogFile     = Join-Path $ProjectRoot "logs\deck_precompute.log"
 $ScriptPy    = Join-Path $ProjectRoot "scripts\precompute_deck_signals.py"
 

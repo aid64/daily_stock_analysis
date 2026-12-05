@@ -5,7 +5,7 @@
 # logical second copy, NOT offsite and NOT disk-failure redundancy.
 # ============================================================
 $ErrorActionPreference = "Stop"
-$ProjectRoot = "D:\daily_stock_analysis\daily_stock_analysis"
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
 $LogFile     = Join-Path $ProjectRoot "logs\backup_offsite_task.log"
 $ScriptPy    = Join-Path $ProjectRoot "scripts\backup_offsite.py"
 $QuantPy     = Join-Path $ProjectRoot "scripts\backup_quant_snapshot.py"

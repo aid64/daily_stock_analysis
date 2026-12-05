@@ -17,6 +17,7 @@ import json
 import logging
 import sys
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -74,7 +75,6 @@ def main() -> int:
         if len(valid) < 10:
             continue
         valid["dl"] = valid["price"] + valid["premium_rate"].fillna(0)
-        row = pd.Series(1, index=valid["symbol"].values, name=str(ts)[:10])
         dl_matrix.append(valid.set_index("symbol")["dl"].rename(str(ts)[:10]))
         price_matrix.append(valid.set_index("symbol")["price"].rename(str(ts)[:10]))
         premium_matrix.append(valid.set_index("symbol")["premium_rate"].rename(str(ts)[:10]))
@@ -84,7 +84,9 @@ def main() -> int:
     dl_df = pd.concat(dl_matrix, axis=1).T
     dl_df.index = pd.to_datetime(dl_df.index)  # 需 DatetimeIndex 供 ic_series
     price_df = pd.concat(price_matrix, axis=1).T
+    price_df.index = pd.to_datetime(price_df.index)
     premium_df = pd.concat(premium_matrix, axis=1).T
+    premium_df.index = pd.to_datetime(premium_df.index)
     dl_std_df = pd.DataFrame(dl_std)
 
     fwd = panel.forward_returns(periods=20, universe=list(dl_df.columns))

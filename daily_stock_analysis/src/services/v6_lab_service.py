@@ -71,6 +71,37 @@ def load_v6_lab_snapshot(
                 "total_fees": round(float(sl.get("total_fees") or 0.0), 2),
                 "positions": sl.get("positions") or {},
             })
+        # 动态合成 D_50_50_双引擎 前向虚拟曲线（由 B1 与 C 逐日收益等权复合，零额外交易）
+        if marks and "B1_跨资产ETF_VolAdj" in (ledger.get("sleeves") or {}) and "C_主板真高股息9M_Top2" in (ledger.get("sleeves") or {}):
+            d_nav = cap
+            d_peak = cap
+            prev_b1 = cap
+            prev_c = cap
+            for m in marks:
+                m_nav = m.get("nav") or {}
+                cur_b1 = float(m_nav.get("B1_跨资产ETF_VolAdj", prev_b1))
+                cur_c = float(m_nav.get("C_主板真高股息9M_Top2", prev_c))
+                r_b1 = (cur_b1 / prev_b1 - 1.0) if prev_b1 > 0 else 0.0
+                r_c = (cur_c / prev_c - 1.0) if prev_c > 0 else 0.0
+                d_nav *= 1.0 + 0.5 * r_b1 + 0.5 * r_c
+                if d_nav > d_peak:
+                    d_peak = d_nav
+                prev_b1, prev_c = cur_b1, cur_c
+            d_ret = (d_nav / cap - 1.0) * 100.0 if cap > 0 else 0.0
+            d_dd = (d_nav / d_peak - 1.0) * 100.0 if d_peak > 0 else 0.0
+            sleeves_out.insert(
+                2,
+                {
+                    "name": "D_50_50_双引擎(合成)",
+                    "nav": round(d_nav, 2),
+                    "return_pct": round(d_ret, 2),
+                    "excess_vs_div_pct": round(d_ret - bench_ret, 2),
+                    "drawdown_pct": round(d_dd, 2),
+                    "trades": 0,
+                    "total_fees": 0.0,
+                    "positions": {"50%B1+50%C": {"shares": 0}},
+                },
+            )
         paper_summary = {
             "start_date": ledger.get("start_date"),
             "latest_date": latest.get("date"),

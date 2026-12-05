@@ -9,7 +9,7 @@ param(
     [Parameter(Mandatory=$true)][ValidateSet("intraday","close","open")][string]$Mode
 )
 $ErrorActionPreference = "Stop"
-$ProjectRoot = "D:\daily_stock_analysis\daily_stock_analysis"
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
 $LogFile     = Join-Path $ProjectRoot "logs\compare_deck_task.log"
 $RunnerPy    = Join-Path $ProjectRoot "scripts\compare_deck_runner.py"
 

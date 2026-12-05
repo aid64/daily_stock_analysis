@@ -52,12 +52,25 @@ class TestV6LabServiceBotAndApi:
                     "cash": 200.0, "equity_peak": 13000.0, "total_fees": 5.0,
                     "trades": [{}], "positions": {"159985.SZ": {"shares": 5800}},
                 },
+                "C_主板真高股息9M_Top2": {
+                    "cash": 300.0, "equity_peak": 13000.0, "total_fees": 10.0,
+                    "trades": [{}, {}], "positions": {"601838.SH": {"shares": 300}},
+                },
                 "BENCH_红利低波512890": {
                     "cash": 40.0, "equity_peak": 13000.0, "total_fees": 5.0,
                     "trades": [{}], "positions": {"512890.SH": {"shares": 10400}},
                 },
             },
-            "marks": [{"date": "2026-12-04", "nav": {"B1_跨资产ETF_VolAdj": 12982.0, "BENCH_红利低波512890": 12982.0}}],
+            "marks": [
+                {
+                    "date": "2026-12-04",
+                    "nav": {
+                        "B1_跨资产ETF_VolAdj": 14300.0,
+                        "C_主板真高股息9M_Top2": 13000.0,
+                        "BENCH_红利低波512890": 13000.0,
+                    },
+                }
+            ],
         }), encoding="utf-8")
         b1_p.write_text(json.dumps({
             "data_as_of": "2026-12-04", "selected": ["159985.SZ"],
@@ -81,8 +94,13 @@ class TestV6LabServiceBotAndApi:
             direction_cmp_path=cmp_p,
         )
         assert snap["paper_tracking"]["trading_days"] == 1
+        # B1 +10%、C +0% → 50/50 合成双引擎应精确等于 +5.00%（¥13,650.00）
+        d_row = next(s for s in snap["paper_tracking"]["sleeves"] if s["name"] == "D_50_50_双引擎(合成)")
+        assert d_row["nav"] == 13650.0
+        assert d_row["return_pct"] == 5.0
         text = render_v6_lab_text(snap)
         assert "B1_跨资产ETF_VolAdj" in text
+        assert "D_50_50_双引擎(合成)" in text
         assert "成都银行" in text
         assert "159985.SZ" in text
         assert "26.2%" in text
@@ -104,4 +122,17 @@ class TestV6LabServiceBotAndApi:
         assert "v6.0 策略验证实验室" in resp.text
         api_out = asyncio.run(get_v6_lab())
         assert isinstance(api_out, dict)
-        assert {"paper_tracking", "b1_signal", "c_signal", "direction_comparison"} <= set(api_out.keys())
+        assert {"paper_tracking", "b1_signal", "c_signal", "direction_comparison", "walk_forward_audit"} <= set(api_out.keys())
+
+    def test_v6_lab_fastapi_route_http_200(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from api.v1.endpoints.assistant import router as assistant_router
+
+        app = FastAPI()
+        app.include_router(assistant_router, prefix="/api/v1/assistant")
+        client = TestClient(app)
+        resp = client.get("/api/v1/assistant/v6-lab")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert {"paper_tracking", "b1_signal", "c_signal", "direction_comparison", "walk_forward_audit"} <= set(body.keys())

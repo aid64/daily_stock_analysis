@@ -113,3 +113,29 @@ def test_backtest_enforces_100_lot_huatai_fee_and_cash_months():
     assert all(t["shares"] % 100 == 0 for t in res.trade_log)
     assert all(t["comm"] >= 5.0 for t in res.trade_log)
     assert res.total_stamp_duty > 0.0
+
+
+def test_walk_forward_bootstrap_and_regime_helpers():
+    import importlib.util
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "run_v6_walk_forward_audit.py"
+    spec = importlib.util.spec_from_file_location("wf_audit_test", script)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    idx = pd.date_range("2022-01-31", periods=36, freq="ME")
+    strat = pd.Series([0.025, 0.015, 0.03] * 12, index=idx)
+    bench = pd.Series([0.005, 0.004, 0.006] * 12, index=idx)
+    hs300 = pd.Series([-0.04, 0.005, 0.04] * 12, index=idx)
+
+    boot = mod.block_bootstrap_ci(strat, bench, n_boot=300, block_len=3, seed=7)
+    assert boot["prob_positive_cagr"] == 1.0
+    assert boot["prob_beat_512890"] == 1.0
+    assert boot["cagr_ci95_pct"][0] > 0.0
+
+    reg = mod.regime_breakdown(strat, hs300)
+    assert reg["bear_months(HS300<-2%)"]["months"] == 12
+    assert reg["flat_months(-2%~+2%)"]["months"] == 12
+    assert reg["bull_months(HS300>+2%)"]["months"] == 12
