@@ -40,6 +40,8 @@ class HighDivConfig:
     rank_mode: str = "dv_plus_mom"     # "dv_only" | "dv_plus_mom" | "mom_in_top_dv"
     cash_months: Tuple[int, ...] = ()  # 财报月空仓月份，例如 (1, 4) 或 (1, 4, 7, 10)
     rebalance_buffer_rank: int = 2     # 持仓缓冲：已持有且仍在候选前 top_k + buffer 名内则不换出
+    max_per_industry: Optional[int] = 1  # 单行业最多持仓只数（防双煤/双银行单一行业黑天鹅；None 表示不限）
+    exclude_symbols: Tuple[str, ...] = ()  # 剔除列表（用于 Leave-Top-K-Out 证伪压测，默认空）
     commission_rate: float = 0.0000845
     min_commission: float = 5.0
     slippage_bps: float = 10.0         # 单边滑点 bps（10 = 双边 0.2%，15 = 双边 0.3%）
@@ -206,9 +208,12 @@ def select_candidates_pit(
     if df.empty:
         return []
 
+    excl_set = set(cfg.exclude_symbols) if cfg.exclude_symbols else set()
     rows: List[Dict[str, Any]] = []
     for r in df.itertuples(index=False):
         code = str(r.ts_code)
+        if excl_set and code in excl_set:
+            continue
         if _is_st_on_date(code, signal_date, st_lookup, name_map.get(code, "")):
             continue
         if cfg.min_daily_amount_wan > 0 and daily_amount_qian is not None:
@@ -283,6 +288,11 @@ def run_high_dividend_backtest(
     stock_basic: pd.DataFrame = snapshot["stock_basic"]
 
     name_map = dict(zip(stock_basic["ts_code"].astype(str), stock_basic["name"].astype(str)))
+    ind_map = (
+        dict(zip(stock_basic["ts_code"].astype(str), stock_basic["industry"].fillna("未知").astype(str)))
+        if "industry" in stock_basic.columns
+        else {}
+    )
     st_lookup = _build_st_lookup(snapshot.get("namechange", pd.DataFrame()))
     pit_fin = _prepare_pit_financials(snapshot["income_annual"], snapshot["cashflow_annual"])
 
@@ -376,14 +386,27 @@ def run_high_dividend_backtest(
             )
             ranked_codes = [c["ts_code"] for c in cands]
             keep_cutoff = set(ranked_codes[: cfg.top_k + cfg.rebalance_buffer_rank])
-            # 缓冲带：现持仓仍在缓冲名次内则优先保留，减少不免五换手磨损
-            kept = [s for s in holds if s in keep_cutoff][: cfg.top_k]
-            targets = list(kept)
+            # 缓冲带 + 单行业上限（优先保留在缓冲带内且不超行业配额的既有持仓）
+            targets = []
+            ind_cnt: Dict[str, int] = {}
+            for s in list(holds.keys()):
+                if s in keep_cutoff and len(targets) < cfg.top_k:
+                    ind = ind_map.get(s)
+                    if cfg.max_per_industry is None or not ind or ind_cnt.get(ind, 0) < cfg.max_per_industry:
+                        targets.append(s)
+                        if ind:
+                            ind_cnt[ind] = ind_cnt.get(ind, 0) + 1
             for code in ranked_codes:
                 if len(targets) >= cfg.top_k:
                     break
-                if code not in targets:
-                    targets.append(code)
+                if code in targets:
+                    continue
+                ind = ind_map.get(code)
+                if cfg.max_per_industry is not None and ind and ind_cnt.get(ind, 0) >= cfg.max_per_industry:
+                    continue
+                targets.append(code)
+                if ind:
+                    ind_cnt[ind] = ind_cnt.get(ind, 0) + 1
             if not targets:
                 months_in_cash += 1
 
@@ -409,8 +432,10 @@ def run_high_dividend_backtest(
             if sym not in open_book:
                 continue  # 停牌顺延
             opx, cur_adj, pct = open_book[sym]
-            if pct <= -9.8:
-                continue  # 一字跌停卖不出，顺延
+            prev_ac = sig_adj_close.get(sd, {}).get(sym)
+            open_pct = ((opx * cur_adj) / prev_ac - 1.0) * 100.0 if (prev_ac and prev_ac > 0) else pct
+            if open_pct <= -9.8:
+                continue  # 开盘一字跌停卖不出，顺延（仅用 09:30 开盘价，杜绝 15:00 收盘前视）
             h = holds.pop(sym)
             adj_ratio = cur_adj / h["entry_adj"] if h["entry_adj"] > 0 else 1.0
             gross_div = h["shares"] * opx * max(adj_ratio - 1.0, 0.0)
@@ -441,9 +466,11 @@ def run_high_dividend_backtest(
                     slots_left -= 1
                     continue
                 opx, cur_adj, pct = open_book[sym]
-                if pct >= 9.8:
+                prev_ac = sig_adj_close.get(sd, {}).get(sym)
+                open_pct = ((opx * cur_adj) / prev_ac - 1.0) * 100.0 if (prev_ac and prev_ac > 0) else pct
+                if open_pct >= 9.8:
                     slots_left -= 1
-                    continue  # 涨停不追
+                    continue  # 开盘一字涨停买不到（仅用 09:30 开盘价，杜绝 15:00 收盘前视）
                 budget = cash / max(slots_left, 1)
                 fill_px = opx * (1.0 + slip)
                 est_comm = max(budget * cfg.commission_rate, cfg.min_commission)

@@ -139,3 +139,99 @@ def test_walk_forward_bootstrap_and_regime_helpers():
     assert reg["bear_months(HS300<-2%)"]["months"] == 12
     assert reg["flat_months(-2%~+2%)"]["months"] == 12
     assert reg["bull_months(HS300>+2%)"]["months"] == 12
+
+
+def test_max_per_industry_cap_prevents_same_sector_duplication():
+    mp = [{"ym": "202403", "signal_date": "20240229", "exec_date": "20240301"}]
+    db = pd.DataFrame({
+        "ts_code": ["600001.SH", "600002.SH", "600003.SH"],
+        "close": [10.0, 10.0, 10.0],
+        "dv_ttm": [8.0, 7.5, 6.0],  # 前两名同属银行，第三名属电力
+        "pe_ttm": [6.0, 6.0, 10.0],
+        "total_mv": [1_000_000.0, 1_000_000.0, 1_000_000.0],
+    })
+    daily_map = {
+        "20240229": pd.DataFrame({"ts_code": ["600001.SH", "600002.SH", "600003.SH"], "open": [10.0]*3, "close": [10.0]*3, "pct_chg": [0.0]*3, "amount": [100000.0]*3}),
+        "20240301": pd.DataFrame({"ts_code": ["600001.SH", "600002.SH", "600003.SH"], "open": [10.0]*3, "close": [10.0]*3, "pct_chg": [0.0]*3, "amount": [100000.0]*3}),
+    }
+    adj_map = {k: pd.DataFrame({"ts_code": ["600001.SH", "600002.SH", "600003.SH"], "adj_factor": [1.0]*3}) for k in daily_map}
+    snap = {
+        "last_trade_date": "20240301",
+        "month_pairs": mp,
+        "stock_basic": pd.DataFrame({
+            "ts_code": ["600001.SH", "600002.SH", "600003.SH"],
+            "name": ["银行A", "银行B", "电力C"],
+            "industry": ["银行", "银行", "电力"],
+        }),
+        "namechange": pd.DataFrame(columns=["ts_code", "name", "start_date", "end_date"]),
+        "daily_basic": {"20240229": db},
+        "daily": daily_map,
+        "adj_factor": adj_map,
+        "income_annual": pd.DataFrame({
+            "ts_code": ["600001.SH", "600002.SH", "600003.SH"],
+            "ann_date": ["20230401"]*3, "f_ann_date": ["20230401"]*3,
+            "end_date": ["20221231"]*3, "n_income_attr_p": [10e8]*3,
+        }),
+        "cashflow_annual": pd.DataFrame({
+            "ts_code": ["600001.SH", "600002.SH", "600003.SH"],
+            "ann_date": ["20230401"]*3, "f_ann_date": ["20230401"]*3,
+            "end_date": ["20221231"]*3, "n_cashflow_act": [12e8]*3,
+        }),
+    }
+    cfg = HighDivConfig(top_k=2, initial_capital=13000.0, momentum_months=0, max_per_industry=1)
+    res = run_high_dividend_backtest(snap, cfg, start_ym="202403")
+    bought = [t["symbol"] for t in res.trade_log if t["side"] == "BUY"]
+    # 必须跳过同属银行的第 2 名 600002.SH，选入不同行业的 600003.SH
+    assert bought == ["600001.SH", "600003.SH"]
+
+
+def test_zero_lookahead_open_limit_and_exclude_symbols():
+    mp = [{"ym": "202403", "signal_date": "20240229", "exec_date": "20240301"}]
+    db = pd.DataFrame({
+        "ts_code": ["600001.SH", "600002.SH", "600003.SH"],
+        "close": [10.0, 10.0, 10.0],
+        "dv_ttm": [8.0, 7.5, 6.0],
+        "pe_ttm": [6.0, 6.0, 10.0],
+        "total_mv": [1_000_000.0, 1_000_000.0, 1_000_000.0],
+    })
+    # 600001: 开盘平开(10.0)但尾盘涨停(pct_chg=10.0) -> 09:30 开盘应能买入（无收盘前视）
+    # 600002: 开盘一字涨停(open=11.0 vs prev_close=10.0) -> 09:30 买不到应跳过
+    daily_map = {
+        "20240229": pd.DataFrame({"ts_code": ["600001.SH", "600002.SH", "600003.SH"], "open": [10.0]*3, "close": [10.0]*3, "pct_chg": [0.0]*3, "amount": [100000.0]*3}),
+        "20240301": pd.DataFrame({"ts_code": ["600001.SH", "600002.SH", "600003.SH"], "open": [10.0, 11.0, 10.0], "close": [11.0, 11.0, 10.0], "pct_chg": [10.0, 10.0, 0.0], "amount": [100000.0]*3}),
+    }
+    adj_map = {k: pd.DataFrame({"ts_code": ["600001.SH", "600002.SH", "600003.SH"], "adj_factor": [1.0]*3}) for k in daily_map}
+    snap = {
+        "last_trade_date": "20240301",
+        "month_pairs": mp,
+        "stock_basic": pd.DataFrame({
+            "ts_code": ["600001.SH", "600002.SH", "600003.SH"],
+            "name": ["股A", "股B", "股C"],
+            "industry": ["银行", "电力", "水运"],
+        }),
+        "namechange": pd.DataFrame(columns=["ts_code", "name", "start_date", "end_date"]),
+        "daily_basic": {"20240229": db},
+        "daily": daily_map,
+        "adj_factor": adj_map,
+        "income_annual": pd.DataFrame({
+            "ts_code": ["600001.SH", "600002.SH", "600003.SH"],
+            "ann_date": ["20230401"]*3, "f_ann_date": ["20230401"]*3,
+            "end_date": ["20221231"]*3, "n_income_attr_p": [10e8]*3,
+        }),
+        "cashflow_annual": pd.DataFrame({
+            "ts_code": ["600001.SH", "600002.SH", "600003.SH"],
+            "ann_date": ["20230401"]*3, "f_ann_date": ["20230401"]*3,
+            "end_date": ["20221231"]*3, "n_cashflow_act": [12e8]*3,
+        }),
+    }
+    res1 = run_high_dividend_backtest(snap, HighDivConfig(top_k=2, initial_capital=13000.0, momentum_months=0), start_ym="202403")
+    bought1 = [t["symbol"] for t in res1.trade_log if t["side"] == "BUY"]
+    assert bought1 == ["600001.SH"]
+
+    res2 = run_high_dividend_backtest(
+        snap,
+        HighDivConfig(top_k=2, initial_capital=13000.0, momentum_months=0, exclude_symbols=("600001.SH",)),
+        start_ym="202403",
+    )
+    bought2 = [t["symbol"] for t in res2.trade_log if t["side"] == "BUY"]
+    assert bought2 == ["600003.SH"]

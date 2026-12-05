@@ -70,9 +70,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     trade_dates = sorted(cal["cal_date"].astype(str).tolist())
 
-    sb_l = _call_with_retry(pro.stock_basic, list_status="L", fields="ts_code,name,list_date,delist_date,market")
-    sb_d = _call_with_retry(pro.stock_basic, list_status="D", fields="ts_code,name,list_date,delist_date,market")
-    sb_p = _call_with_retry(pro.stock_basic, list_status="P", fields="ts_code,name,list_date,delist_date,market")
+    sb_l = _call_with_retry(pro.stock_basic, list_status="L", fields="ts_code,name,industry,list_date,delist_date,market")
+    sb_d = _call_with_retry(pro.stock_basic, list_status="D", fields="ts_code,name,industry,list_date,delist_date,market")
+    sb_p = _call_with_retry(pro.stock_basic, list_status="P", fields="ts_code,name,industry,list_date,delist_date,market")
     stock_basic = pd.concat([sb_l, sb_d, sb_p], ignore_index=True).drop_duplicates("ts_code")
 
     # 按自然月分组：每月最后一个交易日 = signal_date，次月第一个交易日 = exec_date

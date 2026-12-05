@@ -87,7 +87,7 @@ def generate_satellite_b_signal_live(
     af_sig = pro.adj_factor(trade_date=sig_d, fields="ts_code,adj_factor")
     dl_prev = pro.daily(trade_date=prev_sig_d, fields="ts_code,close")
     af_prev = pro.adj_factor(trade_date=prev_sig_d, fields="ts_code,adj_factor")
-    sb = pro.stock_basic(list_status="L", fields="ts_code,name,list_date")
+    sb = pro.stock_basic(list_status="L", fields="ts_code,name,industry,list_date")
     nc = pro.namechange(fields="ts_code,name,start_date,end_date")
 
     yr = int(sig_d[:4])
@@ -155,6 +155,11 @@ def generate_satellite_b_signal(
     stock_basic = snapshot["stock_basic"]
 
     name_map = dict(zip(stock_basic["ts_code"].astype(str), stock_basic["name"].astype(str)))
+    ind_map = (
+        dict(zip(stock_basic["ts_code"].astype(str), stock_basic["industry"].fillna("未知").astype(str)))
+        if "industry" in stock_basic.columns
+        else {}
+    )
     st_lookup = _build_st_lookup(snapshot.get("namechange", pd.DataFrame()))
     pit_fin = _prepare_pit_financials(snapshot["income_annual"], snapshot["cashflow_annual"])
 
@@ -194,13 +199,26 @@ def generate_satellite_b_signal(
     holds_in = list(current_holds or [])
     ranked_codes = [c["ts_code"] for c in cands]
     keep_cutoff = set(ranked_codes[: cfg.top_k + cfg.rebalance_buffer_rank])
-    kept = [s for s in holds_in if s in keep_cutoff][: cfg.top_k]
-    targets = list(kept)
+    targets: List[str] = []
+    ind_cnt: Dict[str, int] = {}
+    for s in holds_in:
+        if s in keep_cutoff and len(targets) < cfg.top_k:
+            ind = ind_map.get(s)
+            if cfg.max_per_industry is None or not ind or ind_cnt.get(ind, 0) < cfg.max_per_industry:
+                targets.append(s)
+                if ind:
+                    ind_cnt[ind] = ind_cnt.get(ind, 0) + 1
     for code in ranked_codes:
         if len(targets) >= cfg.top_k:
             break
-        if code not in targets:
-            targets.append(code)
+        if code in targets:
+            continue
+        ind = ind_map.get(code)
+        if cfg.max_per_industry is not None and ind and ind_cnt.get(ind, 0) >= cfg.max_per_industry:
+            continue
+        targets.append(code)
+        if ind:
+            ind_cnt[ind] = ind_cnt.get(ind, 0) + 1
 
     top_rows = []
     for c in cands[:10]:
@@ -208,6 +226,7 @@ def generate_satellite_b_signal(
         top_rows.append({
             "symbol": sym,
             "name": name_map.get(sym, sym),
+            "industry": ind_map.get(sym, "未知"),
             "dv_ttm_pct": round(float(c["dv_ttm"]), 2),
             "pe_ttm": round(float(c["pe_ttm"]), 2),
             "close": round(float(c["close"]), 2),
