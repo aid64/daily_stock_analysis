@@ -504,3 +504,38 @@ def test_asset_traversal_attempts_are_rejected(
     assert response.status_code == 404
     assert response.text == "not found"
     assert "top secret" not in response.text
+
+
+def test_nested_spa_route_relative_assets_served_with_js_mime(tmp_path: Path) -> None:
+    """base: './' resolves ./assets/* to /assistant/assets/* on nested Web routes."""
+    from api import app as app_module
+
+    static_dir = tmp_path / "static"
+    assets_dir = static_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (assets_dir / "index-abc.js").write_text("console.log('ok');", encoding="utf-8")
+    (assets_dir / "index-abc.css").write_text("body {}", encoding="utf-8")
+    rel_html = (
+        '<!doctype html><html><head>'
+        '<script type="module" src="./assets/index-abc.js"></script>'
+        '<link rel="stylesheet" href="./assets/index-abc.css">'
+        '</head><body></body></html>'
+    )
+    _write_index(static_dir, rel_html)
+
+    # Startup consistency check must also understand Vite base: './' asset refs
+    assert app_module._check_frontend_assets_consistency(static_dir) == []
+
+    client = TestClient(app_module.create_app(static_dir=static_dir))
+    js_resp = client.get("/assistant/assets/index-abc.js")
+    css_resp = client.get("/assistant/assets/index-abc.css")
+    miss_resp = client.get("/assistant/assets/missing.js")
+    trav_resp = client.get("/assistant/assets/%2e%2e/%2e%2e/secret.txt")
+
+    assert js_resp.status_code == 200
+    assert js_resp.headers["content-type"].startswith("text/javascript")
+    assert css_resp.status_code == 200
+    assert css_resp.headers["content-type"].startswith("text/css")
+    assert miss_resp.status_code == 404
+    assert miss_resp.headers["content-type"].startswith("text/javascript")
+    assert trav_resp.status_code == 404

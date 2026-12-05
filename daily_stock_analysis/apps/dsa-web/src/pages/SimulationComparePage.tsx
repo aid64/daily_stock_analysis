@@ -18,6 +18,21 @@ function fmtSignedPct(v: number | undefined | null): string {
   return `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`;
 }
 
+const STRESS_LABELS: Record<string, string> = {
+  baseline_open_0_2pct: '基线 (开盘 0.2% 滑点)',
+  'baseline_open_0.2pct': '基线 (开盘 0.2% 滑点)',
+  exec_t1_close_delay: '延迟 T+1 收盘成交',
+  'slippage_3x_0.6pct': '3× 滑点 (往返 0.6%)',
+  no_nasdaq_513100: '剔除纳指 513100',
+  sub_513520_no_513100: '纳指受阻 → 日经 513520 替补',
+  no_gold_518880: '剔除黄金 518880',
+  no_nasdaq_and_gold: '同时剔除纳指+黄金',
+  baseline_9m_indcap1: '基线 (9M 单行业≤1)',
+  leave_top3_out: '永久封禁前 3 大盈利股',
+  leave_top5_out: '永久封禁前 5 大盈利股',
+  ablation_dv_only_no_mom: '关闭动量 (仅高股息)',
+};
+
 export default function SimulationComparePage() {
   const { t } = useUiLanguage();
   const [comparison, setComparison] = useState<SimulationComparison | null>(null);
@@ -85,7 +100,7 @@ export default function SimulationComparePage() {
             <Card className="overflow-x-auto p-4">
               <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
                 <h2 className="text-base font-semibold">
-                  v6.0 四赛道前向纸面验证（{paper.start_date ?? '-'} → {paper.latest_date ?? '-'} · {paper.trading_days} 交易日）
+                  v6.0 前向纸面验证（{paper.sleeves.length} 赛道 · {paper.start_date ?? '-'} → {paper.latest_date ?? '-'} · {paper.trading_days} 交易日）
                 </h2>
                 <span className="text-xs text-muted-foreground">
                   每赛道 ¥{paper.initial_capital.toLocaleString()} · 华泰不免五最低 ¥5 + 印花税 + 0.2% 滑点
@@ -146,19 +161,29 @@ export default function SimulationComparePage() {
                       .join('、')}
                   </p>
                 ) : null}
+                {b1Sig.qdii_substitutions && b1Sig.qdii_substitutions.length > 0 ? (
+                  <p className="mt-1 text-xs text-sky-600 dark:text-sky-400">
+                    已启用低溢价替补：
+                    {b1Sig.qdii_substitutions
+                      .map((s) => `${s.blocked_symbol} → ${s.substitute_name ?? s.substitute_symbol}(${s.substitute_symbol}${typeof s.substitute_premium_pct === 'number' ? ` ${s.substitute_premium_pct >= 0 ? '+' : ''}${s.substitute_premium_pct.toFixed(2)}%` : ''})`)
+                      .join('、')}
+                  </p>
+                ) : null}
               </Card>
             ) : null}
 
             {cSig ? (
               <Card className="p-4 text-sm">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="font-semibold">副引擎 C：主板真高股息 + 9M 动量</span>
+                  <span className="font-semibold">副引擎 C：主板真高股息 + 9M 动量（单行业≤1）</span>
                   <span className="text-xs text-muted-foreground">月度 {cSig.rebalance_ym ?? '-'}</span>
                 </div>
                 <div className="space-y-1">
                   {(cSig.selected_details ?? []).map((item) => (
                     <div key={item.symbol} className="flex items-center justify-between text-xs">
-                      <span className="font-medium">{item.name} ({item.symbol})</span>
+                      <span className="font-medium">
+                        {item.name} ({item.symbol}{item.industry ? ` · ${item.industry}` : ''})
+                      </span>
                       <span className="text-muted-foreground">
                         股息 {item.dv_ttm_pct}% · PE {item.pe_ttm} · 9M {fmtSignedPct(item.mom_pct)}
                       </span>
@@ -232,6 +257,61 @@ export default function SimulationComparePage() {
                   ))}
                 </tbody>
               </table>
+            </Card>
+          ) : null}
+
+          {v6Lab.stress_audit ? (
+            <Card className="overflow-x-auto p-4">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-base font-semibold">对抗式证伪与压力审计（打穿测试）</h2>
+                <span className="text-xs text-muted-foreground">3×滑点 · 延迟收盘 · 剔除纳指/黄金 · 永久封禁前 5 大盈利股</span>
+              </div>
+              <div className="grid gap-4 lg:grid-cols-2">
+                <div className="min-w-0 overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b text-left text-muted-foreground">
+                        <th className="py-1.5 pr-2">B1 跨资产压测场景</th>
+                        <th className="py-1.5 pr-2 text-right">CAGR</th>
+                        <th className="py-1.5 pr-2 text-right">MDD</th>
+                        <th className="py-1.5 text-right">Sharpe</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.entries(v6Lab.stress_audit.b1_stress_tests ?? {}).map(([k, r]) => (
+                        <tr key={k} className="border-b last:border-0">
+                          <td className="py-1.5 pr-2 font-medium">{STRESS_LABELS[k] ?? k}</td>
+                          <td className="py-1.5 pr-2 text-right">{fmtSignedPct(r.cagr_pct)}</td>
+                          <td className="py-1.5 pr-2 text-right">{r.mdd_pct.toFixed(1)}%</td>
+                          <td className="py-1.5 text-right">{r.sharpe.toFixed(2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="min-w-0 overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b text-left text-muted-foreground">
+                        <th className="py-1.5 pr-2">C3 真高股息压测场景</th>
+                        <th className="py-1.5 pr-2 text-right">CAGR</th>
+                        <th className="py-1.5 pr-2 text-right">MDD</th>
+                        <th className="py-1.5 text-right">Sharpe</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.entries(v6Lab.stress_audit.c3_stress_tests ?? {}).map(([k, r]) => (
+                        <tr key={k} className="border-b last:border-0">
+                          <td className="py-1.5 pr-2 font-medium">{STRESS_LABELS[k] ?? k}</td>
+                          <td className="py-1.5 pr-2 text-right">{fmtSignedPct(r.cagr_pct)}</td>
+                          <td className="py-1.5 pr-2 text-right">{r.mdd_pct.toFixed(1)}%</td>
+                          <td className="py-1.5 text-right">{r.sharpe.toFixed(2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </Card>
           ) : null}
         </div>

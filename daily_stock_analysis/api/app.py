@@ -47,11 +47,11 @@ from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
 
-# Match src="/assets/foo.js" / href="/assets/foo.css" produced by the
-# vite build. Used by the startup self-check to surface packaging
-# mismatches early (see GitHub #1064 / #1065 / #1050).
+# Match src="/assets/foo.js" or src="./assets/foo.js" (base: './' for Electron
+# file:// compatibility) produced by the vite build. Used by the startup
+# self-check to surface packaging mismatches early (GitHub #1064 / #1065 / #1050).
 _INDEX_ASSET_REF_PATTERN = re.compile(
-    r"""(?:src|href)\s*=\s*["'](/assets/[^"']+)["']""",
+    r"""(?:src|href)\s*=\s*["'](\.?/assets/[^"']+)["']""",
     re.IGNORECASE,
 )
 _FRONTEND_ASSET_MEDIA_TYPES = {
@@ -96,7 +96,8 @@ def _check_frontend_assets_consistency(static_dir: Path) -> List[str]:
     missing: List[str] = []
     for match in _INDEX_ASSET_REF_PATTERN.finditer(html):
         ref = match.group(1)
-        candidate = static_dir / ref.lstrip("/")
+        rel_ref = ref[2:] if ref.startswith("./") else ref.lstrip("/")
+        candidate = static_dir / rel_ref
         if not candidate.is_file() and ref not in missing:
             missing.append(ref)
 
@@ -646,6 +647,15 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
                     status_code=404,
                     content={"error": "not_found", "message": f"API endpoint /{full_path} not found"}
                 )
+
+            # Vite builds with `base: './'` so Electron can load static/index.html
+            # via file://. On nested Web routes (e.g. /assistant/compare), browsers
+            # resolve `./assets/foo.js` to `/assistant/assets/foo.js`; delegate those
+            # requests to `serve_asset` so they receive proper JS/CSS MIME types
+            # instead of falling back to text/html index.html (blank white screen).
+            if "/assets/" in full_path:
+                nested_asset = full_path.split("/assets/", 1)[1]
+                return await serve_asset(request, nested_asset)
 
             # Reuse the same containment check as /assets/* so that requests
             # like `/%2e%2e/%2e%2e/etc/passwd` cannot escape static_dir via

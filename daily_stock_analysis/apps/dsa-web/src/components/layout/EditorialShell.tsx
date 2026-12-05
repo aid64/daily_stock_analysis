@@ -11,7 +11,7 @@ import { useState, useEffect } from 'react';
 import { Outlet, NavLink } from 'react-router-dom';
 import {
   Home, MessageSquareQuote, Search,
-  BriefcaseBusiness, Activity, BarChart3,
+  BriefcaseBusiness, Activity, BarChart3, FlaskConical,
   Bell, Gauge, Settings2, Menu,
 } from 'lucide-react';
 import { useUiLanguage } from '@/contexts/UiLanguageContext';
@@ -35,6 +35,7 @@ const NAV_GROUPS = [
       { key: 'portfolio', labelKey: 'layout.nav.portfolio', to: '/portfolio', icon: BriefcaseBusiness },
       { key: 'signals', labelKey: 'layout.nav.decisionSignals', to: '/decision-signals', icon: Activity },
       { key: 'backtest', labelKey: 'layout.nav.backtest', to: '/backtest', icon: BarChart3 },
+      { key: 'assistantCompare', labelKey: 'layout.nav.assistantCompare', to: '/assistant/compare', icon: FlaskConical },
     ],
   },
   {

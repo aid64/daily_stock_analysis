@@ -103,6 +103,13 @@ export interface V6LabSnapshot {
     selected?: string[];
     action_type?: string;
     blocked_high_premium?: Array<{ symbol: string; name?: string; premium_pct: number }>;
+    qdii_substitutions?: Array<{
+      blocked_symbol: string;
+      blocked_name?: string;
+      substitute_symbol: string;
+      substitute_name?: string;
+      substitute_premium_pct?: number | null;
+    }>;
   } | null;
   c_signal: {
     rebalance_ym?: string;
@@ -110,6 +117,7 @@ export interface V6LabSnapshot {
     selected_details?: Array<{
       symbol: string;
       name: string;
+      industry?: string;
       dv_ttm_pct: number;
       pe_ttm: number;
       mom_pct: number;
@@ -126,17 +134,24 @@ export interface V6LabSnapshot {
       { cagr_ci95_pct: [number, number]; sharpe_ci95: [number, number]; prob_beat_512890: number }
     >;
   } | null;
+  stress_audit?: {
+    generated_at?: string;
+    b1_stress_tests?: Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar: number }>;
+    c3_stress_tests?: Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar: number; excluded?: string[] }>;
+    subperiod_stability?: Record<string, Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number }>>;
+  } | null;
 }
 
 export const assistantApi = {
   getHealthView: () =>
-    apiClient.get<Record<string, unknown>>('/api/v1/assistant/health-view'),
+    apiClient.get<Record<string, unknown>>('/api/v1/assistant/health-view', { skipCamelCase: true }),
   getComparison: () =>
-    apiClient.get<Record<string, unknown>>('/api/v1/assistant/comparison'),
+    apiClient.get<Record<string, unknown>>('/api/v1/assistant/comparison', { skipCamelCase: true }),
   getOrderSheets: (limit = 10) =>
     apiClient.get<Record<string, unknown>>('/api/v1/assistant/order-sheets', {
       params: { limit },
+      skipCamelCase: true,
     }),
   getV6Lab: () =>
-    apiClient.get<V6LabSnapshot>('/api/v1/assistant/v6-lab'),
+    apiClient.get<V6LabSnapshot>('/api/v1/assistant/v6-lab', { skipCamelCase: true }),
 };
