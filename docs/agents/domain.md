@@ -3,7 +3,7 @@
 > 定位：定义仓库双项目边界、跨项目文件/子进程契约、已知耦合例外与本地任务命名约定
 > 状态：真源
 > 关联：[AGENTS.md](../../AGENTS.md)、[文档索引](../../daily_stock_analysis/docs/INDEX.md)、[quant 交接](../../quant_research/HANDOFF.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-03
+> 最近修订：2026-12-05
 
 ## 1. Repository Structure
 
@@ -20,7 +20,7 @@
 | 契约 | 方向 | 形态 | 说明 |
 | --- | --- | --- | --- |
 | `quant_research/output/paper_tracking/current_plan.json` | quant → dsa | 文件 | schema `cb_current_plan_v2`；`cb_signal_bridge`、对比盘 E 槽及 `/健康` 消费。`targets={}` 时 `load_cb_plan` 返回 `None` |
-| `quant_research/output/strategy_intake/` | quant → dsa | 文件 | schema `strategy_intake_verdict_v1`；`src/services/strategy_intake.py` 消费（当前尚未产出正式裁决报告） |
+| `quant_research/output/strategy_intake/` | quant → dsa | 文件 | schema `strategy_intake_verdict_v1`；由 `quant_research/scripts/build_v6_intake_verdicts.py` 产出 B1/C3（`promote`, `promotion_cap=shadow`）及 `etf_momentum`/`cb_ytm_floor`（`reject`）4 份含 SHA-256 哈希的正式裁决报告，`src/services/strategy_intake.py` 只读校验并幂等消费 |
 | `quant_research/output/etf_momentum_tracking/signals.jsonl` | quant → dsa | 文件 | `bot/commands/rotation_signal.py` 读取（已修复默认快照读取最新 `feeds_snapshot_v*.pkl`） |
 | `quant_research/output/cross_asset_v6_latest_signal.json` | quant → dsa | 文件 | v6.0 跨资产集中动量 ETF 轮动（波动率风险调整 `Score/Vol`）最新 14:30 信号与华泰涨乐智能条件单参数；由 `daily_stock_analysis/scripts/run_v6_daily_1430.py` 导出账户+腾讯盘中现价/IOPV 溢价率至 `daily_stock_analysis/output/v6_live_portfolio.json`，再子进程触发 `quant_research/scripts/build_cross_asset_snapshot.py` 与 `run_cross_asset_v6.py --signal-only --portfolio-json ...` 生成，`render_v6_action_card.py` 与 `v6_paper_tracker.py` 只读消费 |
 | `quant_research/output/satellite_b_v6_latest_signal.json` | quant → dsa | 文件 | v6.0 Satellite B（A 股主板真高股息 `OCF>=NI & 分红<=NI` + 日成交额 `≥5000万` + 9M 正动量 Top-2）最新月度前向信号；由 `quant_research/scripts/export_satellite_b_signal.py` 生成，`daily_stock_analysis/scripts/v6_paper_tracker.py` 与 `src/services/v6_lab_service.py` 只读消费 |

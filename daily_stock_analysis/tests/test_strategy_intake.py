@@ -207,6 +207,38 @@ class TestProcessIntakeDir:
         assert process_intake_dir(tmp_path / "nope",
                                   registry_path=registry) == []
 
+    def test_settled_verdicts_are_idempotent_even_when_old(self, registry, tmp_path: Path):
+        """已达 promotion_cap=shadow 或已 rejected 的策略在后续运行中保持 held，不报伪过期且不重写 YAML。"""
+        from datetime import date
+
+        d = tmp_path / "intake_idempotent"
+        d.mkdir()
+        (d / "a.json").write_text(
+            json.dumps(_report(strategy_id="etf_momentum_rotation4",
+                               promotion_cap="shadow", data_as_of="2026-12-04")),
+            encoding="utf-8",
+        )
+        (d / "b.json").write_text(
+            json.dumps(_report(strategy_id="cb_ytm_floor", verdict="reject",
+                               data_as_of="2026-12-04")),
+            encoding="utf-8",
+        )
+        # 第一次：registered->shadow，shadow->rejected
+        r1 = process_intake_dir(d, registry_path=registry, apply=True, today=date(2026, 12, 5))
+        assert {r.strategy_id: r.action for r in r1} == {
+            "etf_momentum_rotation4": "promoted",
+            "cb_ytm_floor": "demoted",
+        }
+        mtime_after_first = registry.stat().st_mtime_ns
+
+        # 30 天后再次执行：全部幂等 held，不得触发过期告警或重复改写 strategies.yaml
+        r2 = process_intake_dir(d, registry_path=registry, apply=True, today=date(2027, 1, 15))
+        assert {r.strategy_id: r.action for r in r2} == {
+            "etf_momentum_rotation4": "held",
+            "cb_ytm_floor": "held",
+        }
+        assert registry.stat().st_mtime_ns == mtime_after_first
+
 
 class TestAutostopUnderperformMargin:
     def test_within_margin_not_underperforming(self):

@@ -235,3 +235,37 @@ def test_zero_lookahead_open_limit_and_exclude_symbols():
     )
     bought2 = [t["symbol"] for t in res2.trade_log if t["side"] == "BUY"]
     assert bought2 == ["600003.SH"]
+
+
+def test_build_v6_intake_verdicts_emits_valid_schema_and_shadow_cap():
+    import importlib.util
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "build_v6_intake_verdicts.py"
+    spec = importlib.util.spec_from_file_location("build_v6_intake_verdicts_test", script)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    verdicts = mod.build_v6_verdicts(
+        cmp_doc={"dsr_n_trials": 17, "strategies": {}},
+        wf_doc={"walk_forward_oos_2020_2026": {}, "block_bootstrap_95ci_2019_2026": {}},
+        stress_doc={"b1_stress_tests": {}, "c3_stress_tests": {}},
+        data_as_of="2026-12-04",
+    )
+    by_id = {v["strategy_id"]: v for v in verdicts}
+    assert set(by_id.keys()) == {
+        "etf_cross_asset_r2_momentum",
+        "high_dividend_momentum_9m",
+        "etf_momentum",
+        "cb_ytm_floor",
+    }
+    for v in verdicts:
+        assert v["schema_version"] == "strategy_intake_verdict_v1"
+        assert v["data_as_of"] == "2026-12-04"
+    assert by_id["etf_cross_asset_r2_momentum"]["verdict"] == "promote"
+    assert by_id["etf_cross_asset_r2_momentum"]["promotion_cap"] == "shadow"
+    assert by_id["high_dividend_momentum_9m"]["verdict"] == "promote"
+    assert by_id["high_dividend_momentum_9m"]["promotion_cap"] == "shadow"
+    assert by_id["etf_momentum"]["verdict"] == "reject"
+    assert by_id["cb_ytm_floor"]["verdict"] == "reject"
