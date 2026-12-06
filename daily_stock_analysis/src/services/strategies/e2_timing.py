@@ -19,7 +19,26 @@ E2_DEFENSIVE_THRESHOLD = 0.80
 
 
 def compute_e2_percentile() -> Tuple[Optional[float], str]:
-    """转债估值 expanding 分位。Returns: (percentile, as_of 日期)。"""
+    """转债估值 expanding 分位。Returns: (percentile, as_of 日期)。
+
+    优先读取 `cb_signal_bridge.load_cb_plan()` 中由 quant 侧同源发布的
+    `e2_percentile` / `e2_as_of`（零跨项目直读 parquet）；旧快照缺字段时
+    向后兼容回落至 `convertible_pit.parquet`。
+    """
+    try:
+        import math
+
+        from src.services.cb_signal_bridge import load_cb_plan
+
+        plan = load_cb_plan()
+        if isinstance(plan, dict) and plan.get("e2_percentile") is not None:
+            raw = float(plan["e2_percentile"])
+            as_of = str(plan.get("e2_as_of") or plan.get("pit_end") or "")
+            if math.isfinite(raw) and 0.0 <= raw <= 1.0 and as_of:
+                return raw, as_of
+    except Exception as exc:  # noqa: BLE001 - 契约读取失败时回落本地 PIT
+        logger.debug("[account-decision] 从 current_plan 读取 E2 分位失败，回落 PIT: %r", exc)
+
     try:
         from pathlib import Path
 

@@ -89,3 +89,36 @@ def test_backup_without_deck_ledger_still_succeeds(tmp_path, monkeypatch):
     assert (day / "stock_analysis.db").exists()
     assert not (day / "dsa-strategy-validation" / "compare_strategies.json").exists()
     assert "deck_ledger_sha256" not in (day / "MANIFEST.txt").read_text(encoding="utf-8")
+
+
+def test_backup_includes_v6_ledger_and_runtime_caches_with_verify(tmp_path, monkeypatch):
+    project, _ = _env(tmp_path, monkeypatch)
+    v6_ledger = project / "output" / "v6_paper_ledger.json"
+    v6_ledger.write_text(
+        json.dumps({"start_date": "2026-12-04", "sleeves": {"B1": {}}, "marks": []}),
+        encoding="utf-8",
+    )
+    (project / "output" / "sse_trade_cal_cache.json").write_text('{"2027": []}', encoding="utf-8")
+    (project / "data" / "cache").mkdir(parents=True, exist_ok=True)
+    (project / "data" / "cache" / "event_arbitrage_state.json").write_text(
+        '{"seen": {}, "recent_events": []}', encoding="utf-8"
+    )
+
+    day = mod.run_backup(verify=True)
+    copied_v6 = day / "v6_paper_ledger.json"
+    assert copied_v6.is_file()
+    assert mod._verify_v6_ledger(copied_v6) is True
+    assert (day / "sse_trade_cal_cache.json").is_file()
+    assert (day / "event_arbitrage_state.json").is_file()
+
+    manifest = (day / "MANIFEST.txt").read_text(encoding="utf-8")
+    assert f"v6_paper_ledger_sha256={mod._sha256(copied_v6)}" in manifest
+    assert f"v6_paper_ledger_bytes={copied_v6.stat().st_size}" in manifest
+
+
+def test_backup_verify_rejects_broken_v6_ledger(tmp_path, monkeypatch):
+    project, _ = _env(tmp_path, monkeypatch)
+    (project / "output" / "v6_paper_ledger.json").write_text("{broken json", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        mod.run_backup(verify=True)
+    assert exc.value.code == 3

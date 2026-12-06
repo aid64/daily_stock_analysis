@@ -65,3 +65,20 @@ def test_missing_price_still_names_the_cause(tmp_path: Path) -> None:
 def test_stale_plan_reports_the_gap(tmp_path: Path) -> None:
     plan = _plan(tmp_path, {"113056.SH": 1.0}, key="2025-01-01")
     assert STALE in plan["no_action_reason"]
+
+
+def test_export_plan_publishes_e2_percentile_and_atomic_write(tmp_path: Path) -> None:
+    pit = pd.DataFrame([
+        {"symbol": "113056.SH", "as_of": pd.Timestamp("2026-11-24"), "price": 110.0},
+        {"symbol": "113058.SH", "as_of": pd.Timestamp("2026-11-24"), "price": 110.0},
+        {"symbol": "113056.SH", "as_of": pd.Timestamp("2026-11-25"), "price": 120.0},
+        {"symbol": "113058.SH", "as_of": pd.Timestamp("2026-11-25"), "price": 120.0},
+        {"symbol": "113056.SH", "as_of": DAY, "price": 115.0},
+        {"symbol": "113058.SH", "as_of": DAY, "price": 115.0},
+    ])
+    plan = _plan(tmp_path, {"113056.SH": 0.5, "113058.SH": 0.5}, pit=pit)
+    # 3 个交易日中位数依次 110, 120, 115 -> 末日 115 >= {110, 115} = 2/3
+    assert abs(plan["e2_percentile"] - 2 / 3) < 1e-5
+    assert plan["e2_as_of"] == "2026-11-26"
+    assert plan["cross_section_bonds"] == 2
+    assert not (tmp_path / "current_plan.json.tmp").exists()

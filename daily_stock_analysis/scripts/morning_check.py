@@ -24,6 +24,7 @@ REPO_ROOT = PROJECT_ROOT.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 LEDGER_PATH = REPO_ROOT / ".scratch" / "dsa-strategy-validation" / "compare_strategies.json"
+V6_LEDGER_PATH = PROJECT_ROOT / "output" / "v6_paper_ledger.json"
 BACKUP_ROOT = PROJECT_ROOT / "data" / "backups"
 
 DNS_HOSTS = ("qt.gtimg.cn", "push2.eastmoney.com", "open.feishu.cn")
@@ -123,11 +124,13 @@ def collect_checks(today: date) -> List[Tuple[str, str, str]]:
     try:
         ledger = _load_ledger()
         control = ledger.get("_control") or {}
+        retired = set(control.get("retired_slots") or [])
         strategies = ledger.get("strategies") or {}
-        active_holds = sum(
-            1 for name, slot in strategies.items()
-            if not name.startswith(("C_", "D_")) and slot.get("holds")
-        )
+        active_slots = [
+            (name, slot) for name, slot in strategies.items()
+            if not name.startswith(("C_", "D_")) and name not in retired
+        ]
+        active_holds = sum(1 for _, slot in active_slots if slot.get("holds"))
         marks = ledger.get("marks") or []
         last_mark = marks[-1].get("date") if marks else "none"
         close_done = control.get("close_done") or "none"
@@ -138,7 +141,7 @@ def collect_checks(today: date) -> List[Tuple[str, str, str]]:
         checks.append(_check(
             "ledger",
             True,
-            f"close_done={close_done} last_mark={last_mark} active_holds={active_holds}/13 "
+            f"close_done={close_done} last_mark={last_mark} active_holds={active_holds}/{len(active_slots)} "
             f"week={week_state} month={month_state}",
             critical=False,
         ))
@@ -146,6 +149,25 @@ def collect_checks(today: date) -> List[Tuple[str, str, str]]:
             checks.append(_check("close_done timing", False, "close_done already set before 15:00", critical=False))
     except Exception as exc:
         checks.append(_check("ledger", False, repr(exc)))
+
+    try:
+        if V6_LEDGER_PATH.is_file():
+            v6 = json.loads(V6_LEDGER_PATH.read_text(encoding="utf-8"))
+            v6_marks = v6.get("marks") or []
+            v6_last = v6_marks[-1].get("date") if v6_marks else "none"
+            v6_sleeves = len(v6.get("sleeves") or {})
+            v6_backup = BACKUP_ROOT / today.isoformat() / "v6_paper_ledger.json"
+            checks.append(_check(
+                "v6 paper ledger",
+                bool(v6_sleeves),
+                f"last_mark={v6_last} days={len(v6_marks)} sleeves={v6_sleeves} "
+                f"backed_up={'yes' if v6_backup.is_file() else 'no'}",
+                critical=False,
+            ))
+        else:
+            checks.append(_check("v6 paper ledger", False, f"missing: {V6_LEDGER_PATH}", critical=False))
+    except Exception as exc:
+        checks.append(_check("v6 paper ledger", False, repr(exc), critical=False))
 
     return checks
 

@@ -468,11 +468,31 @@ def export_current_plan(
             "data_version": pit_sha_hex,
             "signal_state": "executable",
         })
+    # 同源发布 E2 估值分位与截面券数（解耦 DSA 侧直接读取 convertible_pit.parquet）
+    e2_percentile: Optional[float] = None
+    e2_as_of = str(pit_latest.date())
+    cross_section_bonds = 0
+    try:
+        median = pit_table.groupby("as_of")["price"].median().sort_index()
+        if not median.empty:
+            val = float((median <= median.iloc[-1]).mean())
+            if val == val:  # finite guard (not NaN)
+                e2_percentile = round(val, 6)
+                e2_as_of = str(pd.Timestamp(median.index[-1]).date())
+        cross_section_bonds = int(
+            pit_table.loc[pit_table["as_of"] == latest_ts, "symbol"].nunique()
+        )
+    except Exception as exc:  # noqa: BLE001 - 指标富化失败不阻断 plan 导出
+        logger.warning("E2 分位/截面统计计算失败: %r", exc)
+
     plan = {
         "schema": "cb_current_plan_v2",
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "pit_end": str(pit_latest.date()),
         "pit_data_version": pit_sha_hex,
+        "e2_percentile": e2_percentile,
+        "e2_as_of": e2_as_of,
+        "cross_section_bonds": cross_section_bonds,
         "latest_rebalance": latest_key,
         "capital_base": float(capital),
         "targets": targets,
@@ -506,8 +526,10 @@ def export_current_plan(
             )),
     }
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(
+    tmp_out = out.with_suffix(out.suffix + ".tmp")
+    tmp_out.write_text(
         json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp_out.replace(out)
     logger.info("信号契约已导出: %s（executable %d，blocked %d，manual_review %d）",
                 out, len(targets), len(blocks), len(manual_review))
     return out

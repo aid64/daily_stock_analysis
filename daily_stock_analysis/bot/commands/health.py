@@ -220,16 +220,8 @@ def _timing_line() -> str:
         plan = load_cb_plan()
         if plan is None:
             return ""
-        pit_path = (_PROJECT_ROOT.parent / "quant_research" / "data" / "pit"
-                    / "convertible_pit.parquet")
-        if not pit_path.exists():
-            return "⚠ E2 择时: PIT 数据缺失（quant_research/data/pit/convertible_pit.parquet 不存在），无法计算估值分位"
-        # 2026-11-27 修：原实现自己重算一遍分位，并且多了一步 plan.pit_end 截断——
-        # 而权威实现 compute_e2_percentile（e2_timing.py）不截断，/买入 与
-        # 决策快照都用它。实测同一天：带截断 41.40%（as_of 11-26）、不截断
-        # 66.88%（as_of 11-27），差 25.47 个百分点，只因为多/少一天。
-        # 本函数 docstring 写着「与操作单 timing_note 同一算法同源」，实际不同源。
-        # 改为直接调用权威实现，消除重复。
+        # 2026-11-27 修：直接调用权威实现 compute_e2_percentile（已优先消费
+        # current_plan.json 的同源 e2_percentile，无需本模块直接触碰 PIT parquet）。
         from src.services.strategies.e2_timing import (
             E2_DEFENSIVE_THRESHOLD,
             compute_e2_percentile,
@@ -237,7 +229,7 @@ def _timing_line() -> str:
 
         pct_raw, as_of = compute_e2_percentile()
         if pct_raw is None:
-            return "⚠ E2 择时: PIT 价格中位数为空，无法计算估值分位"
+            return "⚠ E2 择时: 估值分位数据不可用（current_plan 未含 e2_percentile 且本地 PIT 缺失）"
         pct = float(pct_raw)
         # 2026-11-27 修：原先写死 0.80，与 E2_DEFENSIVE_THRESHOLD 是两份真源。
         if pct > E2_DEFENSIVE_THRESHOLD:

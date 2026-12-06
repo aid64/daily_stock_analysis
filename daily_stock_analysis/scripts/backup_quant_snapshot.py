@@ -54,6 +54,19 @@ def _sources(quant_root: Path, deck_root: Path, day: str) -> list[tuple[str, Pat
         ("etf_mwu_cb.json", h_cache, False) if h_cache else ("etf_mwu_cb.json", Path(), False),
         ("etf_mwu_cb_monthly.yaml",
          quant_root / "config" / "strategy" / "etf_mwu_cb_monthly.yaml", False),
+        # v6.0 量化快照、实时信号与统计/对抗审计证据（可选，存在即纳入 SHA-256 校验副本）
+        ("dividend_pit_snapshot.pkl",
+         quant_root / "output" / "dividend_pit_snapshot.pkl", False),
+        ("cross_asset_v6_latest_signal.json",
+         quant_root / "output" / "cross_asset_v6_latest_signal.json", False),
+        ("satellite_b_v6_latest_signal.json",
+         quant_root / "output" / "satellite_b_v6_latest_signal.json", False),
+        ("direction_comparison_2019_2026.json",
+         quant_root / "output" / "direction_comparison_2019_2026.json", False),
+        ("v6_walk_forward_bootstrap_audit.json",
+         quant_root / "output" / "v6_walk_forward_bootstrap_audit.json", False),
+        ("v6_stress_audit.json",
+         quant_root / "output" / "v6_stress_audit.json", False),
     ]
     return items
 
