@@ -17,7 +17,7 @@ $stamp = Get-Date -Format "yyyy-MM-ddTHH:mm:ss"
 Add-Content -Path $LogFile -Value "$stamp close-backup start" -Encoding UTF8
 
 $ErrorActionPreference = "Continue"
-& C:\WINDOWS\py.exe $BackupPy --retention 14 2>&1 |
+& C:\WINDOWS\py.exe $BackupPy --retention 3 2>&1 |
     ForEach-Object { Add-Content -Path $LogFile -Value "$_" -Encoding UTF8 }
 $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"

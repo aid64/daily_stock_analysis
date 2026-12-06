@@ -27,7 +27,7 @@ Add-Content -Path $LogFile -Value "$stamp backup start"
 # becomes a NativeCommandError and kills the pipe (observed 2026-09-26).
 # Relax EAP around the native call - $LASTEXITCODE is the criterion.
 $ErrorActionPreference = "Continue"
-& C:\WINDOWS\py.exe $BackupPy --verify --retention 14 2>&1 |
+& C:\WINDOWS\py.exe $BackupPy --verify --retention 1 2>&1 |
     ForEach-Object { Add-Content -Path $LogFile -Value "$_" }
 $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
