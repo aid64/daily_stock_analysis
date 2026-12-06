@@ -3417,7 +3417,7 @@ N 槽长期 0.00%，此前的复盘结论是数据停更导致静默跳过。本
 ## 5. 状态与审计
 
 - 台账：`.scratch/dsa-strategy-validation/compare_strategies.json`（原子写 + 写前 `.json.bak` 滚动备份）；每日 08:30 `DSA_Ledger_Backup` 已纳入台账与 `archive/cohort-manifest.jsonl`，`--verify` 校验三块容器；离机同步见 `docs/disaster-recovery.md` §2.1
-- 每日 17:25 `DSA_Ledger_CloseBackup`：独立全量收盘备份到 `data/backups_close/<日期>/`（DB/.env/策略/决策快照/操作单/台账），与 08:30 的 `data/backups/` 分离、保留 14 份、`--verify` 校验；不覆盖早上备份
+- 每日 17:25 `DSA_Ledger_CloseBackup`：独立全量收盘备份到 `data/backups_close/<日期>/`（DB/.env/策略/v6 纸面台账/决策快照/操作单/对比盘台账），与 08:30 的 `data/backups/`（保留 1 份）分离、收盘保留 **3 份**、`--verify` 校验；同盘 `C:\DSA-Backup` 已停用清理以省出空间
 - 控制键 `_control`：`close_done`（收盘幂等）/ `event_scan_last`（事件扫描每半天一次；**仅扫描未返回【异常】时写键**，失败下一轮重试；键按交易所时间而非墙钟）/ `rebalance_done`（月度登记：全部成功 `"all"`，部分成功为已成功标签列表，每日撮合窗续做至齐备；非撮合时段顺延不执行）/ `week_rebalance_done`（周度同构，同周后续交易日续做）/ `bootstrap_done`（C/D 一次性建仓，`"all"` 或已成功标签列表）/ `erp_scaled`（PE 分位总闸已缩放槽登记；槽位周度/月度重建成功后清除，同轮 `erp_scale_pass` 重新应用）/ `e2_state`、`erp`、`crash_state` 等风控状态 / `_actions`（当日动作，盘中+收盘合并）
 - 执行日志：`logs/compare_deck_task.log`（start/exit + runner 输出）
 - 每日 **17:30 与 20:00**（两次）`DSA_Deck_Audit`：先生成收盘台账快照 `.scratch/dsa-strategy-validation/postclose/compare_strategies.YYYYMMDD.json`（临时文件校验后原子替换，保留最近 30 份），再只读运行 `compare_deck_audit.py`，追加 `logs/compare_deck_audit.log`（含 start/exit）；不写 live 台账。审计 FAIL 时 best-effort 推送飞书（`dedup_key=deck_audit_fail_YYYYMMDD`），不改变审计退出码；任务 `LastTaskResult` 为审计退出码。监控边界见 §13
@@ -3639,7 +3639,7 @@ Register-ScheduledTask -TaskName 'DSA_Deck_Open' -Action $action -Trigger $trigg
 - **N 槽不可在干净克隆复现**：驱动 `quant_research/vendor/Sequoia-X/n_slot_driver.py`（vendored 第三方仓库，~299MB）与其回填行情数据均**不入库**（`.gitignore` 已忽略 `quant_research/vendor/`）。上表 N 行的"已激活"仅对本机工作区成立；干净克隆下 `sequoia_ready` 闸为假、N 槽**条件式跳过**（不报错、不参与调仓）。复现需自行 vendored Sequoia-X 并回填行情数据。
 - **运行在线依赖**：收盘轮/撮合窗要求交易日本机在 15:00-16:13 保持运行；休眠时由 `DSA_Deck_Close`（WakeToRun）唤醒，整机关机仍无法唤醒。若 15:00:30 唤醒后网络未就绪：核心 C/D 缺价会整轮顺延且不写 `close_done`，15:02/15:22/后续轮（交易所戳仍为 15:00:00）可补成交/补写 marks；若整日不可用，当日无成交且可能有 marks 缺口，注册表续做至下一窗口。不得用历史价回填。
 - **A/B 数据 as-of 差异**：B 走 `feeds_snapshot_v*.pkl`，文件 mtime 超 7 天**或末端数据日早于上一交易日**时重建（构建脚本以临时文件 + `os.replace` 原子替换，避免半文件）；A/G/H 走 tushare loader。B 重建后数据源仍滞后时消息标注实际末端（如 `至 2026-10-16`）。解读 A/B 排名时需知悉该差异。
-- **收盘后备份**：每日 08:30 的 `DSA_Ledger_Backup` 仍早于收盘；17:25 `DSA_Ledger_CloseBackup` 已提供独立的收盘全量备份（`data/backups_close/<日期>`，DB/.env/台账，保留 14 份），17:30/20:00 审计会检查 `收盘备份` 目录。**仍与 live 同盘、未离机**；离机目标尚未配置，抗盘坏仍需第二存储。
+- **收盘后备份**：每日 08:30 的 `DSA_Ledger_Backup`（保留 1 份）仍早于收盘；17:25 `DSA_Ledger_CloseBackup` 已提供独立的收盘全量备份（`data/backups_close/<日期>`，DB/.env/v6 台账/对比盘台账，保留 **3 份**），17:30/20:00 审计会检查 `收盘备份` 目录。同盘 `C:\DSA-Backup` 重复副本已停用清理；真正抗盘坏仍需接入外置盘/加密网盘后启用 `DSA_Offsite_Copy`。
 - **收盘快照**：17:30/20:00 审计前生成 `postclose/compare_strategies.YYYYMMDD.json`；审计要求快照与 live 台账**字节 sha 一致**且时间在 15:00 后，否则 WARN（避免盘前快照误判）。快照不是完整备份。
 - **评估窗口起点**：2026-10-27 首次形成主动槽持仓（11/13 有持仓；B 无轮动信号、N 无形态候选，保持现金）。因 09:31 本机唤醒时 DNS 全断，首建仓由 15:00 收盘轮按收盘价补建，`_control.eval_basis=close_fallback`；60 个交易日窗口自 10-27 起算。`prereg._meta` 已留痕：2026-12-31 改为中期检查，60 交易日硬复核顺延至 2027-01-31（≥60 交易日，节假日顺延），DSR 顺延至 2027-04-30（≥120 交易日）；不改变判定标准，只保持样本长度。
 - **G/H 防御腿 511010 不可执行**：511010 按 ETF 100 份/手、价格约 141 元，单槽 ¥12,411 买不起一手；G/H 实际持有 512010 + 现金，目标中的 511010 权重无法落地（不是缺价），调仓消息与 note 会显式标注“不足一手、按现金”。解读 G/H 收益时需按实际持仓/现金，不得把目标权重当成已执行。

@@ -3,14 +3,15 @@
 > 定位：账本与配置的单机备份对象、计划任务注册命令与三类崩溃场景的还原步骤
 > 状态：真源
 > 关联：[文档索引](INDEX.md)、[多策略对比盘](strategy-compare-deck.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-04
+> 最近修订：2026-12-06
 
 账户真源为单机单 SQLite（`data/stock_analysis.db`，含 `portfolio_*` 表与 append-only 审计），本文定义备份集合、计划任务与崩溃还原路径。
 
-### 2026-12-04 灾备加固状态
+### 2026-12-06 灾备现状与空间收紧
 
-1. **已完成**：本机 `DSA_Ledger_Backup` 与 `DSA_ETF_Signal` 已切换至同步透传退出码的 `run_hidden_sync.vbs`；`scripts/backup_ledger.py` 已补齐 `mandate.yaml`、`data/rule_confirmations.jsonl`、`data/feishu_dispatch.jsonl` 与 `output/simulation_ledger/` 备份并通过 `--verify` 实测。
-2. **仅剩已知物理局限**：第二副本目前位于同物理盘 `C:\DSA-Backup`，仅防逻辑误删不防整盘硬件损毁，接入外置盘或加密网盘后切换目标路径即可。
+1. **备份集合与校验**：`scripts/backup_ledger.py` 已覆盖账户库、`.env`、`strategies.yaml`、`mandate.yaml`、`output/v6_paper_ledger.json`（含 `--verify` 结构校验与 `MANIFEST.txt` SHA-256）、`output/sse_trade_cal_cache.json`、`data/cache/event_arbitrage_state.json`、`data/feishu_dispatch.jsonl`、`output/decision_snapshot/`、`output/order_sheets/`、`output/simulation_ledger/` 与对比盘台账；`DSA_Ledger_Backup` 与 `DSA_ETF_Signal` 均走同步透传退出码包装。
+2. **保留期收紧与去重（释放 5.36 GB）**：`backup_ledger.ps1`（08:30 晨间）保留最新 **1 份**（~177 MB），`backup_close.ps1`（17:25 收盘）保留最近 **3 份**（~637 MB），本机备份总占用控制在 **1 GB 以内**；同块物理硬盘的重复任务 `DSA_Offsite_Copy` 已停用并清理 `C:\DSA-Backup`。
+3. **远端与离机状态**：代码与配置变更已推送至个人远端分支 `mirror/chore/tidy-structure`；运行态账本尚无真正物理隔离的外置盘/网盘目标，接入后修改 `scripts/backup_offsite_task.ps1` 的 `$Destination` 并重新启用 `DSA_Offsite_Copy` 即可。
 
 ## 一、备份什么、备在哪
 
@@ -22,19 +23,20 @@
 |---|---|---|
 | 账户真源 | `data/stock_analysis.db` | 持仓/现金/交易/审计的唯一真源 |
 | 配置与凭据 | `.env` | 价格规则、飞书、LLM、数据源 key |
-| 策略注册表 | `strategies.yaml`（仓库根） | 策略参数（改参数不改代码） |
+| 策略注册表与账户约束 | `strategies.yaml`、`mandate.yaml`（仓库根） | 策略状态机与账户风控硬约束真源 |
+| v6.0 前向验证与运行缓存 | `output/v6_paper_ledger.json`、`output/sse_trade_cal_cache.json`、`data/cache/event_arbitrage_state.json` | 6 赛道前向纸面台账（含 `--verify` 校验与 SHA-256）、2026–2027 上交所休市缓存、卫星 A 14 日事件雷达 |
 | 决策快照归档 | `output/decision_snapshot/` | `/操作单 历史` 的审计留痕 |
-| 历史操作单 | `output/order_sheets/` | 回填/对比依据 |
-| 对比盘台账 | `.scratch/dsa-strategy-validation/compare_strategies.json` | cohort 真源（prereg/marks/`_control`/18 槽持仓）；`archive/cohort-manifest.jsonl`（如存在）一并备份。`ledger-seal-manifest.json` 属一次性封存证据，不在每日备份内 |
-| 收盘全量备份 | `data/backups_close/<日期>/` | 17:25 `DSA_Ledger_CloseBackup` 独立全量（DB/.env/台账等），保留 14 份；与 08:30 的 `data/backups/` 分离，不覆盖早上备份 |
+| 历史操作单与模拟账本 | `output/order_sheets/`、`output/simulation_ledger/` | 回填/对比与模拟账本依据 |
+| 对比盘台账 | `.scratch/dsa-strategy-validation/compare_strategies.json` | cohort 真源（prereg/marks/`_control`/活槽持仓）；`archive/cohort-manifest.jsonl`（如存在）一并备份。`ledger-seal-manifest.json` 属一次性封存证据，不在每日备份内 |
+| 晨间/收盘滚动备份 | `data/backups/<日期>/`（保留 **1 份**）与 `data/backups_close/<日期>/`（保留 **3 份**） | 08:30 `DSA_Ledger_Backup` 满足盘前检查；17:25 `DSA_Ledger_CloseBackup` 独立保存收盘后完整热备，两者总占用 < 1 GB |
 
-布局：`data/backups/<YYYY-MM-DD>/…`，每份含 `MANIFEST.txt`（备份时间/大小/源库路径；对比盘台账存在时另含 `deck_ledger_bytes` 与 `deck_ledger_sha256`）。
+布局：`data/backups/<YYYY-MM-DD>/…` 与 `data/backups_close/<YYYY-MM-DD>/…`，每份含 `MANIFEST.txt`（备份时间/大小/源库路径；`v6_paper_ledger.json` 与对比盘台账存在时另含各自字节数与 SHA-256）。
 `data/` 已在 `.gitignore`，备份不入库、不产生脏 diff。
 
 ## 二、每天怎么备（Windows 计划任务）
 
 ```powershell
-# 每日 08:30 备份并校验，保留最近 14 份
+# 每日 08:30 备份并校验，默认保留最近 1 份（收盘完整备份 data/backups_close 保留最近 3 份）
 # 必须走 powershell -File 包装形态（与 DSA_Server_Keepalive 同款）。
 # 直接 py.exe 直调在计划任务上下文会 0x800710E0（2026-09-24~26 三连败实测）。
 schtasks /Create /TN "DSA_Ledger_Backup" /TR ^
@@ -96,15 +98,8 @@ py scripts/backup_offsite.py --destination E:\DSA-Backup --source-root data\back
   完整还原需要 `.env` 时，用 `--include-env` 并确保目标是加密盘/加密卷，或把 `.env`
   单独保存在密码管理器。默认模式会删除目标同日目录里上次遗留的 `.env`。
 - 脚本拒绝把目标放在 `data/backups/` 内（那不是离机）；也不做任何自动上传/云 API。
-- **2026-10-27 临时第二分区副本**：本机 C:/D: 是同一块物理盘，尚无外置盘/网盘目标。已注册
-  `DSA_Offsite_Copy`（工作日 17:40，源 `data/backups_close`，目标 `C:\DSA-Backup`，保留 7 份，
-  `WakeToRun`），只防逻辑误删/文件损坏，**不防物理盘损坏，也不是离机**。接入真正外置/网络目标后，
-  应把任务目标切换到该存储并保留本副本作为本地冗余。
-- **quant 信号输入副本（2026-10-28 增）**：同一任务同时调用 `backup_quant_snapshot.py`，把
-  `convertible_pit.parquet`、`paper_tracking/current_plan.json`、最新 `feeds_snapshot_v*.pkl`、
-  最新 H 目标缓存和 `etf_mwu_cb_monthly.yaml` 复制到 `C:\DSA-Backup\quant\<date>\`，逐文件
-  sha256 并写 `QUANT_MANIFEST.txt`。恢复后可直接重放 E/H/A/B 信号，无需先重建 PIT；PIT 源 raw
-  缓存仍不在副本内，若需重建历史 PIT 仍需原始缓存。
+- **2026-12-06 同盘重复副本已停用**：由于本机 C:/D: 属同一块物理盘，原 `DSA_Offsite_Copy`（每日向 `C:\DSA-Backup` 复制 7 份、占用 ~1.27 GB）既不防物理盘损坏又造成空间重复，已停用该计划任务并删除 `C:\DSA-Backup`。接入真正的外置盘或加密网盘后，修改 `scripts/backup_offsite_task.ps1` 的 `$Destination` 并执行 `Enable-ScheduledTask -TaskName 'DSA_Offsite_Copy'` 即可恢复自动离机同步。
+- **quant 信号输入副本（`scripts/backup_quant_snapshot.py`）**：启用离机同步时会一并把 `convertible_pit.parquet`、`paper_tracking/current_plan.json`、最新 `feeds_snapshot_v*.pkl`、`dividend_pit_snapshot.pkl`、v6.0 实时信号与统计/压测审计 JSON、最新 H 目标缓存和 `etf_mwu_cb_monthly.yaml` 复制到 `<destination>\quant\<date>\`，逐文件 sha256 并写 `QUANT_MANIFEST.txt`。
 
 ### 2.2 PIT / quant 快照恢复（2026-10-31 增）
 
@@ -171,7 +166,7 @@ PIT 是 E/H 与账户操作单的输入，但不是账户真源；优先级是�
 ## 四、边界与已知限制
 
 - **默认只做本机备份**，不外传；离机需显式运行 `backup_offsite.py` 到你指定的第二存储（默认排除 `.env`）。抗盘坏需你实际配置目标。
-- **备份时点**：每日 08:30 的完整备份早于 15:00 收盘；17:25 `DSA_Ledger_CloseBackup` 另做独立收盘全量备份到 `data/backups_close/<日期>/`（DB/.env/台账，保留 14 份），不覆盖早上备份。17:30 `DSA_Deck_Audit` 另有台账快照（保留 30 份）。**这些都在本机同一磁盘，尚未离机**；抗盘坏仍需配置 `backup_offsite.py` 目标。
+- **备份时点与保留期**：每日 08:30 的 `DSA_Ledger_Backup` 写入 `data/backups/<日期>/`（保留 **1 份**，满足盘前检查）；17:25 `DSA_Ledger_CloseBackup` 写入 `data/backups_close/<日期>/`（DB/.env/v6 纸面台账/对比盘台账，保留 **3 份**），不覆盖早上备份。17:30 `DSA_Deck_Audit` 另有台账快照（保留 30 份）。**这些都在本机 D 盘，同盘 `C:\DSA-Backup` 重复副本已停用清理**；抗盘坏仍需接外置盘/网盘后启用 `backup_offsite.py`。
 - **审计检查范围**：`DSA_Deck_Audit` 会检查 08:30 备份新鲜度、当日收盘备份、收盘台账快照（与 live 台账 sha 一致且 15:00 后）和 `DSA_Ledger_Backup` 结果；但**不检查离机目标或审计任务自身**。审计 FAIL 会 best-effort 推飞书；备份失败仍需看 `logs/backup_task.log` / `logs/backup_close.log`。
 - 备份是**只增**的（滚动删旧），恢复是覆盖式，无回滚需求。
 - 跨项目契约 `quant_research/output/paper_tracking/current_plan.json` 是**运行时生成**的
