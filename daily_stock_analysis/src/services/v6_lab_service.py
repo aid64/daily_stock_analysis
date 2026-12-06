@@ -24,6 +24,94 @@ DIRECTION_CMP_PATH = _REPO_ROOT / "quant_research" / "output" / "direction_compa
 WF_AUDIT_PATH = _REPO_ROOT / "quant_research" / "output" / "v6_walk_forward_bootstrap_audit.json"
 STRESS_AUDIT_PATH = _REPO_ROOT / "quant_research" / "output" / "v6_stress_audit.json"
 
+# v6.0 影子期前向晋级与风控熔断门禁（与 AGENTS.md 3–6 个月前向纪律及 AutostopConfig 默认 20% 对齐）
+FORWARD_MIN_TRADING_DAYS = 60
+FORWARD_TARGET_TRADING_DAYS = 120
+FORWARD_KILL_DRAWDOWN_PCT = -20.0
+FORWARD_UNDERPERFORM_KILL_PCT = -10.0
+_GATE_TRACKED_SLEEVES = (
+    "E_真13k双仓_B1+C低价",
+    "B1_跨资产ETF_VolAdj",
+    "C_主板真高股息9M_Top2",
+)
+
+
+def evaluate_v6_forward_gate(paper_summary: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """根据前向纸面台账确定性评估 shadow → active 观察进度与熔断红线。"""
+    if not isinstance(paper_summary, dict):
+        return None
+    trading_days = int(paper_summary.get("trading_days") or 0)
+    sleeves_by_name = {
+        str(sl.get("name")): sl
+        for sl in (paper_summary.get("sleeves") or [])
+        if isinstance(sl, dict) and sl.get("name")
+    }
+    tracked = [sleeves_by_name[n] for n in _GATE_TRACKED_SLEEVES if n in sleeves_by_name]
+    if not tracked:
+        return None
+
+    primary = sleeves_by_name.get("E_真13k双仓_B1+C低价") or tracked[0]
+    worst_dd = min(float(sl.get("drawdown_pct") or 0.0) for sl in tracked)
+    breached = []
+    for sl in tracked:
+        name = str(sl.get("name"))
+        dd = float(sl.get("drawdown_pct") or 0.0)
+        ex = float(sl.get("excess_vs_div_pct") or 0.0)
+        if dd <= FORWARD_KILL_DRAWDOWN_PCT:
+            breached.append({
+                "name": name,
+                "reason": f"回撤 {dd:.2f}% 触及 {FORWARD_KILL_DRAWDOWN_PCT:.0f}% 熔断红线",
+            })
+        elif trading_days >= FORWARD_MIN_TRADING_DAYS and ex <= FORWARD_UNDERPERFORM_KILL_PCT:
+            breached.append({
+                "name": name,
+                "reason": f"满 {trading_days} 日跑输红利低波 {ex:+.2f}%（低于 {FORWARD_UNDERPERFORM_KILL_PCT:+.0f}% 淘汰线）",
+            })
+
+    primary_ex = float(primary.get("excess_vs_div_pct") or 0.0)
+    primary_ret = float(primary.get("return_pct") or 0.0)
+    primary_dd = float(primary.get("drawdown_pct") or 0.0)
+    progress_pct = round(min(100.0, (trading_days / float(FORWARD_MIN_TRADING_DAYS)) * 100.0), 1)
+
+    if breached:
+        status = "KILL_ALERT"
+        status_label = "触发风控熔断红线"
+        summary = "；".join(f"{b['name']}（{b['reason']}）" for b in breached)
+    elif trading_days >= FORWARD_MIN_TRADING_DAYS and primary_ex >= 0.0:
+        status = "READY_FOR_REVIEW"
+        status_label = "满观察期 · 可评审晋级"
+        summary = (
+            f"已累计 {trading_days} 交易日（≥{FORWARD_MIN_TRADING_DAYS} 日），主赛道 {primary['name']} "
+            f"累计 {primary_ret:+.2f}%（超额红利 {primary_ex:+.2f}%），未触及 {FORWARD_KILL_DRAWDOWN_PCT:.0f}% 回撤红线，"
+            "可人工评审是否由 shadow 晋级小仓实盘。"
+        )
+    else:
+        status = "OBSERVING"
+        status_label = "影子期静默观察中"
+        rem = max(0, FORWARD_MIN_TRADING_DAYS - trading_days)
+        summary = (
+            f"已累计 {trading_days}/{FORWARD_MIN_TRADING_DAYS} 交易日（距最低 3 个月观察期还差 {rem} 日，"
+            f"当前最深回撤 {worst_dd:.2f}%，距 {FORWARD_KILL_DRAWDOWN_PCT:.0f}% 熔断线安全）。"
+        )
+
+    return {
+        "status": status,
+        "status_label": status_label,
+        "trading_days": trading_days,
+        "min_days": FORWARD_MIN_TRADING_DAYS,
+        "target_days": FORWARD_TARGET_TRADING_DAYS,
+        "progress_pct": progress_pct,
+        "drawdown_kill_threshold_pct": FORWARD_KILL_DRAWDOWN_PCT,
+        "underperform_kill_pct": FORWARD_UNDERPERFORM_KILL_PCT,
+        "primary_sleeve": str(primary.get("name")),
+        "primary_return_pct": round(primary_ret, 2),
+        "primary_excess_vs_div_pct": round(primary_ex, 2),
+        "primary_drawdown_pct": round(primary_dd, 2),
+        "worst_tracked_drawdown_pct": round(worst_dd, 2),
+        "breached_sleeves": breached,
+        "summary": summary,
+    }
+
 
 def _read_json(path: Path) -> Optional[Dict[str, Any]]:
     if not path.exists():
@@ -180,6 +268,7 @@ def load_v6_lab_snapshot(
 
     return {
         "paper_tracking": paper_summary,
+        "forward_gate": evaluate_v6_forward_gate(paper_summary),
         "b1_signal": b1,
         "c_signal": c_sig,
         "satellite_a_events": satellite_a_summary,
@@ -205,6 +294,9 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
             lines.append(
                 f"- {sl['name']}：¥{sl['nav']:,.2f}（{sl['return_pct']:+.2f}% ｜ 超额红利 {sl['excess_vs_div_pct']:+.2f}%）｜ {holds}"
             )
+        gate = snapshot.get("forward_gate")
+        if isinstance(gate, dict):
+            lines.append(f"晋级门禁 [{gate.get('status_label')}]：{gate.get('summary')}")
     else:
         lines.append("前向纸面：尚未建账（运行 scripts/run_v6_daily_1430.py --paper-ledger 初始化）。")
 

@@ -31,8 +31,8 @@
 ### 3.1 账户、服务与计划任务实况
 
 1. **真实账本与零实仓纪律**：活跃主账户 `id=3`（`A股主账户-v6`，`华泰证券(不免五)`）保持 **¥13,000.00 全现金空仓**；根 `strategies.yaml` 已将 B1（`etf_cross_asset_r2_momentum`）与 C3（`high_dividend_momentum_9m`）机器锁死于 `shadow`（`promotion_cap=shadow`），将旧 `etf_momentum` 与 `cb_ytm_floor` 落为 `rejected`。
-2. **静默五赛道前向纸面验证台账**：`DSA_V6_CrossAsset_1430`（工作日 `14:25`，`LastTaskResult=0`，`.ps1` 纯 ASCII + 动态路径）默认 `--paper-ledger` 静默运行，逐日记录 `B1_跨资产ETF_VolAdj`、`C_主板真高股息9M_Top2`、`BENCH_红利低波512890`、`BENCH_沪深300_510300`（含 Tushare 自动除息日与自然日差别化红利税），并由 `v6_lab_service.py` 实时合成第 5 条赛道 `D_50_50_双引擎(合成)`。
-3. **Web 实验室与飞书命令**：常驻服务已重启并健康运行于 `http://127.0.0.1:8000`；修复 `api/app.py` 嵌套 SPA 相对资源 MIME 白屏与 `apps/dsa-web/src/api/index.ts` `camelcaseKeys` 误转空表缺陷，左侧「交易 → 模拟对比」（`/assistant/compare`）与飞书 `/v6验证` 全链路实测通过。
+2. **静默六赛道前向纸面验证与熔断门禁**：`DSA_V6_CrossAsset_1430`（工作日 `14:25`，`LastTaskResult=0`，`.ps1` 纯 ASCII + 动态路径）默认 `--paper-ledger` 静默运行，逐日记录 `B1_跨资产ETF_VolAdj`、`C_主板真高股息9M_Top2`、`BENCH_红利低波512890`、`BENCH_沪深300_510300` 与 `E_真13k双仓_B1+C低价`（含 Tushare 股票 `dividend` + ETF `fund_div` 免税分红与自然日差别化红利税），由 `v6_lab_service.py` 实时合成第 6 条赛道 `D_50_50_双引擎(合成)` 并评估 `forward_gate`（观察期静默，仅触及 `-20%` 回撤熔断或满 `60` 日里程碑推送单次提醒）。
+3. **Web 实验室与飞书命令**：常驻服务健康运行于 `http://127.0.0.1:8000`；修复 `api/app.py` 嵌套 SPA 相对资源 MIME 白屏与 `apps/dsa-web/src/api/index.ts` `camelcaseKeys` 误转空表缺陷，左侧「交易 → 模拟对比」（`/assistant/compare`）集成六赛道净值曲线/成交流水、晋级门禁、卫星 A 硬事件雷达、牛熊互补/跨周期/资金规模表与飞书 `/v6验证` 共源，全链路实测通过。
 4. **对比盘减负与灾备**：对比盘已由 18 槽精简至 6 个活槽（退役 12 槽并停用 `DSA_Deck_Precompute`），`compare_deck_audit.py` 跳过退役槽误报且结论为 **`正常`**；`backup_ledger.py` 已覆盖 `v6_paper_ledger.json` 等全部关键账本；已替换 10 个假镜像测试、清理 9 张孤儿图片。
 5. **交易日历关注项**：`exchange-calendars`（`4.13.4`）覆盖至 `2026-12-31`，12 月下旬官方发布 2027 休市安排后需例行升级。
 

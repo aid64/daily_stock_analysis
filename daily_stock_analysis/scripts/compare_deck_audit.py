@@ -1264,14 +1264,26 @@ def main() -> int:
         check("runner 日历兜底", "WARN", "%s；今日兜底状态无法确认" % _rfb_note)
     else:
         check("runner 日历兜底", "PASS", "%s；今日未观察到兜底" % _rfb_note)
-    # v6.0 四赛道前向纸面验证台账新鲜度检查（非阻断观测项）
+    # v6.0 六赛道前向纸面验证台账新鲜度与熔断门禁检查（非阻断观测项）
     _v6_p = PROJECT_DIR / "output" / "v6_paper_ledger.json"
     if _v6_p.exists():
         try:
             _v6_d = json.loads(_v6_p.read_text(encoding="utf-8"))
             _v6_marks = _v6_d.get("marks") or []
             _v6_last = _v6_marks[-1].get("date") if _v6_marks else "空"
-            check("v6 前向台账", "PASS", f"latest={_v6_last} 共 {len(_v6_marks)} 交易日")
+            _v6_sleeves = len(_v6_d.get("sleeves") or {})
+            check("v6 前向台账", "PASS", f"latest={_v6_last} 共 {len(_v6_marks)} 交易日 · {_v6_sleeves} 真实赛道")
+            try:
+                import sys as _sys
+                if str(PROJECT_DIR) not in _sys.path:
+                    _sys.path.insert(0, str(PROJECT_DIR))
+                from src.services.v6_lab_service import load_v6_lab_snapshot
+                _v6_gate = (load_v6_lab_snapshot(paper_ledger_path=_v6_p) or {}).get("forward_gate")
+                if isinstance(_v6_gate, dict):
+                    _g_st = "WARN" if _v6_gate.get("status") == "KILL_ALERT" else "PASS"
+                    check("v6 前向门禁", _g_st, f"{_v6_gate.get('status')} | {_v6_gate.get('summary')}")
+            except Exception as _gate_exc:  # noqa: BLE001
+                check("v6 前向门禁", "WARN", f"评估异常: {_gate_exc!r}")
         except Exception as _v6_exc:  # noqa: BLE001
             check("v6 前向台账", "WARN", f"解析失败: {_v6_exc!r}")
     _emit()

@@ -123,7 +123,7 @@ registered（登记：规则 + 适用资金与费率前提写清）
 | --- | --- | --- |
 | `compose()` 归并 / `adapters` / `evaluate_strategy_outputs` | 已建+测试，**未接入运行时** | 两套归并器并存；Wave 3 接入新集中动量买侧时统一收口 |
 | `apply_budget_gate`（mandate 预算帽） | 已建+测试；仅约束未接线的组合器买入腿 | 手工 `/买入` 与组合器口径未统一 |
-| `strategy_autostop` | service/API/dormant 回写齐备；**无管线调用点、无运行数据源** | 策略劣化不会自动暂停（仅手动/API 触发） |
+| `strategy_autostop` / `v6_forward_gate` | `strategy_autostop` 保持 API/手动触发；**v6.0 前向验证已接线 `evaluate_v6_forward_gate()`**（`run_v6_daily_1430.py --paper-ledger`、`v6_lab_service.py`、`/assistant/compare` 与 `/v6验证`） | 影子期观察日静默追踪，触及 `-20%` 回撤红线或满 `60` 日可评审里程碑时自动经 `strategy_autostop` 路由去重提醒 |
 | `strategy_intake` 裁决报告 | **已打通**（`build_v6_intake_verdicts.py` → `output/strategy_intake/` → `strategy_intake.py`） | B1/C3 已签发 `promote(cap=shadow)`、旧 `etf_momentum`/`cb_ytm_floor` 已签发 `reject`；满 3–6 个月前向证据后再评估 `shadow → active` |
 
 ---

@@ -1,5 +1,5 @@
 // -*- coding: utf-8 -*-
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UiLanguageProvider } from '../../contexts/UiLanguageContext';
 
@@ -89,6 +89,191 @@ describe('SimulationComparePage', () => {
     expect(screen.getByText('127.8')).toBeInTheDocument();
     expect(screen.getByText('-0.16%')).toBeInTheDocument();
     expect(screen.getByText('未回填')).toBeInTheDocument();
+  });
+
+  it('requests assistant endpoints with skipCamelCase and renders full v6 lab panels', async () => {
+    const v6LabResponse = {
+      paper_tracking: {
+        start_date: '2026-12-04',
+        latest_date: '2026-12-04',
+        trading_days: 1,
+        initial_capital: 13000,
+        sleeves: [
+          {
+            name: 'E_真13k双仓_B1+C低价',
+            nav: 12972.3,
+            return_pct: -0.21,
+            excess_vs_div_pct: -0.08,
+            drawdown_pct: -0.21,
+            trades: 3,
+            total_fees: 15.0,
+            positions: { '159985.SZ': { shares: 2900 }, '601838.SH': { shares: 100 } },
+          },
+        ],
+        marks_series: [
+          { date: '2026-12-04', returns_pct: { 'E_真13k双仓_B1+C低价': -0.21 } },
+        ],
+        recent_trades: [
+          {
+            sleeve: 'E_真13k双仓_B1+C低价',
+            date: '2026-12-04',
+            side: 'BUY',
+            symbol: '601838.SH',
+            shares: 100,
+            price: 21.3013,
+            fee: 5.0,
+          },
+        ],
+      },
+      forward_gate: {
+        status: 'OBSERVING',
+        status_label: '影子期静默观察中',
+        trading_days: 1,
+        min_days: 60,
+        target_days: 120,
+        progress_pct: 1.7,
+        drawdown_kill_threshold_pct: -20.0,
+        underperform_kill_pct: -10.0,
+        primary_sleeve: 'E_真13k双仓_B1+C低价',
+        primary_return_pct: -0.21,
+        primary_excess_vs_div_pct: -0.08,
+        primary_drawdown_pct: -0.21,
+        worst_tracked_drawdown_pct: -0.21,
+        breached_sleeves: [],
+        summary: '已累计 1/60 交易日（距最低 3 个月观察期还差 59 日）。',
+      },
+      b1_signal: {
+        data_as_of: '2026-12-04',
+        selected: ['159985.SZ'],
+        blocked_high_premium: [{ symbol: '513100.SH', name: '纳指ETF国泰', premium_pct: 15.9 }],
+        qdii_substitutions: [
+          {
+            blocked_symbol: '513100.SH',
+            substitute_symbol: '513520.SH',
+            substitute_name: '日经ETF',
+            substitute_premium_pct: 2.63,
+          },
+        ],
+      },
+      c_signal: {
+        rebalance_ym: '202612',
+        selected_details: [
+          { symbol: '601838.SH', name: '成都银行', industry: '银行', dv_ttm_pct: 6.75, pe_ttm: 6.46, mom_pct: 39.21 },
+        ],
+      },
+      satellite_a_events: {
+        state_available: true,
+        last_scan_at: '2026-12-06 10:30:00',
+        seen_count: 22,
+        total_recent: 2,
+        main_board_count: 1,
+        arbitrage_count: 1,
+        events: [
+          {
+            fingerprint: '600491:a',
+            code: '600491',
+            name: 'ST龙元',
+            title: '以3.10元/股要约收购公告',
+            notice_date: '20261206',
+            url: 'https://example.com/1',
+            keyword: '要约收购',
+            signal_class: 'arbitrage',
+            spread_pct: 8.77,
+            main_board_eligible: true,
+          },
+          {
+            fingerprint: '688496:b',
+            code: '688496',
+            name: '科创样例',
+            title: '现金选择权公告',
+            notice_date: '20261205',
+            url: 'https://example.com/2',
+            keyword: '现金选择权',
+            signal_class: 'unknown',
+            spread_pct: null,
+            main_board_eligible: false,
+          },
+        ],
+      },
+      direction_comparison: {
+        dsr_n_trials: 17,
+        strategies: {
+          '方向B1: 跨资产ETF(Score/Vol Top1)': {
+            cagr_pct: 26.23, mdd_pct: -15.45, sharpe: 1.11, calmar: 1.7,
+            dsr_prob: 0.922, worst_year_pct: 2.1, pos_years: '8/8', verdict: '推荐主引擎',
+          },
+        },
+      },
+      walk_forward_audit: {
+        walk_forward_oos_2020_2026: {
+          B1_WF_OOS: { cagr_pct: 25.53, mdd_pct: -16.29, sharpe: 1.08 },
+          C_WF_OOS: { cagr_pct: 35.28, mdd_pct: -25.6, sharpe: 1.15 },
+          D_50_50_WF_OOS: { cagr_pct: 32.28, mdd_pct: -13.49, sharpe: 1.49 },
+        },
+        block_bootstrap_95ci_2019_2026: {
+          D_50_50_WF_OOS: { cagr_ci95_pct: [16.81, 50.83], sharpe_ci95: [0.93, 2.12], prob_beat_512890: 0.99 },
+        },
+        regime_breakdown_vs_hs300: {
+          C3_HighDiv9M: {
+            'bear_months(HS300<-2%)': { months: 29, avg_monthly_pct: 4.08, win_rate_pct: 69.0 },
+          },
+        },
+      },
+      stress_audit: {
+        b1_stress_tests: {
+          sub_513520_no_513100: { cagr_pct: 17.44, mdd_pct: -27.14, sharpe: 0.76, calmar: 0.64 },
+        },
+        c3_stress_tests: {
+          leave_top5_out: { cagr_pct: 24.86, mdd_pct: -29.39, sharpe: 0.94, calmar: 0.85 },
+        },
+        subperiod_stability: {
+          D_50_50_Blend: {
+            '2019_2022': { cagr_pct: 23.31, mdd_pct: -9.15, sharpe: 1.18 },
+            '2023_2026': { cagr_pct: 35.0, mdd_pct: -6.81, sharpe: 1.67 },
+          },
+        },
+        capital_scaling: {
+          cap_13000: {
+            B1: { cagr_pct: 26.23, mdd_pct: -15.45, sharpe: 1.11, calmar: 1.7, fee_drag_pct_of_cap: 16.02 },
+            C3: { cagr_pct: 28.65, mdd_pct: -15.44, sharpe: 1.08, calmar: 1.86, fee_drag_pct_of_cap: 14.14 },
+            D_50_50: { cagr_pct: 29.14, mdd_pct: -9.15, sharpe: 1.43, calmar: 3.19 },
+          },
+        },
+        true_13k_single_account_split: {
+          split_13k_6500b1_6500c_top2_px28: { cagr_pct: 28.08, mdd_pct: -11.81, sharpe: 1.4, calmar: 2.38 },
+        },
+      },
+    };
+    get.mockImplementation((url: string) => {
+      if (url.includes('/v6-lab')) {
+        return Promise.resolve({ data: v6LabResponse });
+      }
+      return Promise.resolve({ data: comparisonResponse });
+    });
+
+    const SimulationComparePage = (await import('../SimulationComparePage')).default;
+    renderPage(<SimulationComparePage />);
+
+    // 核心回归防线：assistantApi 必须显式传 skipCamelCase: true，防止动态中文/代码键被破坏
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledWith('/api/v1/assistant/v6-lab', { skipCamelCase: true });
+      expect(get).toHaveBeenCalledWith('/api/v1/assistant/comparison', { skipCamelCase: true });
+    });
+
+    // 晋级门禁、6 赛道、B1 替补、C3 行业、卫星 A 主板/非主板徽标、牛熊互补与资金扩展均正常渲染
+    expect(await screen.findByText(/晋级准入与熔断门禁/)).toBeInTheDocument();
+    expect(screen.getByText(/观察进度 1 \/ 60 交易日/)).toBeInTheDocument();
+    expect(screen.getByText(/日经ETF\(513520\.SH \+2\.63%\)/)).toBeInTheDocument();
+    expect(screen.getByText(/成都银行 \(601838\.SH · 银行\)/)).toBeInTheDocument();
+    expect(screen.getByText('主板可参与')).toBeInTheDocument();
+    expect(screen.getByText('非主板/无权限')).toBeInTheDocument();
+    expect(screen.getByText('锁定价差 +8.77%')).toBeInTheDocument();
+    expect(screen.getByText(/\+4\.08% \(69%\)/)).toBeInTheDocument();
+    expect(screen.getByText('¥1.3 万 (当前)')).toBeInTheDocument();
+
+    // 可展开虚拟成交流水
+    fireEvent.click(screen.getByText(/展开最近 1 笔虚拟成交/));
+    expect(screen.getByText('21.3013')).toBeInTheDocument();
   });
 });
 

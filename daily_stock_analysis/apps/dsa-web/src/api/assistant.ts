@@ -116,6 +116,24 @@ export interface V6SatelliteAEvents {
   events: V6SatelliteAEvent[];
 }
 
+export interface V6ForwardGate {
+  status: 'OBSERVING' | 'KILL_ALERT' | 'READY_FOR_REVIEW' | string;
+  status_label: string;
+  trading_days: number;
+  min_days: number;
+  target_days: number;
+  progress_pct: number;
+  drawdown_kill_threshold_pct: number;
+  underperform_kill_pct: number;
+  primary_sleeve: string;
+  primary_return_pct: number;
+  primary_excess_vs_div_pct: number;
+  primary_drawdown_pct: number;
+  worst_tracked_drawdown_pct: number;
+  breached_sleeves: Array<{ name: string; reason: string }>;
+  summary: string;
+}
+
 export interface V6LabSnapshot {
   paper_tracking: {
     start_date: string | null;
@@ -137,6 +155,7 @@ export interface V6LabSnapshot {
       fee: number;
     }>;
   } | null;
+  forward_gate?: V6ForwardGate | null;
   b1_signal: {
     data_as_of?: string;
     selected?: string[];

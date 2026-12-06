@@ -298,3 +298,53 @@ def test_v6_lab_exposes_marks_series_and_recent_trades(tmp_path):
     assert len(trades) == 2
     assert trades[0]["date"] == "2026-12-07" and trades[0]["side"] == "DIVIDEND"
     assert trades[1]["date"] == "2026-12-04" and trades[1]["side"] == "BUY"
+
+
+def test_v6_forward_gate_states():
+    """验证前向晋级与风控熔断门禁的三种确定性裁决：OBSERVING / KILL_ALERT / READY_FOR_REVIEW。"""
+    from src.services.v6_lab_service import evaluate_v6_forward_gate, render_v6_lab_text
+
+    # 1) 观察期安全状态
+    obs = evaluate_v6_forward_gate({
+        "trading_days": 10,
+        "sleeves": [
+            {"name": "E_真13k双仓_B1+C低价", "return_pct": 1.2, "excess_vs_div_pct": 0.5, "drawdown_pct": -1.5},
+            {"name": "B1_跨资产ETF_VolAdj", "return_pct": 1.5, "excess_vs_div_pct": 0.8, "drawdown_pct": -2.1},
+        ],
+    })
+    assert obs["status"] == "OBSERVING"
+    assert obs["breached_sleeves"] == []
+    assert obs["worst_tracked_drawdown_pct"] == -2.1
+
+    # 2) 回撤触及 -20% 熔断红线
+    kill_dd = evaluate_v6_forward_gate({
+        "trading_days": 15,
+        "sleeves": [
+            {"name": "E_真13k双仓_B1+C低价", "return_pct": -12.0, "excess_vs_div_pct": -4.0, "drawdown_pct": -12.5},
+            {"name": "B1_跨资产ETF_VolAdj", "return_pct": -21.0, "excess_vs_div_pct": -9.0, "drawdown_pct": -21.0},
+        ],
+    })
+    assert kill_dd["status"] == "KILL_ALERT"
+    assert len(kill_dd["breached_sleeves"]) == 1
+    assert kill_dd["breached_sleeves"][0]["name"] == "B1_跨资产ETF_VolAdj"
+
+    # 3) 满 60 交易日但跑输基准 > 10pp 触发淘汰红线
+    kill_lag = evaluate_v6_forward_gate({
+        "trading_days": 65,
+        "sleeves": [
+            {"name": "E_真13k双仓_B1+C低价", "return_pct": -2.0, "excess_vs_div_pct": -11.5, "drawdown_pct": -8.0},
+        ],
+    })
+    assert kill_lag["status"] == "KILL_ALERT"
+
+    # 4) 满 60 交易日、跑赢基准且回撤安全 -> READY_FOR_REVIEW
+    ready = evaluate_v6_forward_gate({
+        "trading_days": 60,
+        "sleeves": [
+            {"name": "E_真13k双仓_B1+C低价", "return_pct": 8.4, "excess_vs_div_pct": 3.2, "drawdown_pct": -4.5},
+            {"name": "B1_跨资产ETF_VolAdj", "return_pct": 9.1, "excess_vs_div_pct": 3.9, "drawdown_pct": -6.0},
+        ],
+    })
+    assert ready["status"] == "READY_FOR_REVIEW"
+    rendered = render_v6_lab_text({"paper_tracking": {"start_date": "2026-12-04", "latest_date": "2027-03-10", "trading_days": 60, "initial_capital": 13000, "sleeves": []}, "forward_gate": ready})
+    assert "晋级门禁 [满观察期 · 可评审晋级]" in rendered

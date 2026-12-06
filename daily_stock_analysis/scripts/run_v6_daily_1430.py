@@ -354,6 +354,38 @@ def main(argv: list[str] | None = None) -> int:
             ],
             "update_v6_paper_ledger",
         )
+        # 前向晋级与风控熔断门禁：日常 OBSERVING 保持绝对静默；仅触发 -20% 回撤熔断或
+        # 首次达成 60 交易日可评审里程碑时发送单次去重飞书提醒（失败不影响主任务）。
+        try:
+            from src.services.v6_lab_service import load_v6_lab_snapshot
+
+            gate = (load_v6_lab_snapshot() or {}).get("forward_gate")
+            if isinstance(gate, dict):
+                g_status = str(gate.get("status") or "OBSERVING")
+                logger.info("[v6-gate] %s: %s", g_status, gate.get("summary"))
+                should_alert = (
+                    g_status == "KILL_ALERT"
+                    or (
+                        g_status == "READY_FOR_REVIEW"
+                        and int(gate.get("trading_days") or 0) == int(gate.get("min_days") or 60)
+                    )
+                )
+                if should_alert:
+                    from src.notification import NotificationService
+
+                    title = (
+                        "【v6.0 前向验证触发风控熔断】"
+                        if g_status == "KILL_ALERT"
+                        else "【v6.0 前向验证满 60 日 · 可人工评审晋级】"
+                    )
+                    NotificationService().send(
+                        f"{title}\n{gate.get('summary')}\n详见 Web `/assistant/compare` 或飞书 `/v6验证`。",
+                        route_type="strategy_autostop",
+                        severity="critical" if g_status == "KILL_ALERT" else "warning",
+                        dedup_key=f"v6_forward_gate:{g_status}:{today.isoformat()}",
+                    )
+        except Exception as exc:  # noqa: BLE001 - 门禁提醒失败不拖垮每日纸面记账
+            logger.warning("[v6-gate] 前向门禁检查/告警异常（已跳过）: %r", exc)
 
     render_cmd = [
         py_exe,

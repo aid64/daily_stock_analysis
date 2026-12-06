@@ -107,6 +107,7 @@ export default function SimulationComparePage() {
   }, []);
 
   const paper = v6Lab?.paper_tracking ?? null;
+  const forwardGate = v6Lab?.forward_gate ?? null;
   const b1Sig = v6Lab?.b1_signal ?? null;
   const cSig = v6Lab?.c_signal ?? null;
   const satA = v6Lab?.satellite_a_events ?? null;
@@ -155,6 +156,39 @@ export default function SimulationComparePage() {
                   每赛道 ¥{paper.initial_capital.toLocaleString()} · 华泰不免五最低 ¥5 + 印花税 + 0.2% 滑点
                 </span>
               </div>
+              {forwardGate ? (
+                <div
+                  className={
+                    forwardGate.status === 'KILL_ALERT'
+                      ? 'mb-3 rounded-md border border-rose-500/40 bg-rose-500/10 p-3 text-xs'
+                      : forwardGate.status === 'READY_FOR_REVIEW'
+                        ? 'mb-3 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs'
+                        : 'mb-3 rounded-md border bg-muted/40 p-3 text-xs'
+                  }
+                >
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      晋级准入与熔断门禁（shadow → active）：{forwardGate.status_label}
+                    </span>
+                    <span className="text-muted-foreground">
+                      观察进度 {forwardGate.trading_days} / {forwardGate.min_days} 交易日（{forwardGate.progress_pct.toFixed(1)}% · 完整目标 {forwardGate.target_days} 日）
+                    </span>
+                  </div>
+                  <div className="mb-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className={
+                        forwardGate.status === 'KILL_ALERT'
+                          ? 'h-full bg-rose-500'
+                          : forwardGate.status === 'READY_FOR_REVIEW'
+                            ? 'h-full bg-emerald-500'
+                            : 'h-full bg-sky-500'
+                      }
+                      style={{ width: `${Math.max(2, Math.min(100, forwardGate.progress_pct))}%` }}
+                    />
+                  </div>
+                  <p className="text-muted-foreground">{forwardGate.summary}</p>
+                </div>
+              ) : null}
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b text-left text-muted-foreground">
