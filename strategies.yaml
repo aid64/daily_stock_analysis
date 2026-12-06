@@ -109,6 +109,21 @@ strategies:
       max_per_industry: 1
       rebalance_buffer_rank: 2
 
+  - id: event_arbitrage_satellite_a
+    name: 卫星 A：要约收购 / 吸收合并 / 现金选择权硬事件监控
+    tier: satellite
+    risk: low
+    status: shadow
+    source: 东财全市场日公告流（src/services/event_arbitrage_monitor.py）+ 巴菲特套利四问 / 格雷厄姆年化公式
+    evidence: |
+      确定性合约价差事件（非预测性回测策略），由 EventArbitrageMonitorService 周期扫描并做假套利排除、
+      主板权限标注（排除 688*/30*/北交所无权限标的）与 14 日结构化事件持久化，供 /assistant/compare 与飞书 /v6验证 雷达审阅。
+    params:
+      lookback_days: 1
+      state_retention_days: 7
+      recent_events_retention_days: 14
+      main_board_only_flag: true
+
   # ── 低风险层（registered：待换源复现后 shadow → active；已证伪项转 rejected）──
   - id: cb_ytm_floor
     name: 转债高YTM底仓

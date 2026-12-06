@@ -17,10 +17,11 @@
 
 from __future__ import annotations
 
-import math
 import hashlib
 import json
 import logging
+import math
+import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -49,6 +50,20 @@ NOISE_PATTERNS: tuple[str, ...] = (
 
 # 状态文件保留天数（超过该天数的 seen 记录会被清理）
 STATE_RETENTION_DAYS = 7
+# 结构化最近事件列表保留天数与最大条数（供 v6.0 验证实验室 / 飞书雷达只读消费）
+RECENT_EVENTS_RETENTION_DAYS = 14
+MAX_RECENT_EVENTS = 20
+
+# 主板股票代码前缀（不含科创板 688/689、创业板 300/301、北交所 43/83/87/92）
+MAIN_BOARD_PREFIXES: tuple[str, ...] = (
+    "600", "601", "603", "605", "000", "001", "002", "003",
+)
+
+
+def is_main_board_stock(code: str) -> bool:
+    """判断 6 位 A 股代码是否属于沪深主板（用于无双创/北交所权限账户标注）。"""
+    base = str(code or "").strip().split(".")[0]
+    return len(base) == 6 and base.isdigit() and base.startswith(MAIN_BOARD_PREFIXES)
 
 # 巴菲特套利四问（1988 致股东信），推送时附带提醒用户自查
 BUFFETT_FOUR_QUESTIONS = (
@@ -93,8 +108,8 @@ def extract_offer_price(title: str) -> Optional[float]:
 
     for pattern in (
         r"(\d+(?:\.\d+)?)\s*元/股",
-        r"要约价格[为约]?\s*(\d+(?:\.\d+)?)\s*元",
-        r"价格[为]\s*(\d+(?:\.\d+)?)\s*元",
+        r"(?:要约|收购|行权|现金选择权)价格[为约]?\s*(?:人民币)?\s*(\d+(?:\.\d+)?)\s*元",
+        r"价格[为]\s*(?:人民币)?\s*(\d+(?:\.\d+)?)\s*元",
     ):
         match = re.search(pattern, title)
         if match:
@@ -102,7 +117,7 @@ def extract_offer_price(title: str) -> Optional[float]:
                 value = float(match.group(1))
             except ValueError:
                 continue
-            if value > 0:
+            if math.isfinite(value) and value > 0:
                 return value
     return None
 
@@ -164,6 +179,27 @@ class _EventItem:
         digest = hashlib.md5(self.url.encode("utf-8"), usedforsecurity=False).hexdigest()
         return f"{self.code}:{digest}"
 
+    def to_record(self) -> Dict[str, Any]:
+        """序列化为结构化事件字典，供 v6.0 卫星 A 雷达持久化展示。"""
+        spread: Optional[float] = None
+        if self.spread_pct is not None and math.isfinite(self.spread_pct):
+            spread = round(float(self.spread_pct), 2)
+        return {
+            "fingerprint": self.fingerprint,
+            "code": self.code,
+            "name": self.name,
+            "title": self.title,
+            "notice_type": self.notice_type,
+            "notice_date": str(self.notice_date or "").replace("-", "")[:8],
+            "url": self.url,
+            "keyword": self.keyword,
+            "offer_price": self.offer_price,
+            "current_price": self.current_price,
+            "signal_class": self.signal_class or "unknown",
+            "spread_pct": spread,
+            "main_board_eligible": is_main_board_stock(self.code),
+        }
+
 
 class EventArbitrageMonitorService:
     """事件套利监控：公告扫描 → 关键词过滤 → 去重 → 推送。"""
@@ -196,6 +232,8 @@ class EventArbitrageMonitorService:
             project_root / "data" / "cache" / "event_arbitrage_state.json"
         )
         self._seen: Optional[Dict[str, str]] = None  # fingerprint -> notice_date
+        self._recent_events: List[Dict[str, Any]] = []
+        self._last_scan_at: Optional[str] = None
         # 2026-11-27 加：已扫完的公告日期 -> 抓到的原始 records。
         #
         # _fetch_announcements() 每次调用 ak.stock_notice_report() 拉全市场公告，
@@ -230,33 +268,91 @@ class EventArbitrageMonitorService:
     # 状态持久化
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _normalize_yyyymmdd(raw: Any) -> str:
+        """将 YYYY-MM-DD 或 YYYYMMDD 归一化为 8 位数字串；异常值返回空串。"""
+        text = str(raw or "").strip().replace("-", "")[:8]
+        return text if len(text) == 8 and text.isdigit() else ""
+
     def _load_state(self) -> Dict[str, str]:
         if self._seen is not None:
             return self._seen
         seen: Dict[str, str] = {}
+        recent_events: List[Dict[str, Any]] = []
+        last_scan_at: Optional[str] = None
         try:
             if self.state_path.exists():
                 raw = json.loads(self.state_path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict) and isinstance(raw.get("seen"), dict):
-                    seen = {str(k): str(v) for k, v in raw["seen"].items()}
+                if isinstance(raw, dict):
+                    if isinstance(raw.get("seen"), dict):
+                        seen = {str(k): str(v) for k, v in raw["seen"].items()}
+                    if isinstance(raw.get("recent_events"), list):
+                        recent_events = [
+                            dict(item) for item in raw["recent_events"]
+                            if isinstance(item, dict) and item.get("fingerprint")
+                        ]
+                    if isinstance(raw.get("last_scan_at"), str):
+                        last_scan_at = raw["last_scan_at"]
         except (OSError, ValueError) as exc:
             logger.warning("[EventArbitrageMonitor] 状态文件读取失败（按空状态处理）: %s", exc)
         self._seen = seen
+        self._recent_events = recent_events
+        self._last_scan_at = last_scan_at
         return seen
+
+    def _merge_recent_events(self, fresh: List[_EventItem]) -> None:
+        """将本轮富化后的新事件合并进 recent_events（按指纹去重，新优先）。"""
+        by_fp: Dict[str, Dict[str, Any]] = {}
+        for rec in self._recent_events:
+            fp = str(rec.get("fingerprint") or "")
+            if fp:
+                by_fp[fp] = rec
+        for item in fresh:
+            by_fp[item.fingerprint] = item.to_record()
+        self._recent_events = list(by_fp.values())
 
     def _save_state(self) -> None:
         if self._seen is None:
             return
-        # 清理过期记录，防止文件无限增长
+        # 清理过期记录，防止文件无限增长（统一 8 位 YYYYMMDD 口径，修复原
+        # YYYYMMDD 与 YYYY-MM-DD 字典序比较导致永远不清理的缺陷）
         today = self.now_provider()
-        cutoff = (today - timedelta(days=STATE_RETENTION_DAYS)).isoformat()
-        pruned = {k: v for k, v in self._seen.items() if v >= cutoff}
+        seen_cutoff = (today - timedelta(days=STATE_RETENTION_DAYS)).strftime("%Y%m%d")
+        pruned: Dict[str, str] = {}
+        for k, v in self._seen.items():
+            norm = self._normalize_yyyymmdd(v)
+            if norm and norm >= seen_cutoff:
+                pruned[k] = norm
         self._seen = pruned
+
+        recent_cutoff = (today - timedelta(days=RECENT_EVENTS_RETENTION_DAYS)).strftime("%Y%m%d")
+        kept_recent: List[Dict[str, Any]] = []
+        for rec in self._recent_events:
+            norm = self._normalize_yyyymmdd(rec.get("notice_date"))
+            if norm and norm >= recent_cutoff:
+                rec_copy = dict(rec)
+                rec_copy["notice_date"] = norm
+                if "main_board_eligible" not in rec_copy:
+                    rec_copy["main_board_eligible"] = is_main_board_stock(str(rec_copy.get("code") or ""))
+                kept_recent.append(rec_copy)
+        kept_recent.sort(
+            key=lambda r: (str(r.get("notice_date") or ""), str(r.get("fingerprint") or "")),
+            reverse=True,
+        )
+        self._recent_events = kept_recent[:MAX_RECENT_EVENTS]
+
+        payload: Dict[str, Any] = {
+            "seen": pruned,
+            "last_scan_at": self._last_scan_at,
+            "recent_events": self._recent_events,
+        }
         try:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
-            self.state_path.write_text(
-                json.dumps({"seen": pruned}, ensure_ascii=False), encoding="utf-8"
+            tmp_path = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
+            tmp_path.write_text(
+                json.dumps(payload, ensure_ascii=False), encoding="utf-8"
             )
+            os.replace(tmp_path, self.state_path)
         except OSError as exc:
             logger.warning("[EventArbitrageMonitor] 状态文件写入失败（不影响本轮推送）: %s", exc)
 
@@ -371,7 +467,8 @@ class EventArbitrageMonitorService:
 
         lines: List[str] = []
         for item in events[:10]:  # 单条消息最多 10 条，防超长
-            lines.append(f"**{item.name} ({item.code})** — 命中 [{item.keyword}]")
+            board_tag = "" if is_main_board_stock(item.code) else " [非主板/无权限]"
+            lines.append(f"**{item.name} ({item.code})** — 命中 [{item.keyword}]{board_tag}")
             lines.append(f"- 公告：{item.title}")
             if item.signal_class == "arbitrage":
                 lines.append(
@@ -460,6 +557,8 @@ class EventArbitrageMonitorService:
         if dispatched:
             for item in fresh:
                 seen[item.fingerprint] = item.notice_date.replace("-", "")
+            self._merge_recent_events(fresh)
+            self._last_scan_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             self._save_state()
             stats["notified"] = len(fresh)
         return stats

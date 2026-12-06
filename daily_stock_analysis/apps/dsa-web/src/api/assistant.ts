@@ -90,6 +90,32 @@ export interface V6DirectionRow {
   verdict?: string;
 }
 
+export interface V6SatelliteAEvent {
+  fingerprint: string;
+  code: string;
+  name: string;
+  title: string;
+  notice_type?: string;
+  notice_date: string;
+  url: string;
+  keyword: string;
+  offer_price?: number | null;
+  current_price?: number | null;
+  signal_class?: 'arbitrage' | 'speculative' | 'unknown' | string;
+  spread_pct?: number | null;
+  main_board_eligible?: boolean;
+}
+
+export interface V6SatelliteAEvents {
+  state_available: boolean;
+  last_scan_at?: string | null;
+  seen_count: number;
+  total_recent: number;
+  main_board_count: number;
+  arbitrage_count: number;
+  events: V6SatelliteAEvent[];
+}
+
 export interface V6LabSnapshot {
   paper_tracking: {
     start_date: string | null;
@@ -97,6 +123,19 @@ export interface V6LabSnapshot {
     trading_days: number;
     initial_capital: number;
     sleeves: V6PaperSleeve[];
+    marks_series?: Array<{
+      date: string;
+      returns_pct: Record<string, number>;
+    }>;
+    recent_trades?: Array<{
+      sleeve: string;
+      date: string;
+      side: string;
+      symbol: string;
+      shares: number;
+      price: number;
+      fee: number;
+    }>;
   } | null;
   b1_signal: {
     data_as_of?: string;
@@ -123,6 +162,7 @@ export interface V6LabSnapshot {
       mom_pct: number;
     }>;
   } | null;
+  satellite_a_events?: V6SatelliteAEvents | null;
   direction_comparison: {
     dsr_n_trials?: number;
     strategies?: Record<string, V6DirectionRow>;
@@ -133,12 +173,20 @@ export interface V6LabSnapshot {
       string,
       { cagr_ci95_pct: [number, number]; sharpe_ci95: [number, number]; prob_beat_512890: number }
     >;
+    regime_breakdown_vs_hs300?: Record<
+      string,
+      Record<string, { months: number; avg_monthly_pct: number; win_rate_pct: number }>
+    >;
   } | null;
   stress_audit?: {
     generated_at?: string;
     b1_stress_tests?: Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar: number }>;
     c3_stress_tests?: Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar: number; excluded?: string[] }>;
-    subperiod_stability?: Record<string, Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number }>>;
+    subperiod_stability?: Record<string, Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar?: number }>>;
+    capital_scaling?: Record<
+      string,
+      Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar: number; fee_drag_pct_of_cap?: number }>
+    >;
     true_13k_single_account_split?: Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar: number }>;
   } | null;
 }

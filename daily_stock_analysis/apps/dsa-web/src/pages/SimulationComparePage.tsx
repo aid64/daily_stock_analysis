@@ -1,6 +1,16 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
   assistantApi,
   type SimulationComparison,
   type V6LabSnapshot,
@@ -38,6 +48,29 @@ const STRESS_LABELS: Record<string, string> = {
   scaled_26k_13kb1_13kc_top2: '扩容 ¥26k 双仓 (13k B1 + 13k C Top2)',
 };
 
+const REGIME_STRATEGY_LABELS: Record<string, string> = {
+  BENCH_512890: '红利低波基准 (512890)',
+  B1_ScoreVol: '主引擎 B1 (跨资产 ETF)',
+  C3_HighDiv9M: '副引擎 C3 (主板真高股息)',
+  D_50_50_WF_OOS: '双引擎 50/50 (WF OOS)',
+  D_50_50_Blend: '双引擎 50/50 组合',
+};
+
+const CAPITAL_TIER_LABELS: Record<string, string> = {
+  cap_13000: '¥1.3 万 (当前)',
+  cap_50000: '¥5 万',
+  cap_200000: '¥20 万',
+};
+
+const SLEEVE_CHART_SERIES: Array<{ key: string; label: string; color: string; dashed?: boolean }> = [
+  { key: 'E_真13k双仓_B1+C低价', label: '真13k双仓', color: '#0ea5e9' },
+  { key: 'D_50_50_双引擎(合成)', label: '50/50合成', color: '#8b5cf6' },
+  { key: 'B1_跨资产ETF_VolAdj', label: 'B1跨资产', color: '#10b981' },
+  { key: 'C_主板真高股息9M_Top2', label: 'C高股息', color: '#f59e0b' },
+  { key: 'BENCH_红利低波512890', label: '红利低波', color: '#64748b', dashed: true },
+  { key: 'BENCH_沪深300_510300', label: '沪深300', color: '#94a3b8', dashed: true },
+];
+
 export default function SimulationComparePage() {
   const { t } = useUiLanguage();
   const [comparison, setComparison] = useState<SimulationComparison | null>(null);
@@ -45,6 +78,7 @@ export default function SimulationComparePage() {
   const [error, setError] = useState<ParsedApiError | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [showPaperTrades, setShowPaperTrades] = useState(false);
 
   const load = async () => {
     setRefreshing(true);
@@ -75,9 +109,19 @@ export default function SimulationComparePage() {
   const paper = v6Lab?.paper_tracking ?? null;
   const b1Sig = v6Lab?.b1_signal ?? null;
   const cSig = v6Lab?.c_signal ?? null;
+  const satA = v6Lab?.satellite_a_events ?? null;
   const dirRows = Object.entries(v6Lab?.direction_comparison?.strategies ?? {});
   const wfOos = v6Lab?.walk_forward_audit?.walk_forward_oos_2020_2026 ?? null;
   const bootCi = v6Lab?.walk_forward_audit?.block_bootstrap_95ci_2019_2026 ?? null;
+  const regimeBreakdown = v6Lab?.walk_forward_audit?.regime_breakdown_vs_hs300 ?? null;
+  const subperiodStability = v6Lab?.stress_audit?.subperiod_stability ?? null;
+  const capitalScaling = v6Lab?.stress_audit?.capital_scaling ?? null;
+  const marksSeries = paper?.marks_series ?? [];
+  const recentTrades = paper?.recent_trades ?? [];
+  const chartData = marksSeries.map((pt) => ({
+    date: pt.date,
+    ...pt.returns_pct,
+  }));
 
   return (
     <AppPage>
@@ -142,6 +186,83 @@ export default function SimulationComparePage() {
                   })}
                 </tbody>
               </table>
+              {chartData.length >= 2 ? (
+                <div className="mt-4 border-t pt-3">
+                  <div className="mb-2 flex items-baseline justify-between">
+                    <span className="text-xs font-semibold">前向累计收益走势（%）</span>
+                    <span className="text-xs text-muted-foreground">虚线为被动基准 · 实线为主动 / 组合赛道</span>
+                  </div>
+                  <div className="h-56 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={chartData} margin={{ top: 6, right: 12, left: -12, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.25} />
+                        <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                        <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => `${v}%`} />
+                        <Tooltip formatter={(value) => (typeof value === 'number' ? `${value >= 0 ? '+' : ''}${value.toFixed(2)}%` : '-')} />
+                        <Legend wrapperStyle={{ fontSize: 11 }} />
+                        {SLEEVE_CHART_SERIES.map((s) => (
+                          <Line
+                            key={s.key}
+                            type="monotone"
+                            dataKey={s.key}
+                            name={s.label}
+                            stroke={s.color}
+                            strokeWidth={s.dashed ? 1.5 : 2}
+                            strokeDasharray={s.dashed ? '4 4' : undefined}
+                            dot={false}
+                            connectNulls
+                          />
+                        ))}
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-3 border-t pt-2 text-xs text-muted-foreground">
+                  前向净值曲线将在累计 ≥ 2 个交易日后自动绘制（当前已建账第 {chartData.length} 个交易日，工作日 14:25 自动静默更新）。
+                </p>
+              )}
+              {recentTrades.length > 0 ? (
+                <div className="mt-3 border-t pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowPaperTrades((prev) => !prev)}
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    {showPaperTrades ? '收起' : '展开'}最近 {recentTrades.length} 笔虚拟成交 / 分红流水
+                  </button>
+                  {showPaperTrades ? (
+                    <div className="mt-2 overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="border-b text-left text-muted-foreground">
+                            <th className="py-1 pr-2">日期</th>
+                            <th className="py-1 pr-2">赛道</th>
+                            <th className="py-1 pr-2">方向</th>
+                            <th className="py-1 pr-2">标的</th>
+                            <th className="py-1 pr-2 text-right">股数</th>
+                            <th className="py-1 pr-2 text-right">成交价</th>
+                            <th className="py-1 text-right">税费</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {recentTrades.map((tr, idx) => (
+                            <tr key={`${tr.date}-${tr.sleeve}-${tr.symbol}-${idx}`} className="border-b last:border-0">
+                              <td className="py-1 pr-2 whitespace-nowrap text-muted-foreground">{tr.date}</td>
+                              <td className="py-1 pr-2 whitespace-nowrap">{tr.sleeve}</td>
+                              <td className="py-1 pr-2 font-medium">{tr.side}</td>
+                              <td className="py-1 pr-2">{tr.symbol}</td>
+                              <td className="py-1 pr-2 text-right">{tr.shares}</td>
+                              <td className="py-1 pr-2 text-right">{tr.price.toFixed(4)}</td>
+                              <td className="py-1 text-right">¥{tr.fee.toFixed(2)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </Card>
           ) : null}
 
@@ -201,6 +322,93 @@ export default function SimulationComparePage() {
               </Card>
             ) : null}
           </div>
+
+          {satA ? (
+            <Card className="overflow-x-auto p-4 text-sm">
+              <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                <span className="font-semibold">
+                  卫星 A：要约收购 / 吸收合并硬事件雷达（主板权限标注）
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  近 14 日 {satA.total_recent} 条（主板可参与 {satA.main_board_count} 条
+                  {satA.arbitrage_count > 0 ? ` · 锁定正价差 ${satA.arbitrage_count} 条` : ''}）
+                  {satA.last_scan_at ? ` · 最近更新 ${satA.last_scan_at}` : ' · 后台周期扫描中'}
+                </span>
+              </div>
+              {satA.events.length > 0 ? (
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b text-left text-muted-foreground">
+                      <th className="py-1.5 pr-3">日期</th>
+                      <th className="py-1.5 pr-3">标的 / 权限</th>
+                      <th className="py-1.5 pr-3">事件 / 价差判定</th>
+                      <th className="py-1.5">公告标题</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {satA.events.map((ev) => {
+                      const safeUrl = /^https?:\/\//i.test(ev.url || '') ? ev.url : null;
+                      const spreadLabel =
+                        ev.signal_class === 'arbitrage' && typeof ev.spread_pct === 'number'
+                          ? `锁定价差 ${fmtSignedPct(ev.spread_pct)}`
+                          : ev.signal_class === 'speculative' && typeof ev.spread_pct === 'number'
+                            ? `投机倒挂 ${fmtSignedPct(ev.spread_pct)}`
+                            : '待核公告价';
+                      const spreadCls =
+                        ev.signal_class === 'arbitrage'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : ev.signal_class === 'speculative'
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-amber-600 dark:text-amber-400';
+                      return (
+                        <tr key={ev.fingerprint} className="border-b last:border-0">
+                          <td className="py-1.5 pr-3 whitespace-nowrap text-muted-foreground">
+                            {ev.notice_date}
+                          </td>
+                          <td className="py-1.5 pr-3 whitespace-nowrap">
+                            <span className="font-medium">
+                              {ev.name} ({ev.code})
+                            </span>{' '}
+                            <span
+                              className={
+                                ev.main_board_eligible
+                                  ? 'rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-300'
+                                  : 'rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground'
+                              }
+                            >
+                              {ev.main_board_eligible ? '主板可参与' : '非主板/无权限'}
+                            </span>
+                          </td>
+                          <td className="py-1.5 pr-3 whitespace-nowrap">
+                            <span className="font-medium">{ev.keyword}</span>
+                            <span className={`ml-1.5 ${spreadCls}`}>{spreadLabel}</span>
+                          </td>
+                          <td className="py-1.5">
+                            {safeUrl ? (
+                              <a
+                                href={safeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="underline decoration-muted-foreground/50 hover:text-primary"
+                              >
+                                {ev.title}
+                              </a>
+                            ) : (
+                              <span>{ev.title}</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  近 14 日暂无新入库硬事件公告（东财全市场公告流已启用后台扫描，命中要约收购 / 现金选择权 / 吸收合并 / 主动退市后自动入库并标注主板权限；当前去重池 {satA.seen_count} 条）。
+                </p>
+              )}
+            </Card>
+          ) : null}
 
           {wfOos && bootCi ? (
             <div className="grid gap-4 sm:grid-cols-3">
@@ -341,6 +549,129 @@ export default function SimulationComparePage() {
                           <td className="py-1.5 pr-2 text-right">{r.mdd_pct.toFixed(2)}%</td>
                           <td className="py-1.5 pr-2 text-right">{r.sharpe.toFixed(2)}</td>
                           <td className="py-1.5 text-right">{r.calmar.toFixed(2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </Card>
+          ) : null}
+
+          {regimeBreakdown || subperiodStability || capitalScaling ? (
+            <Card className="overflow-x-auto p-4">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-base font-semibold">市场环境互补（牛 / 震荡 / 熊月）与跨周期 / 资金规模稳定性</h2>
+                <span className="text-xs text-muted-foreground">验证 B1 与 C3 低相关互补机制及 ¥1.3万 → ¥20万 费率弹性</span>
+              </div>
+              <div className="space-y-4">
+                {regimeBreakdown ? (
+                  <div className="min-w-0 overflow-x-auto">
+                    <div className="mb-1.5 text-xs font-semibold text-muted-foreground">
+                      按沪深 300 月涨跌拆解（月均收益 / 月胜率）
+                    </div>
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b text-left text-muted-foreground">
+                          <th className="py-1.5 pr-2">策略</th>
+                          <th className="py-1.5 pr-2 text-right">熊月 (&lt;-2%)</th>
+                          <th className="py-1.5 pr-2 text-right">震荡 (-2%~+2%)</th>
+                          <th className="py-1.5 text-right">牛月 (&gt;+2%)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {Object.entries(regimeBreakdown).map(([strat, buckets]) => {
+                          const bear = buckets['bear_months(HS300<-2%)'];
+                          const flat = buckets['flat_months(-2%~+2%)'];
+                          const bull = buckets['bull_months(HS300>+2%)'];
+                          return (
+                            <tr key={strat} className="border-b last:border-0">
+                              <td className="py-1.5 pr-2 font-medium">{REGIME_STRATEGY_LABELS[strat] ?? strat}</td>
+                              <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                                {bear ? `${fmtSignedPct(bear.avg_monthly_pct)} (${bear.win_rate_pct.toFixed(0)}%)` : '-'}
+                              </td>
+                              <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                                {flat ? `${fmtSignedPct(flat.avg_monthly_pct)} (${flat.win_rate_pct.toFixed(0)}%)` : '-'}
+                              </td>
+                              <td className="py-1.5 text-right whitespace-nowrap">
+                                {bull ? `${fmtSignedPct(bull.avg_monthly_pct)} (${bull.win_rate_pct.toFixed(0)}%)` : '-'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+
+                {subperiodStability ? (
+                  <div className="min-w-0 overflow-x-auto">
+                    <div className="mb-1.5 text-xs font-semibold text-muted-foreground">
+                      上下半场跨周期检验（CAGR / 最大回撤 / Sharpe）
+                    </div>
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b text-left text-muted-foreground">
+                          <th className="py-1.5 pr-2">策略</th>
+                          <th className="py-1.5 pr-2 text-right">2019–2022 上半场</th>
+                          <th className="py-1.5 text-right">2023–2026 下半场</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {Object.entries(subperiodStability).map(([strat, halves]) => {
+                          const h1 = halves['2019_2022'];
+                          const h2 = halves['2023_2026'];
+                          return (
+                            <tr key={strat} className="border-b last:border-0">
+                              <td className="py-1.5 pr-2 font-medium">{REGIME_STRATEGY_LABELS[strat] ?? strat}</td>
+                              <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                                {h1 ? `${fmtSignedPct(h1.cagr_pct)} / ${h1.mdd_pct.toFixed(1)}% / ${h1.sharpe.toFixed(2)}` : '-'}
+                              </td>
+                              <td className="py-1.5 text-right whitespace-nowrap">
+                                {h2 ? `${fmtSignedPct(h2.cagr_pct)} / ${h2.mdd_pct.toFixed(1)}% / ${h2.sharpe.toFixed(2)}` : '-'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+              </div>
+
+              {capitalScaling ? (
+                <div className="mt-4 border-t pt-3 min-w-0 overflow-x-auto">
+                  <div className="mb-1.5 text-xs font-semibold text-muted-foreground">
+                    资金规模扩展性与华泰不免五费率磨损（CAGR / 8年费率占本金比）
+                  </div>
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b text-left text-muted-foreground">
+                        <th className="py-1.5 pr-2">资金档位</th>
+                        <th className="py-1.5 pr-2 text-right">主引擎 B1</th>
+                        <th className="py-1.5 pr-2 text-right">副引擎 C3</th>
+                        <th className="py-1.5 text-right">双引擎 D 50/50 (CAGR / MDD / Sharpe)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.entries(capitalScaling).map(([capKey, row]) => (
+                        <tr key={capKey} className="border-b last:border-0">
+                          <td className="py-1.5 pr-2 font-medium">{CAPITAL_TIER_LABELS[capKey] ?? capKey}</td>
+                          <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                            {row.B1
+                              ? `${fmtSignedPct(row.B1.cagr_pct)}${typeof row.B1.fee_drag_pct_of_cap === 'number' ? ` (费率 ${row.B1.fee_drag_pct_of_cap.toFixed(1)}%)` : ''}`
+                              : '-'}
+                          </td>
+                          <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                            {row.C3
+                              ? `${fmtSignedPct(row.C3.cagr_pct)}${typeof row.C3.fee_drag_pct_of_cap === 'number' ? ` (费率 ${row.C3.fee_drag_pct_of_cap.toFixed(1)}%)` : ''}`
+                              : '-'}
+                          </td>
+                          <td className="py-1.5 text-right whitespace-nowrap">
+                            {row.D_50_50
+                              ? `${fmtSignedPct(row.D_50_50.cagr_pct)} / ${row.D_50_50.mdd_pct.toFixed(2)}% / ${row.D_50_50.sharpe.toFixed(2)}`
+                              : '-'}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

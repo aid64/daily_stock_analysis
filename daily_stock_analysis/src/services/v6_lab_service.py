@@ -17,6 +17,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _REPO_ROOT = _PROJECT_ROOT.parent
 
 PAPER_LEDGER_PATH = _PROJECT_ROOT / "output" / "v6_paper_ledger.json"
+EVENT_ARBITRAGE_STATE_PATH = _PROJECT_ROOT / "data" / "cache" / "event_arbitrage_state.json"
 B1_SIGNAL_PATH = _REPO_ROOT / "quant_research" / "output" / "cross_asset_v6_latest_signal.json"
 C_SIGNAL_PATH = _REPO_ROOT / "quant_research" / "output" / "satellite_b_v6_latest_signal.json"
 DIRECTION_CMP_PATH = _REPO_ROOT / "quant_research" / "output" / "direction_comparison_2019_2026.json"
@@ -42,14 +43,16 @@ def load_v6_lab_snapshot(
     direction_cmp_path: Path = DIRECTION_CMP_PATH,
     wf_audit_path: Path = WF_AUDIT_PATH,
     stress_audit_path: Path = STRESS_AUDIT_PATH,
+    event_arbitrage_state_path: Path = EVENT_ARBITRAGE_STATE_PATH,
 ) -> Dict[str, Any]:
-    """聚合 v6.0 纸面成绩单、最新双引擎信号、六方向历史 DSR、WF/Bootstrap 与对抗式压测审计摘要。"""
+    """聚合 v6.0 纸面成绩单、最新双引擎信号、卫星 A 硬事件雷达、六方向历史 DSR、WF/Bootstrap 与对抗式压测审计摘要。"""
     ledger = _read_json(paper_ledger_path)
     b1 = _read_json(b1_signal_path)
     c_sig = _read_json(c_signal_path)
     cmp_doc = _read_json(direction_cmp_path)
     wf_audit = _read_json(wf_audit_path)
     stress_audit = _read_json(stress_audit_path)
+    event_state = _read_json(event_arbitrage_state_path)
 
     paper_summary: Optional[Dict[str, Any]] = None
     if ledger:
@@ -75,6 +78,7 @@ def load_v6_lab_snapshot(
                 "positions": sl.get("positions") or {},
             })
         # 动态合成 D_50_50_双引擎 前向虚拟曲线（由 B1 与 C 逐日收益等权复合，零额外交易）
+        d_series_nav: Dict[str, float] = {}
         if marks and "B1_跨资产ETF_VolAdj" in (ledger.get("sleeves") or {}) and "C_主板真高股息9M_Top2" in (ledger.get("sleeves") or {}):
             d_nav = cap
             d_peak = cap
@@ -87,6 +91,8 @@ def load_v6_lab_snapshot(
                 r_b1 = (cur_b1 / prev_b1 - 1.0) if prev_b1 > 0 else 0.0
                 r_c = (cur_c / prev_c - 1.0) if prev_c > 0 else 0.0
                 d_nav *= 1.0 + 0.5 * r_b1 + 0.5 * r_c
+                if m.get("date"):
+                    d_series_nav[str(m["date"])] = round(d_nav, 2)
                 if d_nav > d_peak:
                     d_peak = d_nav
                 prev_b1, prev_c = cur_b1, cur_c
@@ -105,18 +111,78 @@ def load_v6_lab_snapshot(
                     "positions": {"50%B1+50%C": {"shares": 0}},
                 },
             )
+
+        marks_series = []
+        for m in marks[-180:]:
+            m_date = str(m.get("date") or "")
+            m_nav = m.get("nav") or {}
+            rets: Dict[str, float] = {}
+            for sl_name, raw_v in m_nav.items():
+                try:
+                    val = float(raw_v)
+                except (TypeError, ValueError):
+                    continue
+                if cap > 0:
+                    rets[str(sl_name)] = round((val / cap - 1.0) * 100.0, 2)
+            if m_date in d_series_nav and cap > 0:
+                rets["D_50_50_双引擎(合成)"] = round((d_series_nav[m_date] / cap - 1.0) * 100.0, 2)
+            if m_date:
+                marks_series.append({"date": m_date, "returns_pct": rets})
+
+        recent_trades = []
+        for sl_name, sl in (ledger.get("sleeves") or {}).items():
+            for tr in (sl.get("trades") or []):
+                if not isinstance(tr, dict):
+                    continue
+                recent_trades.append({
+                    "sleeve": str(sl_name),
+                    "date": str(tr.get("date") or ""),
+                    "side": str(tr.get("side") or ""),
+                    "symbol": str(tr.get("symbol") or ""),
+                    "shares": int(tr.get("shares") or 0),
+                    "price": round(float(tr.get("price") or 0.0), 4),
+                    "fee": round(float(tr.get("fee") or 0.0), 2),
+                })
+        recent_trades.sort(key=lambda r: (r["date"], r["sleeve"], r["symbol"]), reverse=True)
+
         paper_summary = {
             "start_date": ledger.get("start_date"),
             "latest_date": latest.get("date"),
             "trading_days": len(marks),
             "initial_capital": cap,
             "sleeves": sleeves_out,
+            "marks_series": marks_series,
+            "recent_trades": recent_trades[:20],
+        }
+
+    satellite_a_summary: Dict[str, Any] = {
+        "state_available": False,
+        "last_scan_at": None,
+        "seen_count": 0,
+        "total_recent": 0,
+        "main_board_count": 0,
+        "arbitrage_count": 0,
+        "events": [],
+    }
+    if event_state:
+        raw_seen = event_state.get("seen") if isinstance(event_state.get("seen"), dict) else {}
+        raw_recent = event_state.get("recent_events") if isinstance(event_state.get("recent_events"), list) else []
+        cleaned_events = [dict(e) for e in raw_recent if isinstance(e, dict)]
+        satellite_a_summary = {
+            "state_available": True,
+            "last_scan_at": event_state.get("last_scan_at"),
+            "seen_count": len(raw_seen),
+            "total_recent": len(cleaned_events),
+            "main_board_count": sum(1 for e in cleaned_events if e.get("main_board_eligible") is True),
+            "arbitrage_count": sum(1 for e in cleaned_events if e.get("signal_class") == "arbitrage"),
+            "events": cleaned_events[:10],
         }
 
     return {
         "paper_tracking": paper_summary,
         "b1_signal": b1,
         "c_signal": c_sig,
+        "satellite_a_events": satellite_a_summary,
         "direction_comparison": cmp_doc,
         "walk_forward_audit": wf_audit,
         "stress_audit": stress_audit,
@@ -158,6 +224,25 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
             sel_parts.append(f"{d.get('name')}({d.get('symbol')}{ind}, 股息{d.get('dv_ttm_pct')}%)")
         sel_s = "、".join(sel_parts) or "空仓"
         lines.append(f"C 主板真高股息9M [{c_sig.get('rebalance_ym')}]：{sel_s}")
+
+    sat_a = snapshot.get("satellite_a_events")
+    if isinstance(sat_a, dict) and sat_a.get("state_available"):
+        ev_list = sat_a.get("events") or []
+        if ev_list:
+            top_parts = []
+            for ev in ev_list[:3]:
+                board = "主板" if ev.get("main_board_eligible") else "非主板"
+                spread = ev.get("spread_pct")
+                spread_s = f" {spread:+.1f}%" if isinstance(spread, (int, float)) else ""
+                top_parts.append(f"{ev.get('name')}({ev.get('code')}/{board}/{ev.get('keyword')}{spread_s})")
+            lines.append(
+                f"卫星 A 硬事件雷达（近14日 {sat_a.get('total_recent', 0)} 条，主板可参与 {sat_a.get('main_board_count', 0)} 条）："
+                + "、".join(top_parts)
+            )
+        else:
+            lines.append(
+                f"卫星 A 硬事件雷达：近 14 日暂未捕获新公告（去重池 {sat_a.get('seen_count', 0)} 条，后台静默扫描中）"
+            )
 
     cmp_doc = snapshot.get("direction_comparison")
     if cmp_doc and isinstance(cmp_doc.get("strategies"), dict):

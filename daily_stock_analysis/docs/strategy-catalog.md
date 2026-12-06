@@ -3,7 +3,7 @@
 > 定位：策略从调研到部署的状态机与登记真源，配合根 `strategies.yaml` 与 `strategy_intake` 消费端
 > 状态：真源
 > 关联：[文档索引](INDEX.md)、[策略中心重构计划 v6.0](REFACTOR-PLAN-STRATEGY-CENTRIC.md)、[quant 交接](../../quant_research/HANDOFF.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-05
+> 最近修订：2026-12-06
 
 来源：2025–2026 国内四大社区（知乎/聚宽/集思录/BigQuant/掘金）一手实盘调研及本项目 `quant_research` 真实费率与严苛滑点回测。运行时评估由 `src/services/strategy_engine.py`（消费 `strategies.yaml`）与 v6.0 14:25 独立管线（`run_v6_daily_1430.py`）承担。
 
@@ -41,7 +41,7 @@ registered（登记：规则 + 适用资金与费率前提写清）
 | 零风险（现金打底） | 1.5%–2% | ~0 | 国债逆回购（GC001/R-001）、场内货基/短债 ETF（`511880`/`511360`） | **active** | 高（替代买不起的 `511010`） |
 | 近零风险（确定性增强） | +几百元/年 | 债底封住 | 可转债顶格打新 | **active** | 高（零资金占用） |
 | **核心进取主力（v6.0 主引擎 B1）** | **+26.2%** | **-15.5%** | **跨资产 9 池 `Score/Vol` 动量 ETF 轮动（`lb=25, Top-1, buf=0.20` + QDII 低溢价替补链）** | **shadow（静默前向纸面验证中，`promotion_cap=shadow`）** | **极高**（单笔 ¥6.5k–¥13k，官复权 8 年 CAGR `+26.23%` / Sharpe `+1.11` / DSR `0.922`） |
-| 机会型事件卫星（卫星 A） | 折价确定性 | 低–中 | 要约收购 / 吸收合并硬事件套利（`X_事件套利`） | **registered（对比盘活槽观察）** | 高（单笔集中、持仓数周至数月、往返仅 ¥10） |
+| 机会型事件卫星（卫星 A） | 折价确定性 | 低–中 | 要约收购 / 吸收合并 / 现金选择权硬事件监控（`event_arbitrage_satellite_a`） | **shadow（后台公告流监控 + Web/飞书 v6 雷达 + 主板权限标注）** | 高（单笔集中、持仓数周至数月、往返仅 ¥10） |
 | **低频互补副引擎（卫星 B / C3）** | **+28.7%** | **-15.4%** | **主板真高股息（`OCF>=NI & 分红<=NI`）+ 成交额 `≥5000万` + 9M 动量 + 单行业 `≤1`（Top-2）** | **shadow（静默前向纸面验证中，`promotion_cap=shadow`）** | **高**（月频低换手；与 B1 相关性 `+0.16`，真 ¥13k 单账户 `6.5k B1 + 6.5k C Top2≤28元` CAGR `+28.08%` / MDD `-11.81%` / Sh `+1.40`） |
 | 大资金/免五储备线 | 10%–18% | 15%–25% | 可转债真 YTM 因子（1–2 万防雷实测仅 `+3.02%` 已 `rejected`）、小市值+股息搅拌机 | **rejected / dormant（资金/免五达标后重估）** | 低（5 万+/免五门槛） |
 
@@ -84,7 +84,7 @@ registered（登记：规则 + 适用资金与费率前提写清）
 | 可转债真 YTM 因子（`rebuild_true_ytm.py`） | **因子有效（留作 5 万+/免五储备）** | 2026-12-04 修复 100 倍票息与代理口径后重跑，**2021–2026 连续 6 年显著正 20 日 RankIC（`+0.069 ~ +0.165`）**；受 5 元底佣限制当前阶段不做多债摊大饼 |
 | 转债下修博弈（E3，`e3_revision_events.py`） | **已修复重验 → FAIL（不做盲目全量下修）** | 2026-12-04 修复未来强赎截断后重跑，有效样本 328→**998 例**，平均收益 `+0.99%` / 平均超额 **`+0.18%`** / 胜率 `60.8%`，仍未过 `>2%` 预注册门 |
 | 转债双低合成因子（E1） | **历史产物作废（暂不投入当前资金）** | `e1_composite_backtest.py` 绕开 `two_stage.py` 且零评级过滤，待未来大资金阶段重构 |
-| 卫星 A：要约收购 / 吸收合并套利 | **registered（对比盘活槽观察）** | 集思录实盘验证，明确折价（`>3%–5%`）+ 保底价，单笔集中适配 1–2 万不免五 |
+| 卫星 A：要约收购 / 吸收合并套利 (`event_arbitrage_satellite_a`) | **shadow（已接入 v6 实验室雷达）** | 东财全市场公告流实时监控 + 假套利排除 + 主板权限标注（688*/30*/北交所提示无权限）+ 14 日结构化事件入库，同步展示于 `/assistant/compare` 与 `/v6验证` |
 | 卫星 B：主板真高股息 + 9M 动量 (`high_dividend_momentum_9m`) | **shadow（已通过实证与 intake 裁决）** | PIT 实测 CAGR `+28.65%` / MDD `-15.44%` / DSR `0.906` / Leave-Top-5-Out `+24.86%`，已接入月度 `--live` 纸面验证与 Web/飞书实验室 |
 
 ---
@@ -124,7 +124,7 @@ registered（登记：规则 + 适用资金与费率前提写清）
 | `compose()` 归并 / `adapters` / `evaluate_strategy_outputs` | 已建+测试，**未接入运行时** | 两套归并器并存；Wave 3 接入新集中动量买侧时统一收口 |
 | `apply_budget_gate`（mandate 预算帽） | 已建+测试；仅约束未接线的组合器买入腿 | 手工 `/买入` 与组合器口径未统一 |
 | `strategy_autostop` | service/API/dormant 回写齐备；**无管线调用点、无运行数据源** | 策略劣化不会自动暂停（仅手动/API 触发） |
-| `strategy_intake` 裁决报告 | 消费端+生产端齐备；`output/strategy_intake/` 当前无有效报告 | 待 Wave 2 跨资产 ETF 轮动回测过闸后生成首份正式报告 |
+| `strategy_intake` 裁决报告 | **已打通**（`build_v6_intake_verdicts.py` → `output/strategy_intake/` → `strategy_intake.py`） | B1/C3 已签发 `promote(cap=shadow)`、旧 `etf_momentum`/`cb_ytm_floor` 已签发 `reject`；满 3–6 个月前向证据后再评估 `shadow → active` |
 
 ---
 

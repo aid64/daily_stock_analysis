@@ -3,7 +3,7 @@
 > 定位：版本变更日志，逐条记录新功能 / 改进 / 修复 / 文档 / 测试 / chore，`[Unreleased]` 保持扁平条目
 > 状态：真源（变更日志）
 > 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-03
+> 最近修订：2026-12-06
 
 All notable changes to this project will be documented in this file.
 
@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [改进] 补全 v6.0 策略验证实验室（`/assistant/compare`）前向净值曲线、虚拟成交流水与互补/跨周期/资金规模可视化：① `src/services/v6_lab_service.py` 在 `paper_tracking` 增量暴露含合成双引擎的逐日收益序列 `marks_series` 与倒序虚拟成交/分红流水 `recent_trades`；② `apps/dsa-web/src/api/assistant.ts` 与 `SimulationComparePage.tsx` 接入 Recharts 6 赛道累计收益走势图（累计 ≥2 交易日自动绘制）、可展开的虚拟成交/分红明细表，以及「牛/震荡/熊月互补矩阵 + 2019–2022/2023–2026 上下半场稳定性 + ¥1.3万/¥5万/¥20万 资金规模与费率磨损」全维度对比卡片。
+- [改进] 加固 v6.0 灾备校验、盘前巡检与跨项目 E2 契约解耦：① `quant_research/scripts/run_paper_tracking.py` 在 `current_plan.json`（`cb_current_plan_v2`）原子落盘并同源发布 `e2_percentile` / `e2_as_of` / `cross_section_bonds`，`src/services/strategies/e2_timing.py` 改为优先经 `cb_signal_bridge` 读取（旧快照回落 PIT parquet），`bot/commands/health.py` 移除冗余的跨项目 parquet 存在性直查；② `scripts/backup_ledger.py` 新增 `_verify_v6_ledger()` 完整性校验与 `MANIFEST.txt` SHA-256 登记，并纳入 `event_arbitrage_state.json` 与 `sse_trade_cal_cache.json` 备份；`scripts/backup_quant_snapshot.py` 将 `dividend_pit_snapshot.pkl` 与 v6.0 信号/审计 JSON 纳入第二存储 SHA-256 副本；③ `scripts/morning_check.py` 修正退役槽后的动态活跃槽分母并新增 `v6 paper ledger` 盘前巡检；④ 修正 `docs/project-handoff.md` 唯一未解析文档引用（`check_docs.py --refs` 达成 `unresolved=0`）并同步 `docs/agents/domain.md`。
+- [修复] 修复事件套利监控（卫星 A）状态文件无限增长缺陷并统一接入 v6.0 策略验证实验室：① `src/services/event_arbitrage_monitor.py` 修复 `_save_state()` 将 `YYYYMMDD` 与 `YYYY-MM-DD` 字典序误比导致 7 日清理永不生效的隐蔽缺陷，改用统一 8 位日期口径与 `.tmp` + `os.replace` 原子落盘；新增 `is_main_board_stock()` 主板权限标注（提醒 `688*/30*/北交所` 无权限）、扩展行权/收购/现金选择权价格提取正则，并向后兼容地持久化 14 日结构化 `recent_events`；② `src/services/v6_lab_service.py`、`apps/dsa-web/src/api/assistant.ts` 与 `SimulationComparePage.tsx` 同步暴露并展示「卫星 A 硬事件雷达」（Web `/assistant/compare` 与飞书 `/v6验证` 共源）；③ 根 `strategies.yaml` 与 `docs/strategy-catalog.md` 登记 `event_arbitrage_satellite_a`（`status: shadow`）并清理过时 `strategy_intake` 描述。
 - [修复] 修复 v6.0 纸面验证两项隐蔽 P0 缺陷并上线真实 ¥13,000 单账户分仓赛道：① `scripts/run_v6_daily_1430.py` 将报错退化的 `is_trading_day` 修正为 `is_market_open("cn", today)` 并增加 2027+ 越界年份 Tushare `trade_cal` 年度本地缓存兜底，彻底杜绝法定节假日误记账；② `scripts/v6_paper_tracker.py` 补齐场内 ETF `pro.fund_div`（`div_cash` 免税现金分红）自动入账，消除基准 `510300.SH` 等分红漏记偏差，并新增独立真实前向赛道 `E_真13k双仓_B1+C低价`（¥6.5k B1 + ¥6.5k C9M Top2 ≤28元，各自独立复利）。
 - [文档] 重写根 [AGENTS.md](../../AGENTS.md) 并同步 `.github/copilot-instructions.md`、`.github/instructions/*.instructions.md` 与 `docs/project-handoff.md` 至 `2026-12-05` v6.0 终态：补齐双项目硬隔离、`quant_research` 模块速览、v6.0 实证与 `promotion_cap=shadow` 纪律、`check_ps1_encoding.py` / `--changelog-coverage` 阻断门禁、Electron `base: './'` 与 `skipCamelCase` 同源约束，消除全部过时待办与 2026-12-03/04 漂移描述。
 - [新功能] 打通 v6.0 `strategy_intake_verdict_v1` 正式跨项目准入裁决桥与机器注册表收口：① 新增 `quant_research/scripts/build_v6_intake_verdicts.py` 生成 4 份带 SHA-256 完整性哈希的裁决报告至 `quant_research/output/strategy_intake/`（B1 `etf_cross_asset_r2_momentum` 与 C3 `high_dividend_momentum_9m` 签发 `promote` + `promotion_cap=shadow` 机器锁死影子前向阶段；旧 `etf_momentum` 与 `cb_ytm_floor` 签发 `reject`）；② 根 `strategies.yaml` 登记双引擎 `shadow` 与两项 `rejected` 状态，并在 `src/services/strategy_intake.py` 增加已达 `promotion_cap` 与已 `rejected` 的幂等保护（防止日后每日管线重复改写注册表或报伪过期）；③ 同步更新 `docs/strategy-catalog.md` 与 `docs/agents/domain.md` 至 2026-12-05 实证真值。

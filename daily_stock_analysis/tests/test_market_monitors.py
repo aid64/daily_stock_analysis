@@ -21,6 +21,7 @@ from src.services.event_arbitrage_monitor import (
     _EventItem,
     classify_signal,
     extract_offer_price,
+    is_main_board_stock,
 )
 
 
@@ -589,6 +590,84 @@ class EventArbitrageEnrichmentTestCase(unittest.TestCase):
         )
         stats = service.run_once()
         self.assertEqual(stats["notified"], 1)  # 无价差信息仍推送（unknown 不降级）
+
+    def test_is_main_board_stock(self) -> None:
+        for code in ("600519", "601838.SH", "603159", "605001", "000001", "001331", "002415", "003041"):
+            self.assertTrue(is_main_board_stock(code), f"{code} should be main board")
+        for code in ("688496", "689009", "300750", "301139", "920062", "830799", "", "abc"):
+            self.assertFalse(is_main_board_stock(code), f"{code} should NOT be main board")
+
+    def test_extract_offer_price_extended_patterns(self) -> None:
+        self.assertAlmostEqual(extract_offer_price("现金选择权行权价格为人民币12.35元的公告"), 12.35)
+        self.assertAlmostEqual(extract_offer_price("要约收购价格约8.5元的提示性公告"), 8.5)
+        self.assertAlmostEqual(extract_offer_price("现金选择权价格为6.20元"), 6.20)
+        self.assertIsNone(extract_offer_price("增持计划涉及金额3,600,000,000元"))
+
+    @patch("akshare.stock_notice_report")
+    def test_save_state_prunes_stale_yyyymmdd_and_persists_recent_events(
+        self, mock_report: MagicMock
+    ) -> None:
+        """回归测试：修复 YYYYMMDD vs YYYY-MM-DD 字典序比较导致永不清理旧 seen 的缺陷，并持久化结构化 recent_events。"""
+        import json
+
+        self.state_path.write_text(
+            json.dumps(
+                {
+                    "seen": {
+                        "601198:stale": "20260908",
+                        "603213:fresh": "20261204",
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        mock_report.return_value = pd.DataFrame(
+            [
+                {
+                    "代码": "600491",
+                    "名称": "ST龙元",
+                    "公告标题": "关于以3.10元/股要约收购公司股份的公告",
+                    "公告类型": "要约收购",
+                    "公告日期": "2026-12-06",
+                    "网址": "https://example.com/notice/main",
+                },
+                {
+                    "代码": "688496",
+                    "名称": "科创样例",
+                    "公告标题": "关于现金选择权实施的公告",
+                    "公告类型": "现金选择权",
+                    "公告日期": "2026-12-06",
+                    "网址": "https://example.com/notice/star",
+                },
+            ]
+        )
+        service = EventArbitrageMonitorService(
+            notifier=self.notifier,
+            state_path=self.state_path,
+            now_provider=lambda: date(2026, 12, 6),
+            lookback_days=0,
+            price_fetcher=lambda code: 2.85 if code == "600491" else None,
+        )
+        stats = service.run_once()
+        self.assertEqual(stats["notified"], 2)
+
+        # 验证非主板在推送文案中带有无权限提示，主板不带
+        message = self.notifier.send_with_results.call_args[0][0]
+        self.assertIn("科创样例 (688496)** — 命中 [现金选择权] [非主板/无权限]", message)
+        self.assertIn("ST龙元 (600491)** — 命中 [要约收购]\n", message)
+
+        saved = json.loads(self.state_path.read_text(encoding="utf-8"))
+        self.assertNotIn("601198:stale", saved["seen"])
+        self.assertIn("603213:fresh", saved["seen"])
+        self.assertIsNotNone(saved.get("last_scan_at"))
+        self.assertEqual(len(saved.get("recent_events") or []), 2)
+        by_code = {e["code"]: e for e in saved["recent_events"]}
+        self.assertTrue(by_code["600491"]["main_board_eligible"])
+        self.assertEqual(by_code["600491"]["signal_class"], "arbitrage")
+        self.assertAlmostEqual(by_code["600491"]["spread_pct"], 8.77, places=2)
+        self.assertFalse(by_code["688496"]["main_board_eligible"])
+        self.assertEqual(by_code["688496"]["signal_class"], "unknown")
+        self.assertFalse(self.state_path.with_suffix(".json.tmp").exists())
 
 
 class BondNewIssueRightsStageTestCase(unittest.TestCase):

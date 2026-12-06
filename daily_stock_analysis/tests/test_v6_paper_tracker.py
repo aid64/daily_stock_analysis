@@ -175,3 +175,126 @@ def test_etf_cash_dividend_is_tax_free_and_e_sleeve_filters_high_price_stocks():
     # 基准 510300 也收到了免税 ETF 分红
     bench_div = [t for t in ledger["sleeves"]["BENCH_沪深300_510300"]["trades"] if t["side"] == "DIVIDEND"]
     assert len(bench_div) == 1 and bench_div[0]["fee"] == 0.0
+
+
+def test_v6_lab_exposes_satellite_a_events(tmp_path):
+    """v6_lab_service 必须只读聚合卫星 A 硬事件状态并在文本渲染中体现主板权限统计。"""
+    import json
+    from src.services.v6_lab_service import load_v6_lab_snapshot, render_v6_lab_text
+
+    state_file = tmp_path / "event_arbitrage_state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "seen": {"600491:a": "20261206", "688496:b": "20261206"},
+                "last_scan_at": "2026-12-06 10:30:00",
+                "recent_events": [
+                    {
+                        "fingerprint": "600491:a",
+                        "code": "600491",
+                        "name": "ST龙元",
+                        "title": "关于以3.10元/股要约收购的公告",
+                        "notice_date": "20261206",
+                        "url": "https://example.com/1",
+                        "keyword": "要约收购",
+                        "signal_class": "arbitrage",
+                        "spread_pct": 8.77,
+                        "main_board_eligible": True,
+                    },
+                    {
+                        "fingerprint": "688496:b",
+                        "code": "688496",
+                        "name": "科创样例",
+                        "title": "关于现金选择权的公告",
+                        "notice_date": "20261205",
+                        "url": "https://example.com/2",
+                        "keyword": "现金选择权",
+                        "signal_class": "unknown",
+                        "spread_pct": None,
+                        "main_board_eligible": False,
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    missing = tmp_path / "missing.json"
+    snap = load_v6_lab_snapshot(
+        paper_ledger_path=missing,
+        b1_signal_path=missing,
+        c_signal_path=missing,
+        direction_cmp_path=missing,
+        wf_audit_path=missing,
+        stress_audit_path=missing,
+        event_arbitrage_state_path=state_file,
+    )
+    sat = snap["satellite_a_events"]
+    assert sat["state_available"] is True
+    assert sat["seen_count"] == 2
+    assert sat["total_recent"] == 2
+    assert sat["main_board_count"] == 1
+    assert sat["arbitrage_count"] == 1
+    text = render_v6_lab_text(snap)
+    assert "卫星 A 硬事件雷达" in text
+    assert "主板可参与 1 条" in text
+    assert "ST龙元(600491/主板/要约收购 +8.8%)" in text
+
+
+def test_v6_lab_exposes_marks_series_and_recent_trades(tmp_path):
+    """v6_lab_service 必须输出含合成双引擎的逐日收益序列 marks_series 及倒序虚拟成交流水 recent_trades。"""
+    import json
+    from src.services.v6_lab_service import load_v6_lab_snapshot
+
+    ledger_file = tmp_path / "v6_paper_ledger.json"
+    ledger_file.write_text(
+        json.dumps(
+            {
+                "start_date": "2026-12-04",
+                "initial_capital": 13000.0,
+                "sleeves": {
+                    "B1_跨资产ETF_VolAdj": {
+                        "cash": 200.0,
+                        "positions": {"159985.SZ": {"shares": 5800}},
+                        "trades": [{"date": "2026-12-04", "side": "BUY", "symbol": "159985.SZ", "shares": 5800, "price": 2.2, "fee": 5.0}],
+                        "total_fees": 5.0,
+                        "equity_peak": 13260.0,
+                    },
+                    "C_主板真高股息9M_Top2": {
+                        "cash": 1000.0,
+                        "positions": {"601838.SH": {"shares": 300}},
+                        "trades": [{"date": "2026-12-07", "side": "DIVIDEND", "symbol": "601838.SH", "shares": 300, "price": 0.5, "fee": 30.0}],
+                        "total_fees": 30.0,
+                        "equity_peak": 13130.0,
+                    },
+                },
+                "marks": [
+                    {"date": "2026-12-04", "nav": {"B1_跨资产ETF_VolAdj": 13000.0, "C_主板真高股息9M_Top2": 13000.0}},
+                    {"date": "2026-12-07", "nav": {"B1_跨资产ETF_VolAdj": 13260.0, "C_主板真高股息9M_Top2": 13130.0}},
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    missing = tmp_path / "missing.json"
+    snap = load_v6_lab_snapshot(
+        paper_ledger_path=ledger_file,
+        b1_signal_path=missing,
+        c_signal_path=missing,
+        direction_cmp_path=missing,
+        wf_audit_path=missing,
+        stress_audit_path=missing,
+        event_arbitrage_state_path=missing,
+    )
+    paper = snap["paper_tracking"]
+    series = paper["marks_series"]
+    assert len(series) == 2
+    assert series[1]["date"] == "2026-12-07"
+    assert series[1]["returns_pct"]["B1_跨资产ETF_VolAdj"] == 2.0
+    assert series[1]["returns_pct"]["C_主板真高股息9M_Top2"] == 1.0
+    assert series[1]["returns_pct"]["D_50_50_双引擎(合成)"] == 1.5
+    trades = paper["recent_trades"]
+    assert len(trades) == 2
+    assert trades[0]["date"] == "2026-12-07" and trades[0]["side"] == "DIVIDEND"
+    assert trades[1]["date"] == "2026-12-04" and trades[1]["side"] == "BUY"
