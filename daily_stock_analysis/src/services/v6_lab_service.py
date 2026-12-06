@@ -304,8 +304,10 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
     if b1:
         sel = ", ".join(b1.get("selected") or []) or "空仓防守"
         blk = b1.get("blocked_high_premium") or []
+        blk_crash = b1.get("blocked_intraday_crash") or []
         blk_s = f"；自动拦截高溢价 {len(blk)} 只" if blk else ""
-        lines.append(f"\nB1 跨资产(Score/Vol) [{b1.get('data_as_of')}]：{sel}{blk_s}")
+        crash_s = f"；拦截盘中急跌 {len(blk_crash)} 只" if blk_crash else ""
+        lines.append(f"\nB1 跨资产(Score/Vol) [{b1.get('data_as_of')}]：{sel}{blk_s}{crash_s}")
 
     c_sig = snapshot.get("c_signal")
     if c_sig:

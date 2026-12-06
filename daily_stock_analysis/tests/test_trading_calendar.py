@@ -960,6 +960,34 @@ class ComputeEffectiveRegionTestCase(unittest.TestCase):
         result = trading_calendar.compute_effective_region("invalid", {"cn"})
         self.assertEqual(result, "cn")
 
+    def test_is_market_open_cn_uses_sse_cache_when_xcals_out_of_bounds(self):
+        """2027+ 年份超出 exchange-calendars 范围时，A 股应零联网复用本地 SSE 年度缓存判定法定假日。"""
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_file = Path(tmp) / "sse_trade_cal_cache.json"
+            cache_file.write_text(
+                json.dumps({"2027": {"20270101": 0, "20270104": 1}}),
+                encoding="utf-8",
+            )
+
+            class _OobCalendar:
+                def is_session(self, _dt):
+                    raise ValueError("DateOutOfBounds: 2027")
+
+            with (
+                patch.object(trading_calendar, "_XCALS_AVAILABLE", True),
+                patch.object(trading_calendar, "xcals", SimpleNamespace(get_calendar=lambda _ex: _OobCalendar()), create=True),
+                patch.object(trading_calendar, "_SSE_TRADE_CAL_CACHE", cache_file),
+            ):
+                # 2027-01-01 周五但为元旦休市 -> 缓存返回 False
+                self.assertFalse(trading_calendar.is_market_open("cn", date(2027, 1, 1)))
+                # 2027-01-04 周一开市 -> 缓存返回 True
+                self.assertTrue(trading_calendar.is_market_open("cn", date(2027, 1, 4)))
+                # 2027-01-02 周六 -> 周末硬判定 False
+                self.assertFalse(trading_calendar.is_market_open("cn", date(2027, 1, 2)))
+
 
 if __name__ == "__main__":
     unittest.main()

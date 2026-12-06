@@ -146,6 +146,31 @@ def generate_live_signal(
         if sym not in scores and sym in prem_map and prem_map[sym] > cfg.max_qdii_premium_pct
     ]
 
+    # 盘中急跌实时护栏（14:25 实时现价较 T-1 收盘跌幅 <= active_cfg.max_1d_drop 即 -4% 时拒追/离场，
+    # 不改动 T-1 25 日回归斜率口径，同时避免当日盘中闪崩接飞刀）
+    blocked_intraday_crash = []
+    if live_px_map:
+        crash_limit = float(active_cfg.max_1d_drop)
+        if crash_limit > 0:
+            crash_limit = -crash_limit
+        for sym in list(scores.keys()):
+            live_px = live_px_map.get(sym)
+            if live_px is None or sym not in feeds or feeds[sym].empty:
+                continue
+            prev_close = float(feeds[sym]["close"].iloc[-1])
+            if prev_close <= 0 or not np.isfinite(prev_close):
+                continue
+            intraday_ret = live_px / prev_close - 1.0
+            if intraday_ret <= crash_limit:
+                blocked_intraday_crash.append({
+                    "symbol": sym,
+                    "name": ETF_NAMES.get(sym, sym),
+                    "raw_score": round(scores[sym], 4),
+                    "intraday_pct": round(intraday_ret * 100.0, 2),
+                    "threshold_pct": round(crash_limit * 100.0, 2),
+                })
+                scores.pop(sym, None)
+
     ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
     targets = select_targets_with_buffer(scores, holds_in, ages_in, cfg)
 
@@ -221,6 +246,7 @@ def generate_live_signal(
         "buy_symbols": buy_symbols,
         "selected": targets,
         "blocked_high_premium": blocked_high_premium,
+        "blocked_intraday_crash": blocked_intraday_crash,
         "qdii_substitutions": qdii_substitutions,
         "ranked_scores": [
             {

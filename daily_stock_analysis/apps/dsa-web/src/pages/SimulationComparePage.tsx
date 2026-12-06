@@ -321,6 +321,14 @@ export default function SimulationComparePage() {
                       .join('、')}
                   </p>
                 ) : null}
+                {b1Sig.blocked_intraday_crash && b1Sig.blocked_intraday_crash.length > 0 ? (
+                  <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                    已自动拦截盘中急跌（≤-4%）：
+                    {b1Sig.blocked_intraday_crash
+                      .map((b) => `${b.name ?? b.symbol}(${b.symbol} ${b.intraday_pct.toFixed(2)}%)`)
+                      .join('、')}
+                  </p>
+                ) : null}
                 {b1Sig.qdii_substitutions && b1Sig.qdii_substitutions.length > 0 ? (
                   <p className="mt-1 text-xs text-sky-600 dark:text-sky-400">
                     已启用低溢价替补：

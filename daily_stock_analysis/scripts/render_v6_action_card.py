@@ -64,6 +64,14 @@ def render_action_card_markdown(signal: Dict[str, Any]) -> str:
         )
         lines.append(f"- **🛡 已自动拦截高溢价标的**：{blk_str}")
 
+    blocked_crashes = list(signal.get("blocked_intraday_crash") or [])
+    if blocked_crashes:
+        crash_str = "、".join(
+            f"{b.get('name', b.get('symbol'))}(`{b.get('symbol', '')}`) 盘中 `{float(b.get('intraday_pct', 0.0)):+.2f}%` ≤ `{float(b.get('threshold_pct', -4.0)):+.1f}%`"
+            for b in blocked_crashes
+        )
+        lines.append(f"- **⚡ 已自动拦截盘中急跌标的**：{crash_str}")
+
     subs = list(signal.get("qdii_substitutions") or [])
     if subs:
         sub_str = "、".join(

@@ -161,6 +161,12 @@ export interface V6LabSnapshot {
     selected?: string[];
     action_type?: string;
     blocked_high_premium?: Array<{ symbol: string; name?: string; premium_pct: number }>;
+    blocked_intraday_crash?: Array<{
+      symbol: string;
+      name?: string;
+      intraday_pct: number;
+      threshold_pct?: number;
+    }>;
     qdii_substitutions?: Array<{
       blocked_symbol: string;
       blocked_name?: string;

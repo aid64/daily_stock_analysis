@@ -146,6 +146,7 @@ describe('SimulationComparePage', () => {
         data_as_of: '2026-12-04',
         selected: ['159985.SZ'],
         blocked_high_premium: [{ symbol: '513100.SH', name: '纳指ETF国泰', premium_pct: 15.9 }],
+        blocked_intraday_crash: [{ symbol: '512480.SH', name: '半导体ETF', intraday_pct: -5.2, threshold_pct: -4.0 }],
         qdii_substitutions: [
           {
             blocked_symbol: '513100.SH',
@@ -264,6 +265,7 @@ describe('SimulationComparePage', () => {
     expect(await screen.findByText(/晋级准入与熔断门禁/)).toBeInTheDocument();
     expect(screen.getByText(/观察进度 1 \/ 60 交易日/)).toBeInTheDocument();
     expect(screen.getByText(/日经ETF\(513520\.SH \+2\.63%\)/)).toBeInTheDocument();
+    expect(screen.getByText(/半导体ETF\(512480\.SH -5\.20%\)/)).toBeInTheDocument();
     expect(screen.getByText(/成都银行 \(601838\.SH · 银行\)/)).toBeInTheDocument();
     expect(screen.getByText('主板可参与')).toBeInTheDocument();
     expect(screen.getByText('非主板/无权限')).toBeInTheDocument();

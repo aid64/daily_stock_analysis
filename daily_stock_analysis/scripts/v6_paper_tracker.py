@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
-"""v6.0 四赛道前向纸面验证台账（零真钱、真实摩擦、同口径样本外赛跑）
+"""v6.0 前向纸面验证台账（零真钱、真实摩擦、同口径样本外赛跑）
 
 定位：
 面向“暂不实仓、优先验证并横向比较不同方向”的阶段，每日 14:25 使用真实腾讯盘中/收盘价、
-真实 IOPV 溢价拦闸、华泰不免五最低 ¥5 佣金、A 股卖出万五印花税与 100 股整手，平行跟踪 4 条
-¥13,000 虚拟验证赛道，产出客观的样本外前向成绩单：
+真实 IOPV 溢价拦闸、涨跌停/停牌撮合拦截、华泰不免五最低 ¥5 佣金、A 股卖出万五印花税、
+Tushare 股票/ETF 除息现金分红与 100 股整手，平行跟踪 5 条 ¥13,000 真实虚拟验证赛道（叠加
+`v6_lab_service.py` 合成的 `D_50_50_双引擎(合成)` 共 6 条）：
 1. `B1_跨资产ETF_VolAdj`  ：跨资产 9 池波动率风险调整动量 Top-1（读 `cross_asset_v6_latest_signal.json`）
 2. `C_主板真高股息9M_Top2`：A 股主板真高股息+流动性≥5000万+9M 正动量 Top-2（读 `satellite_b_v6_latest_signal.json`，月度换仓）
-3. `BENCH_红利低波512890` ：被动买入持有 512890.SH（强标杆）
-4. `BENCH_沪深300_510300` ：被动买入持有 510300.SH（A 股 Beta 基线）
+3. `E_真13k双仓_B1+C低价` ：真实 ¥13k 单账户整手分仓（¥6.5k B1 + ¥6.5k C9M Top-2 ≤28元，各自独立复利）
+4. `BENCH_红利低波512890` ：被动买入持有 512890.SH（强标杆）
+5. `BENCH_沪深300_510300` ：被动买入持有 510300.SH（A 股 Beta 基线）
 
 硬边界：严格只读 `quant_research/output/*.json` 文件契约，禁止跨项目 Python import。
 """
@@ -55,8 +57,10 @@ def _to_tencent_code(sym: str) -> str:
     return f"sz{code}"
 
 
-def fetch_quotes_tencent(symbols: Sequence[str], timeout: float = 8.0) -> Dict[str, float]:
-    """批量拉取腾讯实时/收盘现价（股票与 ETF 通用，fail-open 返回可用价格字典）。"""
+def fetch_quote_snapshots_tencent(
+    symbols: Sequence[str], timeout: float = 8.0
+) -> Dict[str, Dict[str, Any]]:
+    """批量拉取腾讯实时/收盘快照（含现价、昨收、成交量与涨跌停/停牌标记，fail-open 返回可用字典）。"""
     uniq = sorted({s.upper() for s in symbols if s})
     if not uniq:
         return {}
@@ -70,7 +74,7 @@ def fetch_quotes_tencent(symbols: Sequence[str], timeout: float = 8.0) -> Dict[s
         logger.warning("腾讯行情抓取失败: %r", exc)
         return {}
 
-    out: Dict[str, float] = {}
+    out: Dict[str, Dict[str, Any]] = {}
     for line in raw.strip().splitlines():
         if "~" not in line:
             continue
@@ -85,9 +89,43 @@ def fetch_quotes_tencent(symbols: Sequence[str], timeout: float = 8.0) -> Dict[s
             px = float(parts[3])
         except (TypeError, ValueError):
             continue
-        if math.isfinite(px) and px > 0:
-            out[sym] = px
+        if not (math.isfinite(px) and px > 0):
+            continue
+        name = parts[1].strip()
+        prev_close: Optional[float] = None
+        try:
+            pc = float(parts[4])
+            if math.isfinite(pc) and pc > 0:
+                prev_close = pc
+        except (TypeError, ValueError):
+            prev_close = None
+        volume: Optional[float] = None
+        try:
+            vol = float(parts[6])
+            if math.isfinite(vol) and vol >= 0:
+                volume = vol
+        except (TypeError, ValueError):
+            volume = None
+        pct_chg = ((px / prev_close - 1.0) * 100.0) if prev_close else None
+        limit_pct = 4.8 if ("ST" in name.upper()) else 9.8
+        out[sym] = {
+            "price": px,
+            "prev_close": prev_close,
+            "volume": volume,
+            "pct_chg": round(pct_chg, 2) if pct_chg is not None else None,
+            "suspended": (volume == 0.0),
+            "limit_up": bool(pct_chg is not None and pct_chg >= limit_pct),
+            "limit_down": bool(pct_chg is not None and pct_chg <= -limit_pct),
+        }
     return out
+
+
+def fetch_quotes_tencent(symbols: Sequence[str], timeout: float = 8.0) -> Dict[str, float]:
+    """批量拉取腾讯实时/收盘现价（股票与 ETF 通用，fail-open 返回可用价格字典）。"""
+    return {
+        sym: float(snap["price"])
+        for sym, snap in fetch_quote_snapshots_tencent(symbols, timeout=timeout).items()
+    }
 
 
 def _new_sleeve_state(asset_type: str, desc: str, initial_capital: float) -> Dict[str, Any]:
@@ -269,14 +307,20 @@ def _rebalance_sleeve(
     quotes: Dict[str, float],
     trade_date: str,
     is_stock: bool,
+    quote_meta: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """按目标持仓列表执行卖出 + 等权买入（严格 100 股整手 + 华泰最低 ¥5 + 印花税 + 滑点）。"""
+    """按目标持仓列表执行卖出 + 等权买入（严格 100 股整手 + 涨跌停/停牌拦截 + 华泰最低 ¥5 + 印花税 + 滑点）。"""
     fills: List[Dict[str, Any]] = []
     target_set = set(targets)
+    meta_map = quote_meta or {}
 
     # 1. 先卖出不在目标中的持仓
     for sym in list(sleeve["positions"].keys()):
         if sym in target_set:
+            continue
+        sym_meta = meta_map.get(sym) or {}
+        if sym_meta.get("suspended") or sym_meta.get("limit_down"):
+            logger.info("[%s] %s 停牌或跌停不可卖出，保留持仓顺延", trade_date, sym)
             continue
         px = quotes.get(sym)
         if px is None or not math.isfinite(px) or px <= 0:
@@ -301,6 +345,11 @@ def _rebalance_sleeve(
     if need:
         slots_left = len(need)
         for sym in need:
+            sym_meta = meta_map.get(sym) or {}
+            if sym_meta.get("suspended") or sym_meta.get("limit_up"):
+                logger.info("[%s] %s 停牌或涨停不可买入，跳过本次建仓", trade_date, sym)
+                slots_left -= 1
+                continue
             px = quotes.get(sym)
             if px is None or not math.isfinite(px) or px <= 0:
                 slots_left -= 1
@@ -412,8 +461,9 @@ def step_paper_ledger(
     quotes: Dict[str, float],
     trade_date: str,
     dividends: Optional[Dict[str, float]] = None,
+    quote_meta: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """幂等推进一个交易日：按今日信号更新全部赛道（含真实 ¥13k 双仓分仓）并写入当日净值 mark。"""
+    """幂等推进一个交易日：按今日信号更新全部赛道（含真实 ¥13k 双仓分仓与涨跌停/停牌拦截）并写入当日净值 mark。"""
     _ensure_all_sleeves(ledger)
     existing_dates = {m["date"] for m in ledger.get("marks") or []}
     already_marked = trade_date in existing_dates
@@ -437,23 +487,29 @@ def step_paper_ledger(
         ):
             sl = ledger["sleeves"][s_name]
             if not sl["positions"] and bench_sym in quotes:
-                actions_summary[s_name] = _rebalance_sleeve(sl, [bench_sym], quotes, trade_date, is_stock=False)
+                actions_summary[s_name] = _rebalance_sleeve(
+                    sl, [bench_sym], quotes, trade_date, is_stock=False, quote_meta=quote_meta
+                )
 
         # 2. B1 跨资产 ETF 轮动（每日按信号更新）
         if b1_signal is not None:
             sl_b1 = ledger["sleeves"]["B1_跨资产ETF_VolAdj"]
             targets_b1 = list(b1_signal.get("selected") or [])
-            fills_b1 = _rebalance_sleeve(sl_b1, targets_b1, quotes, trade_date, is_stock=False)
+            fills_b1 = _rebalance_sleeve(
+                sl_b1, targets_b1, quotes, trade_date, is_stock=False, quote_meta=quote_meta
+            )
             if fills_b1:
                 actions_summary["B1_跨资产ETF_VolAdj"] = fills_b1
 
-        # 3. C 主板真高股息 + 9M 动量（每月仅调仓一次，首次空仓即建仓；若行情缺失导致未完成调仓则保留次日重试）
+        # 3. C 主板真高股息 + 9M 动量（每月仅调仓一次，首次空仓即建仓；若行情缺失/涨跌停导致未完成调仓则保留次日重试）
         if c_signal is not None:
             sl_c = ledger["sleeves"]["C_主板真高股息9M_Top2"]
             sig_ym = str(c_signal.get("rebalance_ym") or trade_date[:7].replace("-", ""))
             if not sl_c["positions"] or sl_c.get("last_rebalance_ym") != sig_ym:
                 targets_c = list(c_signal.get("selected") or [])
-                fills_c = _rebalance_sleeve(sl_c, targets_c, quotes, trade_date, is_stock=True)
+                fills_c = _rebalance_sleeve(
+                    sl_c, targets_c, quotes, trade_date, is_stock=True, quote_meta=quote_meta
+                )
                 held_set = set(sl_c["positions"].keys())
                 target_set_c = set(targets_c)
                 if (not targets_c) or (held_set == target_set_c) or bool(fills_c):
@@ -466,13 +522,20 @@ def step_paper_ledger(
         if sl_e is not None and sl_e.get("asset_type") == "hybrid":
             e_fills: List[Dict[str, Any]] = []
             if b1_signal is not None:
-                e_fills.extend(_rebalance_sleeve(sl_e["sub_b1"], list(b1_signal.get("selected") or []), quotes, trade_date, is_stock=False))
+                e_fills.extend(
+                    _rebalance_sleeve(
+                        sl_e["sub_b1"], list(b1_signal.get("selected") or []),
+                        quotes, trade_date, is_stock=False, quote_meta=quote_meta,
+                    )
+                )
             if c_signal is not None:
                 sc = sl_e["sub_c"]
                 sig_ym = str(c_signal.get("rebalance_ym") or trade_date[:7].replace("-", ""))
                 if not sc["positions"] or sc.get("last_rebalance_ym") != sig_ym:
                     low_targets = select_low_price_c_targets(c_signal, max_price=28.0, top_k=2)
-                    fills_ec = _rebalance_sleeve(sc, low_targets, quotes, trade_date, is_stock=True)
+                    fills_ec = _rebalance_sleeve(
+                        sc, low_targets, quotes, trade_date, is_stock=True, quote_meta=quote_meta
+                    )
                     if (not low_targets) or (set(sc["positions"].keys()) == set(low_targets)) or bool(fills_ec):
                         sc["last_rebalance_ym"] = sig_ym
                     e_fills.extend(fills_ec)
@@ -511,7 +574,7 @@ def render_scorecard_markdown(ledger: Dict[str, Any]) -> str:
     bench_div_ret = (float(navs.get("BENCH_红利低波512890", cap)) / cap - 1.0) * 100.0
 
     lines = [
-        f"## 🧪 v6.0 四赛道前向纸面验证成绩单（起始 {ledger.get('start_date')} ｜ 最新 {latest_date} ｜ 共 {len(marks)} 交易日）",
+        f"## 🧪 v6.0 前向纸面验证成绩单（{len(SLEEVE_DEFS)} 真实赛道 ｜ 起始 {ledger.get('start_date')} ｜ 最新 {latest_date} ｜ 共 {len(marks)} 交易日）",
         f"- **统一口径**：每赛道 ¥{cap:,.0f}，华泰不免五最低 ¥5 佣金 + 股票卖出万五印花税 + 0.2% 往返滑点 + 100 股整手",
         "",
         "| 赛道 | 最新净值 | 累计收益 | 相对红利低波超额 | 当前回撤 | 累计交易 | 累计税费 | 当前持仓 |",
@@ -566,7 +629,7 @@ def main(argv: list[str] | None = None) -> int:
             except Exception:  # noqa: BLE001
                 pass
 
-    ap = argparse.ArgumentParser(description="v6.0 四赛道前向纸面验证台账更新与成绩单输出")
+    ap = argparse.ArgumentParser(description="v6.0 前向纸面验证台账更新与成绩单输出（5 真实赛道 + 合成双引擎）")
     ap.add_argument("--ledger", default=str(DEFAULT_LEDGER))
     ap.add_argument("--b1-signal", default=str(DEFAULT_B1_SIGNAL))
     ap.add_argument("--c-signal", default=str(DEFAULT_C_SIGNAL))
@@ -596,7 +659,8 @@ def main(argv: list[str] | None = None) -> int:
         syms_needed.update(c_sig.get("selected") or [])
         syms_needed.update(select_low_price_c_targets(c_sig, max_price=28.0, top_k=2))
 
-    quotes = fetch_quotes_tencent(sorted(syms_needed))
+    quote_snaps = fetch_quote_snapshots_tencent(sorted(syms_needed))
+    quotes = {sym: float(s["price"]) for sym, s in quote_snaps.items()}
     # 兜底：若腾讯缺某标的，使用信号自带的 ref_price/close
     if b1_sig:
         for o in b1_sig.get("actionable_orders") or []:
@@ -612,7 +676,10 @@ def main(argv: list[str] | None = None) -> int:
         for sym in (sl.get("positions") or {}).keys()
     })
     ex_divs = fetch_ex_dividends_tushare(held_all, args.trade_date) if held_all else {}
-    step_paper_ledger(ledger, b1_sig, c_sig, quotes, trade_date=args.trade_date, dividends=ex_divs)
+    step_paper_ledger(
+        ledger, b1_sig, c_sig, quotes,
+        trade_date=args.trade_date, dividends=ex_divs, quote_meta=quote_snaps,
+    )
     save_ledger(ledger_path, ledger)
     print(render_scorecard_markdown(ledger))
     return 0

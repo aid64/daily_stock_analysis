@@ -348,3 +348,76 @@ def test_v6_forward_gate_states():
     assert ready["status"] == "READY_FOR_REVIEW"
     rendered = render_v6_lab_text({"paper_tracking": {"start_date": "2026-12-04", "latest_date": "2027-03-10", "trading_days": 60, "initial_capital": 13000, "sleeves": []}, "forward_gate": ready})
     assert "晋级门禁 [满观察期 · 可评审晋级]" in rendered
+
+
+def test_paper_tracker_blocks_limit_up_limit_down_and_suspended():
+    """前向纸面撮合必须拦截涨停买入、跌停卖出与停牌标的，防止虚高于实盘成交。"""
+    mod = _load_mod()
+    ledger = mod.init_ledger(initial_capital=13000.0, start_date="2026-12-04")
+    quotes = {"510300.SH": 4.0, "518880.SH": 6.0, "512890.SH": 1.25}
+
+    # 1) 目标 510300 涨停 -> 不可买入
+    mod.step_paper_ledger(
+        ledger,
+        {"selected": ["510300.SH"]},
+        None,
+        quotes,
+        trade_date="2026-12-04",
+        quote_meta={"510300.SH": {"limit_up": True, "limit_down": False, "suspended": False}},
+    )
+    assert "510300.SH" not in ledger["sleeves"]["B1_跨资产ETF_VolAdj"]["positions"]
+
+    # 2) 次日正常买入 510300
+    mod.step_paper_ledger(
+        ledger,
+        {"selected": ["510300.SH"]},
+        None,
+        quotes,
+        trade_date="2026-12-05",
+        quote_meta={"510300.SH": {"limit_up": False, "limit_down": False, "suspended": False}},
+    )
+    assert "510300.SH" in ledger["sleeves"]["B1_跨资产ETF_VolAdj"]["positions"]
+
+    # 3) 第三日信号切换为 518880，但持仓 510300 跌停 -> 不可卖出，保留原持仓；且若 518880 停牌亦不可买入
+    mod.step_paper_ledger(
+        ledger,
+        {"selected": ["518880.SH"]},
+        None,
+        quotes,
+        trade_date="2026-12-08",
+        quote_meta={
+            "510300.SH": {"limit_up": False, "limit_down": True, "suspended": False},
+            "518880.SH": {"limit_up": False, "limit_down": False, "suspended": True},
+        },
+    )
+    assert "510300.SH" in ledger["sleeves"]["B1_跨资产ETF_VolAdj"]["positions"]
+    assert "518880.SH" not in ledger["sleeves"]["B1_跨资产ETF_VolAdj"]["positions"]
+
+
+def test_action_card_and_v6_lab_render_intraday_crash_block():
+    """行动卡与 /v6验证 文本必须透出 blocked_intraday_crash 盘中急跌拦截信息。"""
+    import importlib.util
+    from src.services.v6_lab_service import render_v6_lab_text
+
+    card_p = Path(__file__).resolve().parents[1] / "scripts" / "render_v6_action_card.py"
+    spec = importlib.util.spec_from_file_location("render_v6_action_card_test", card_p)
+    assert spec and spec.loader
+    card_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(card_mod)
+
+    sig = {
+        "data_as_of": "2026-12-07",
+        "capital": 13000.0,
+        "mode": "INVEST",
+        "action_type": "BUY_NEW",
+        "selected": ["159985.SZ"],
+        "blocked_intraday_crash": [
+            {"symbol": "512480.SH", "name": "半导体ETF", "intraday_pct": -5.12, "threshold_pct": -4.0}
+        ],
+        "actionable_orders": [],
+    }
+    md = card_mod.render_action_card_markdown(sig)
+    assert "已自动拦截盘中急跌标的" in md
+    assert "512480.SH" in md
+    txt = render_v6_lab_text({"b1_signal": sig})
+    assert "拦截盘中急跌 1 只" in txt

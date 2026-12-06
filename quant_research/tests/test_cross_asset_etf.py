@@ -313,3 +313,29 @@ class TestQuantBugFixRegressions:
         assert sina_called == []
         assert pkl_p.exists() and meta_p.exists()
         assert not pkl_p.with_suffix(".pkl.tmp").exists()
+
+    def test_generate_live_signal_blocks_intraday_crash_over_4pct(self):
+        mod = _load_script("run_cross_asset_v6")
+        strong = _make_trend_df("2024-01-02", 40, 0.004, base=2.0)
+        steady = _make_trend_df("2024-01-02", 40, 0.002, base=3.0)
+        feeds = {"518880.SH": strong, "510300.SH": steady}
+        cfg = CrossAssetConfig(
+            symbols=("518880.SH", "510300.SH"),
+            lookback=25,
+            top_k=1,
+            max_1d_drop=-0.04,
+            vol_adjust=True,
+        )
+        # 518880 昨日动量排名第一，但今日盘中暴跌 -5.5% -> 实时拒追，顺位切换至 510300
+        prev_strong = float(strong["close"].iloc[-1])
+        prev_steady = float(steady["close"].iloc[-1])
+        sig = mod.generate_live_signal(
+            feeds,
+            cfg,
+            capital=13000.0,
+            live_prices={"518880.SH": prev_strong * 0.945, "510300.SH": prev_steady * 1.002},
+        )
+        assert sig["selected"] == ["510300.SH"]
+        assert len(sig["blocked_intraday_crash"]) == 1
+        assert sig["blocked_intraday_crash"][0]["symbol"] == "518880.SH"
+        assert sig["blocked_intraday_crash"][0]["intraday_pct"] <= -4.0

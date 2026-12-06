@@ -13,10 +13,12 @@
 依赖：exchange-calendars（可选，交易日判断不可用时 fail-open，阶段推断不可用时 unknown）
 """
 
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import Enum
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
@@ -39,6 +41,28 @@ except ImportError:
 
 # Market -> exchange code (exchange-calendars)
 MARKET_EXCHANGE = {"cn": "XSHG", "hk": "XHKG", "us": "XNYS", "jp": "XTKS", "kr": "XKRX", "tw": "XTAI"}
+# 本地 SSE 年度交易日历缓存（由 run_v6_daily_1430.py 按年从 Tushare 原子刷新；
+# 当 exchange-calendars 覆盖末端（如 2026-12-31）越界时，全仓 A 股入口零联网复用此缓存判定法定假日）
+_SSE_TRADE_CAL_CACHE = Path(__file__).resolve().parents[2] / "output" / "sse_trade_cal_cache.json"
+
+
+def lookup_cached_sse_trading_day(
+    check_date: date, cache_path: Path = _SSE_TRADE_CAL_CACHE
+) -> Optional[bool]:
+    """只读查询本地 SSE 年度交易日历缓存；未命中或文件缺失返回 None（绝不发起网络请求）。"""
+    try:
+        if not cache_path.is_file():
+            return None
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        year_map = data.get(str(check_date.year))
+        if not isinstance(year_map, dict):
+            return None
+        val = year_map.get(check_date.strftime("%Y%m%d"))
+        return bool(val) if val is not None else None
+    except Exception:  # noqa: BLE001
+        return None
 
 # Market -> IANA timezone for "today"
 MARKET_TIMEZONE = {
@@ -175,7 +199,13 @@ def is_market_open(market: str, check_date: date) -> bool:
         True if trading day (or fail-open), False otherwise
     """
     if not _XCALS_AVAILABLE:
-        return check_date.weekday() < 5
+        if check_date.weekday() >= 5:
+            return False
+        if market == "cn":
+            cached = lookup_cached_sse_trading_day(check_date)
+            if cached is not None:
+                return cached
+        return True
     ex = MARKET_EXCHANGE.get(market)
     if not ex:
         return check_date.weekday() < 5
@@ -185,8 +215,14 @@ def is_market_open(market: str, check_date: date) -> bool:
         return cal.is_session(session)
     except Exception as e:
         logger.warning("trading_calendar.is_market_open fail-open: %s", e)
-        # 日历查不到时仍能确定周末不是交易日。
-        return check_date.weekday() < 5
+        # 日历查不到或年份越界（如 2027 年）时：先排除周末，A 股再查本地 SSE 年度缓存。
+        if check_date.weekday() >= 5:
+            return False
+        if market == "cn":
+            cached = lookup_cached_sse_trading_day(check_date)
+            if cached is not None:
+                return cached
+        return True
 
 
 def get_market_now(
