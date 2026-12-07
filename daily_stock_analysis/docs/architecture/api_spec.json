@@ -6541,6 +6541,30 @@
     }
    }
   },
+  "/api/v1/assistant/v6-lab": {
+   "get": {
+    "tags": [
+     "Assistant"
+    ],
+    "summary": "Get V6 Lab",
+    "description": "v6.0 策略验证实验室只读接口：前向纸面成绩单、双引擎最新信号、卫星 A 雷达与 DSR/OOS/压测对比。",
+    "operationId": "get_v6_lab_api_v1_assistant_v6_lab_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "type": "object",
+         "title": "Response Get V6 Lab Api V1 Assistant V6 Lab Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/decision-signals": {
    "post": {
     "tags": [

@@ -22,5 +22,6 @@ $ErrorActionPreference = "Continue"
 $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 
-Add-Content -Path $LogFile -Value "$stamp close-backup exit=$code" -Encoding UTF8
+$endStamp = Get-Date -Format "yyyy-MM-ddTHH:mm:ss"
+Add-Content -Path $LogFile -Value "$endStamp close-backup exit=$code" -Encoding UTF8
 exit $code

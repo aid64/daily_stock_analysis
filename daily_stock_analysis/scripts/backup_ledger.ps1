@@ -20,17 +20,21 @@ $ProjectRoot = Split-Path -Parent $PSScriptRoot      # parent of scripts/
 $LogFile     = Join-Path $ProjectRoot "logs\backup_task.log"
 $BackupPy    = Join-Path $PSScriptRoot "backup_ledger.py"
 
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$env:PYTHONIOENCODING = "utf-8"
+
 $stamp = Get-Date -Format "yyyy-MM-ddTHH:mm:ss"
-Add-Content -Path $LogFile -Value "$stamp backup start"
+Add-Content -Path $LogFile -Value "$stamp backup start" -Encoding UTF8
 
 # The py script logs to stderr; with EAP=Stop the first stderr line
 # becomes a NativeCommandError and kills the pipe (observed 2026-09-26).
 # Relax EAP around the native call - $LASTEXITCODE is the criterion.
 $ErrorActionPreference = "Continue"
 & C:\WINDOWS\py.exe $BackupPy --verify --retention 1 2>&1 |
-    ForEach-Object { Add-Content -Path $LogFile -Value "$_" }
+    ForEach-Object { Add-Content -Path $LogFile -Value "$_" -Encoding UTF8 }
 $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 
-Add-Content -Path $LogFile -Value "$stamp backup exit=$code"
+$endStamp = Get-Date -Format "yyyy-MM-ddTHH:mm:ss"
+Add-Content -Path $LogFile -Value "$endStamp backup exit=$code" -Encoding UTF8
 exit $code

@@ -321,7 +321,7 @@ async def stream_notifications(request: Request) -> StreamingResponse:
 
 @router.get("/v6-lab")
 async def get_v6_lab() -> Dict[str, Any]:
-    """v6.0 策略验证实验室只读接口：四赛道纸面成绩单、双引擎最新信号与六方向 DSR 对比。"""
+    """v6.0 策略验证实验室只读接口：前向纸面成绩单、双引擎最新信号、卫星 A 雷达与 DSR/OOS/压测对比。"""
     from src.services.v6_lab_service import load_v6_lab_snapshot
 
     return load_v6_lab_snapshot()

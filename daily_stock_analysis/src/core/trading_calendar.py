@@ -205,7 +205,7 @@ def is_market_open(market: str, check_date: date) -> bool:
             cached = lookup_cached_sse_trading_day(check_date)
             if cached is not None:
                 return cached
-        return True
+        return check_date.weekday() < 5
     ex = MARKET_EXCHANGE.get(market)
     if not ex:
         return check_date.weekday() < 5
@@ -222,7 +222,7 @@ def is_market_open(market: str, check_date: date) -> bool:
             cached = lookup_cached_sse_trading_day(check_date)
             if cached is not None:
                 return cached
-        return True
+        return check_date.weekday() < 5
 
 
 def get_market_now(
