@@ -58,6 +58,7 @@ ETF_NAMES = {
     "513180.SH": "恒生科技ETF",
     "513030.SH": "德国ETF",
     "513520.SH": "日经ETF",
+    "511220.SH": "城投债ETF",
     "511880.SH": "银华日利",
     "511360.SH": "短融ETF",
 }
@@ -295,6 +296,9 @@ def main() -> int:
     live_premiums: Dict[str, float] = {}
     live_prices: Dict[str, float] = {}
     live_iopvs: Dict[str, float] = {}
+    r4_holds: Dict[str, int] = {}
+    r4_ages: Dict[str, int] = {}
+    r4_capital: float = args.capital
     if args.portfolio_json:
         p_path = Path(args.portfolio_json)
         if p_path.exists():
@@ -309,12 +313,22 @@ def main() -> int:
                     hold_ages[sym] = int(info.get("hold_days") or 0)
                 else:
                     current_holds[sym] = int(info)
+            if pdata.get("r4_equity") is not None and float(pdata["r4_equity"]) > 0:
+                r4_capital = float(pdata["r4_equity"])
+            for sym, info in (pdata.get("r4_positions") or {}).items():
+                if isinstance(info, dict):
+                    r4_holds[sym] = int(info.get("shares") or info.get("quantity") or 0)
+                    r4_ages[sym] = int(info.get("hold_days") or 0)
+                else:
+                    r4_holds[sym] = int(info)
             raw_prems = pdata.get("live_premiums") or pdata.get("qdii_premiums") or {}
             live_premiums = {str(k): float(v) for k, v in raw_prems.items() if v is not None}
             live_prices = {str(k): float(v) for k, v in (pdata.get("live_prices") or {}).items() if v is not None}
             live_iopvs = {str(k): float(v) for k, v in (pdata.get("live_iopvs") or {}).items() if v is not None}
 
     if args.signal_only:
+        from quant_research.backtest.risk_spectrum import build_r4_aggressive_etf_config
+
         live_cfg = _default_live_config(
             capital=capital, lookback=args.lookback, top_k=args.top_k, buffer_ratio=args.buffer_ratio
         )
@@ -323,6 +337,21 @@ def main() -> int:
             current_holds=current_holds, hold_ages=hold_ages,
             qdii_premiums=live_premiums, live_prices=live_prices, live_iopvs=live_iopvs,
         )
+        r4_cfg = build_r4_aggressive_etf_config(initial_capital=r4_capital)
+        r4_sig = generate_live_signal(
+            feeds, r4_cfg, capital=r4_capital,
+            current_holds=r4_holds, hold_ages=r4_ages,
+            qdii_premiums=live_premiums, live_prices=live_prices, live_iopvs=live_iopvs,
+        )
+        sig["r4_aggressive_signal"] = {
+            "data_as_of": r4_sig["data_as_of"],
+            "mode": r4_sig["mode"],
+            "action_type": r4_sig["action_type"],
+            "selected": r4_sig["selected"],
+            "blocked_high_premium": r4_sig["blocked_high_premium"],
+            "blocked_intraday_crash": r4_sig["blocked_intraday_crash"],
+            "ranked_scores": r4_sig["ranked_scores"][:5],
+        }
         SIGNAL_PATH.write_text(json.dumps(sig, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps(sig, ensure_ascii=False, indent=2))
         return 0

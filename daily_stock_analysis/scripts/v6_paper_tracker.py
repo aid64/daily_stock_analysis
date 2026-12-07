@@ -40,12 +40,23 @@ SLIPPAGE_FRAC = 0.001  # 单边 10bp（往返 0.2% 保守模拟滑点）
 LOT_SIZE = 100
 
 SLEEVE_DEFS = (
-    ("B1_跨资产ETF_VolAdj", "etf", "跨资产9池波动率调整动量 Top-1（每日信号+缓冲带+IOPV拦闸）"),
-    ("C_主板真高股息9M_Top2", "stock", "主板真高股息(OCF>=NI&派息<=1)+成交额≥5000万+9M正动量 Top-2（月频）"),
-    ("E_真13k双仓_B1+C低价", "hybrid", "真实¥13k单账户整手分仓（¥6.5k B1 + ¥6.5k C9M Top2 ≤28元，各自独立复利）"),
-    ("BENCH_红利低波512890", "etf", "被动买入持有 512890.SH（主动策略必赢标杆）"),
-    ("BENCH_沪深300_510300", "etf", "被动买入持有 510300.SH（A 股宽基基准）"),
+    ("R1_保守固收+_债红金", "all_weather", "R1 保守防御：50%城投债511220 + 25%红利低波 + 25%黄金（偏离>8%且≥¥1,000再平衡）"),
+    ("E_真13k双仓_B1+C低价", "hybrid", "R2 稳健双仓：真实¥13k单账户整手分仓（¥6.5k B1 + ¥6.5k C9M Top2 ≤28元，各自独立复利）"),
+    ("B1_跨资产ETF_VolAdj", "etf", "R3 经典进取：跨资产9池波动率调整动量 Top-1（每日信号+缓冲带+IOPV拦闸）"),
+    ("C_主板真高股息9M_Top2", "stock", "R3 经典进取：主板真高股息(OCF>=NI&派息<=1)+成交额≥5000万+9M正动量 Top-2（月频）"),
+    ("R4_激进进攻ETF(对照)", "etf", "R4 激进对照：6只纯进攻高波ETF 不降波+MA20（高弹性回撤观察线，不参与晋级）"),
+    ("R5_激进高息单吊_Top1", "stock", "R5 激进个股：主板真高股息9M动量 单票全仓 Top-1（月频，唯一通过预注册门禁R5）"),
+    ("BENCH_红利低波512890", "etf", "R0 基准：被动买入持有 512890.SH（主动策略必赢标杆）"),
+    ("BENCH_沪深300_510300", "etf", "R0 基准：被动买入持有 510300.SH（A 股宽基基准）"),
 )
+
+R1_ALL_WEATHER_WEIGHTS: Dict[str, float] = {
+    "511220.SH": 0.50,
+    "512890.SH": 0.25,
+    "518880.SH": 0.25,
+}
+R1_DRIFT_THRESHOLD = 0.08
+R1_MIN_TRADE_YUAN = 1000.0
 
 logger = logging.getLogger("v6_paper_tracker")
 
@@ -392,6 +403,125 @@ def _rebalance_sleeve(
     return fills
 
 
+def _rebalance_r1_all_weather(
+    sleeve: Dict[str, Any],
+    quotes: Dict[str, float],
+    trade_date: str,
+    quote_meta: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """R1 保守固收+（50% 城投债 + 25% 红利低波 + 25% 黄金）：首次建仓或每月检查偏离 >8% 且单笔 ≥¥1,000 时再平衡。"""
+    syms = list(R1_ALL_WEATHER_WEIGHTS.keys())
+    if not all(s in quotes and math.isfinite(quotes[s]) and quotes[s] > 0 for s in syms):
+        return []
+    cur_ym = trade_date[:7].replace("-", "")
+    initialized = bool(sleeve.get("positions"))
+    if initialized and sleeve.get("last_rebalance_ym") == cur_ym:
+        return []
+
+    nav = _sleeve_nav(sleeve, quotes)
+    if nav <= 0:
+        return []
+
+    if initialized:
+        max_drift = max(
+            abs((int((sleeve["positions"].get(s) or {}).get("shares") or 0) * quotes[s] / nav) - w)
+            for s, w in R1_ALL_WEATHER_WEIGHTS.items()
+        )
+        sleeve["last_rebalance_ym"] = cur_ym
+        if max_drift <= R1_DRIFT_THRESHOLD:
+            return []
+
+    meta_map = quote_meta or {}
+    fills: List[Dict[str, Any]] = []
+    # 1. 先卖超配项释放现金
+    for sym, w in R1_ALL_WEATHER_WEIGHTS.items():
+        pos = sleeve["positions"].get(sym)
+        if not pos:
+            continue
+        cur_sh = int(pos.get("shares") or 0)
+        cur_val = cur_sh * quotes[sym]
+        diff = nav * w - cur_val
+        if not initialized or diff > -R1_MIN_TRADE_YUAN:
+            continue
+        if (meta_map.get(sym) or {}).get("suspended") or (meta_map.get(sym) or {}).get("limit_down"):
+            continue
+        sell_lots = min(cur_sh // LOT_SIZE, int(abs(diff) // (quotes[sym] * LOT_SIZE)))
+        if sell_lots <= 0:
+            continue
+        sell_sh = sell_lots * LOT_SIZE
+        fill_px = quotes[sym] * (1.0 - SLIPPAGE_FRAC)
+        notional = sell_sh * fill_px
+        comm = max(notional * COMM_RATE, COMM_MIN)
+        sleeve["cash"] = round(float(sleeve["cash"]) + notional - comm, 2)
+        sleeve["total_fees"] = round(float(sleeve["total_fees"]) + comm, 2)
+        rem_sh = cur_sh - sell_sh
+        if rem_sh > 0:
+            pos["shares"] = rem_sh
+            pos["last_price"] = round(quotes[sym], 4)
+        else:
+            sleeve["positions"].pop(sym, None)
+        rec = {
+            "date": trade_date, "side": "SELL", "symbol": sym, "shares": sell_sh,
+            "price": round(fill_px, 4), "fee": round(comm, 2),
+        }
+        sleeve["trades"].append(rec)
+        fills.append(rec)
+
+    # 2. 再买低配项（首次建仓不受 min_trade_yuan 限制）
+    for sym, w in R1_ALL_WEATHER_WEIGHTS.items():
+        if (meta_map.get(sym) or {}).get("suspended") or (meta_map.get(sym) or {}).get("limit_up"):
+            continue
+        pos = sleeve["positions"].get(sym)
+        cur_sh = int((pos or {}).get("shares") or 0)
+        diff = nav * w - cur_sh * quotes[sym]
+        if initialized and diff < R1_MIN_TRADE_YUAN:
+            continue
+        if diff <= 0:
+            continue
+        fill_px = quotes[sym] * (1.0 + SLIPPAGE_FRAC)
+        desired_lots = int(diff // (fill_px * LOT_SIZE))
+        avail_lots = int(max(float(sleeve["cash"]) - COMM_MIN, 0.0) // (fill_px * LOT_SIZE))
+        lots = min(desired_lots, avail_lots)
+        while lots > 0:
+            sh = lots * LOT_SIZE
+            notional = sh * fill_px
+            comm = max(notional * COMM_RATE, COMM_MIN)
+            if notional + comm <= float(sleeve["cash"]):
+                break
+            lots -= 1
+        if lots <= 0:
+            continue
+        buy_sh = lots * LOT_SIZE
+        notional = buy_sh * fill_px
+        comm = max(notional * COMM_RATE, COMM_MIN)
+        sleeve["cash"] = round(float(sleeve["cash"]) - notional - comm, 2)
+        sleeve["total_fees"] = round(float(sleeve["total_fees"]) + comm, 2)
+        if pos:
+            old_sh = int(pos["shares"])
+            new_avg = (old_sh * float(pos["avg_cost"]) + notional) / (old_sh + buy_sh)
+            pos["shares"] = old_sh + buy_sh
+            pos["avg_cost"] = round(new_avg, 4)
+            pos["last_price"] = round(quotes[sym], 4)
+        else:
+            sleeve["positions"][sym] = {
+                "shares": buy_sh,
+                "avg_cost": round(fill_px, 4),
+                "last_price": round(quotes[sym], 4),
+                "entry_date": trade_date,
+                "hold_days": 0,
+            }
+        rec = {
+            "date": trade_date, "side": "BUY", "symbol": sym, "shares": buy_sh,
+            "price": round(fill_px, 4), "fee": round(comm, 2),
+        }
+        sleeve["trades"].append(rec)
+        fills.append(rec)
+
+    if fills or not initialized:
+        sleeve["last_rebalance_ym"] = cur_ym
+    return fills
+
+
 def fetch_ex_dividends_tushare(symbols: Sequence[str], trade_date: str) -> Dict[str, float]:
     """查询当日（ex_date == YYYYMMDD）持仓股票（dividend）与场内 ETF（fund_div）的每股/每份税前现金分红（元）。"""
     uniq = sorted({s.upper() for s in symbols if s})
@@ -543,6 +673,38 @@ def step_paper_ledger(
             if e_fills:
                 actions_summary["E_真13k双仓_B1+C低价"] = e_fills
 
+        # 5. R1 保守防御固收+（50% 城投债 511220 + 25% 红利低波 + 25% 黄金，月度偏离 >8% 且 ≥¥1,000 再平衡）
+        sl_r1 = ledger["sleeves"].get("R1_保守固收+_债红金")
+        if sl_r1 is not None:
+            fills_r1 = _rebalance_r1_all_weather(sl_r1, quotes, trade_date, quote_meta=quote_meta)
+            if fills_r1:
+                actions_summary["R1_保守固收+_债红金"] = fills_r1
+
+        # 6. R4 激进纯进攻 ETF 观察对照（消费 cross_asset_v6_latest_signal.json 增量 r4_aggressive_signal）
+        sl_r4 = ledger["sleeves"].get("R4_激进进攻ETF(对照)")
+        r4_sig = (b1_signal or {}).get("r4_aggressive_signal")
+        if sl_r4 is not None and isinstance(r4_sig, dict):
+            targets_r4 = list(r4_sig.get("selected") or [])
+            fills_r4 = _rebalance_sleeve(
+                sl_r4, targets_r4, quotes, trade_date, is_stock=False, quote_meta=quote_meta
+            )
+            if fills_r4:
+                actions_summary["R4_激进进攻ETF(对照)"] = fills_r4
+
+        # 7. R5 激进高息单吊 Top-1（月频复用 Satellite B 信号首位 selected[0]）
+        sl_r5 = ledger["sleeves"].get("R5_激进高息单吊_Top1")
+        if sl_r5 is not None and c_signal is not None:
+            sig_ym = str(c_signal.get("rebalance_ym") or trade_date[:7].replace("-", ""))
+            if not sl_r5["positions"] or sl_r5.get("last_rebalance_ym") != sig_ym:
+                targets_r5 = list(c_signal.get("selected") or [])[:1]
+                fills_r5 = _rebalance_sleeve(
+                    sl_r5, targets_r5, quotes, trade_date, is_stock=True, quote_meta=quote_meta
+                )
+                if (not targets_r5) or (set(sl_r5["positions"].keys()) == set(targets_r5)) or bool(fills_r5):
+                    sl_r5["last_rebalance_ym"] = sig_ym
+                if fills_r5:
+                    actions_summary["R5_激进高息单吊_Top1"] = fills_r5
+
     # 计算并落盘当日净值 mark
     nav_row: Dict[str, float] = {}
     for name, sleeve in ledger["sleeves"].items():
@@ -649,12 +811,15 @@ def main(argv: list[str] | None = None) -> int:
     b1_sig = json.loads(b1_p.read_text(encoding="utf-8")) if b1_p.exists() else None
     c_sig = json.loads(c_p.read_text(encoding="utf-8")) if c_p.exists() else None
 
-    # 收集所有涉及标的（基准 + 既有持仓 + 本日目标），一次抓齐腾讯行情
-    syms_needed = {"512890.SH", "510300.SH"}
+    # 收集所有涉及标的（基准 + R1 固收+ + 既有持仓 + 本日目标），一次抓齐腾讯行情
+    syms_needed = {"512890.SH", "510300.SH", "511220.SH", "518880.SH"}
     for sl in ledger["sleeves"].values():
         syms_needed.update(sl["positions"].keys())
     if b1_sig:
         syms_needed.update(b1_sig.get("selected") or [])
+        r4_sig = b1_sig.get("r4_aggressive_signal")
+        if isinstance(r4_sig, dict):
+            syms_needed.update(r4_sig.get("selected") or [])
     if c_sig:
         syms_needed.update(c_sig.get("selected") or [])
         syms_needed.update(select_low_price_c_targets(c_sig, max_price=28.0, top_k=2))

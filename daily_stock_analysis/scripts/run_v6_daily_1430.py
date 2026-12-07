@@ -34,9 +34,10 @@ V6_CORE_ETF_SYMBOLS = (
     "510300.SH", "510500.SH", "159915.SZ", "512480.SH",
     "512890.SH", "518880.SH", "513100.SH", "513180.SH", "159985.SZ",
 )
-# 当主跨境 ETF 高溢价被拦截时的替补池（同一次 qt.gtimg.cn 批量拉取实时价与 IOPV，零额外延迟）
+# 当主跨境 ETF 高溢价被拦截时的替补池 + R1/R4 多风险档位对照标的（同一次 qt.gtimg.cn 批量拉取，零额外延迟）
 V6_QDII_SUBSTITUTE_SYMBOLS = ("159941.SZ", "513500.SH", "513520.SH")
-V6_LIVE_QUOTE_SYMBOLS = V6_CORE_ETF_SYMBOLS + V6_QDII_SUBSTITUTE_SYMBOLS
+V6_RISK_SPECTRUM_EXTRA_SYMBOLS = ("511220.SH", "588000.SH", "512880.SH")
+V6_LIVE_QUOTE_SYMBOLS = V6_CORE_ETF_SYMBOLS + V6_QDII_SUBSTITUTE_SYMBOLS + V6_RISK_SPECTRUM_EXTRA_SYMBOLS
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("v6_daily_1430")
@@ -201,6 +202,8 @@ def export_live_portfolio(
     total_cash = default_capital
     total_equity = default_capital
     positions: Dict[str, Dict[str, Any]] = {}
+    r4_positions: Dict[str, Dict[str, Any]] = {}
+    r4_equity = default_capital
     account_name = "default"
 
     if paper_ledger_path is not None and paper_ledger_path.exists():
@@ -215,6 +218,17 @@ def export_live_portfolio(
             qty = int(pos.get("shares") or 0)
             if qty > 0:
                 positions[sym] = {
+                    "shares": qty,
+                    "avg_cost": float(pos.get("avg_cost") or 0.0),
+                    "hold_days": int(pos.get("hold_days") or 0),
+                }
+        r4_sl = (pdata.get("sleeves") or {}).get("R4_激进进攻ETF(对照)") or {}
+        r4_nav = (marks[-1].get("nav") or {}).get("R4_激进进攻ETF(对照)") if marks else None
+        r4_equity = float(r4_nav or r4_sl.get("cash") or default_capital)
+        for sym, pos in (r4_sl.get("positions") or {}).items():
+            qty = int(pos.get("shares") or 0)
+            if qty > 0:
+                r4_positions[sym] = {
                     "shares": qty,
                     "avg_cost": float(pos.get("avg_cost") or 0.0),
                     "hold_days": int(pos.get("hold_days") or 0),
@@ -258,6 +272,8 @@ def export_live_portfolio(
         "total_equity": round(total_equity, 2),
         "capital": round(total_equity, 2),
         "positions": positions,
+        "r4_equity": round(r4_equity, 2),
+        "r4_positions": r4_positions,
         "live_prices": live_prices,
         "live_iopvs": live_iopvs,
         "live_premiums": live_premiums,

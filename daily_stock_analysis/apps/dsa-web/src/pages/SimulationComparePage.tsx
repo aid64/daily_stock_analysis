@@ -63,10 +63,13 @@ const CAPITAL_TIER_LABELS: Record<string, string> = {
 };
 
 const SLEEVE_CHART_SERIES: Array<{ key: string; label: string; color: string; dashed?: boolean }> = [
-  { key: 'E_真13k双仓_B1+C低价', label: '真13k双仓', color: '#0ea5e9' },
-  { key: 'D_50_50_双引擎(合成)', label: '50/50合成', color: '#8b5cf6' },
-  { key: 'B1_跨资产ETF_VolAdj', label: 'B1跨资产', color: '#10b981' },
-  { key: 'C_主板真高股息9M_Top2', label: 'C高股息', color: '#f59e0b' },
+  { key: 'R1_保守固收+_债红金', label: 'R1保守固收+', color: '#14b8a6' },
+  { key: 'E_真13k双仓_B1+C低价', label: 'R2真13k双仓', color: '#0ea5e9' },
+  { key: 'D_50_50_双引擎(合成)', label: 'R2 50/50合成', color: '#8b5cf6' },
+  { key: 'B1_跨资产ETF_VolAdj', label: 'R3 B1跨资产', color: '#10b981' },
+  { key: 'C_主板真高股息9M_Top2', label: 'R3 C高股息', color: '#f59e0b' },
+  { key: 'R4_激进进攻ETF(对照)', label: 'R4激进ETF', color: '#f97316' },
+  { key: 'R5_激进高息单吊_Top1', label: 'R5激进单吊', color: '#ef4444' },
   { key: 'BENCH_红利低波512890', label: '红利低波', color: '#64748b', dashed: true },
   { key: 'BENCH_沪深300_510300', label: '沪深300', color: '#94a3b8', dashed: true },
 ];
@@ -117,6 +120,7 @@ export default function SimulationComparePage() {
   const regimeBreakdown = v6Lab?.walk_forward_audit?.regime_breakdown_vs_hs300 ?? null;
   const subperiodStability = v6Lab?.stress_audit?.subperiod_stability ?? null;
   const capitalScaling = v6Lab?.stress_audit?.capital_scaling ?? null;
+  const riskSpectrumRows = v6Lab?.risk_spectrum_audit?.results ?? [];
   const marksSeries = paper?.marks_series ?? [];
   const recentTrades = paper?.recent_trades ?? [];
   const chartData = marksSeries.map((pt) => ({
@@ -208,7 +212,24 @@ export default function SimulationComparePage() {
                       .join(', ');
                     return (
                       <tr key={sl.name} className="border-b last:border-0">
-                        <td className="py-2 pr-3 font-medium">{sl.name}</td>
+                        <td className="py-2 pr-3 font-medium">
+                          {sl.risk_tier ? (
+                            <span
+                              className={
+                                sl.risk_tier.startsWith('R1')
+                                  ? 'mr-1.5 inline-block rounded bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-teal-600 dark:text-teal-400'
+                                  : sl.risk_tier.startsWith('R4') || sl.risk_tier.startsWith('R5')
+                                    ? 'mr-1.5 inline-block rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400'
+                                    : sl.risk_tier.startsWith('R0')
+                                      ? 'mr-1.5 inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground'
+                                      : 'mr-1.5 inline-block rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-600 dark:text-sky-400'
+                              }
+                            >
+                              {sl.risk_tier}
+                            </span>
+                          ) : null}
+                          {sl.name}
+                        </td>
                         <td className="py-2 pr-3 text-right">¥{sl.nav.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
                         <td className="py-2 pr-3 text-right">{fmtSignedPct(sl.return_pct)}</td>
                         <td className="py-2 pr-3 text-right">{fmtSignedPct(sl.excess_vs_div_pct)}</td>
@@ -720,6 +741,69 @@ export default function SimulationComparePage() {
                   </table>
                 </div>
               ) : null}
+            </Card>
+          ) : null}
+
+          {riskSpectrumRows.length > 0 ? (
+            <Card className="overflow-x-auto p-4">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-base font-semibold">
+                  多风险档位 8 年预注册横评与证伪结论（R0 基准 → R5 激进个股）
+                </h2>
+                <span className="text-xs text-muted-foreground">
+                  {v6Lab.risk_spectrum_audit?.window ?? '2019-01 ~ 2026-12'} · DSR N={v6Lab.risk_spectrum_audit?.n_trials_dsr ?? '-'} · 未过门禁策略诚实标注 FAIL
+                </span>
+              </div>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b text-left text-muted-foreground">
+                    <th className="py-1.5 pr-2">档位</th>
+                    <th className="py-1.5 pr-2">策略范式</th>
+                    <th className="py-1.5 pr-2 text-right">CAGR</th>
+                    <th className="py-1.5 pr-2 text-right">最大回撤</th>
+                    <th className="py-1.5 pr-2 text-right">Sharpe</th>
+                    <th className="py-1.5 pr-2 text-right">DSR</th>
+                    <th className="py-1.5 pr-2 text-right">19–22 / 23–26</th>
+                    <th className="py-1.5 pr-2 text-right">Leave-Top3</th>
+                    <th className="py-1.5 pr-2 text-right">与 B1/C3 相关</th>
+                    <th className="py-1.5 text-right">预注册裁决</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {riskSpectrumRows.map((row) => (
+                    <tr key={row.key} className="border-b last:border-0">
+                      <td className="py-1.5 pr-2 whitespace-nowrap text-muted-foreground">{row.tier}</td>
+                      <td className="py-1.5 pr-2 font-medium">{row.label}</td>
+                      <td className="py-1.5 pr-2 text-right whitespace-nowrap">{fmtSignedPct(row.cagr_pct)}</td>
+                      <td className="py-1.5 pr-2 text-right whitespace-nowrap">{row.mdd_pct.toFixed(2)}%</td>
+                      <td className="py-1.5 pr-2 text-right">{row.sharpe.toFixed(2)}</td>
+                      <td className="py-1.5 pr-2 text-right">{row.dsr.toFixed(3)}</td>
+                      <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                        {fmtSignedPct(row.cagr_2019_2022_pct)} / {fmtSignedPct(row.cagr_2023_2026_pct)}
+                      </td>
+                      <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                        {typeof row.leave_top3_cagr_pct === 'number' ? fmtSignedPct(row.leave_top3_cagr_pct) : '—'}
+                      </td>
+                      <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                        {row.corr_b1 ?? '-'} / {row.corr_c3 ?? '-'}
+                      </td>
+                      <td className="py-1.5 text-right whitespace-nowrap">
+                        <span
+                          className={
+                            row.verdict === 'PASS'
+                              ? 'rounded bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-600 dark:text-emerald-400'
+                              : row.verdict === 'FAIL'
+                                ? 'rounded bg-rose-500/15 px-1.5 py-0.5 font-semibold text-rose-600 dark:text-rose-400'
+                                : 'rounded bg-muted px-1.5 py-0.5 text-muted-foreground'
+                          }
+                        >
+                          {row.verdict ?? '基准/既有'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </Card>
           ) : null}
         </div>

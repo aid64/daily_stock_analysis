@@ -70,6 +70,7 @@ export interface OrderSheetSummary {
 
 export interface V6PaperSleeve {
   name: string;
+  risk_tier?: string;
   nav: number;
   return_pct: number;
   excess_vs_div_pct: number;
@@ -77,6 +78,26 @@ export interface V6PaperSleeve {
   trades: number;
   total_fees: number;
   positions: Record<string, { shares: number; avg_cost?: number; last_price?: number }>;
+}
+
+export interface V6RiskSpectrumRow {
+  key: string;
+  tier: string;
+  label: string;
+  cagr_pct: number;
+  mdd_pct: number;
+  sharpe: number;
+  calmar: number;
+  dsr: number;
+  cagr_2019_2022_pct: number;
+  cagr_2023_2026_pct: number;
+  leave_top3_cagr_pct?: number;
+  corr_b1?: number | null;
+  corr_c3?: number | null;
+  total_trades: number;
+  total_fee: number;
+  verdict?: string;
+  verdict_reason?: string;
 }
 
 export interface V6DirectionRow {
@@ -213,6 +234,12 @@ export interface V6LabSnapshot {
       Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar: number; fee_drag_pct_of_cap?: number }>
     >;
     true_13k_single_account_split?: Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar: number }>;
+  } | null;
+  risk_spectrum_audit?: {
+    generated_at?: string;
+    window?: string;
+    n_trials_dsr?: number;
+    results?: V6RiskSpectrumRow[];
   } | null;
 }
 

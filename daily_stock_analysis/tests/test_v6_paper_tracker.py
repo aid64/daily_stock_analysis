@@ -19,10 +19,17 @@ def _load_mod():
 def test_step_paper_ledger_builds_all_4_sleeves_and_is_idempotent(tmp_path):
     mod = _load_mod()
     ledger = mod.init_ledger(initial_capital=13000.0, start_date="2026-12-04")
-    b1_sig = {"selected": ["159985.SZ"], "blocked_high_premium": [{"symbol": "513100.SH", "premium_pct": 16.0}]}
+    b1_sig = {
+        "selected": ["159985.SZ"],
+        "blocked_high_premium": [{"symbol": "513100.SH", "premium_pct": 16.0}],
+        "r4_aggressive_signal": {"selected": ["159915.SZ"]},
+    }
     c_sig = {"rebalance_ym": "202612", "selected": ["601088.SH", "600919.SH"]}
     quotes = {
         "159985.SZ": 2.20,
+        "159915.SZ": 2.37,
+        "511220.SH": 10.36,
+        "518880.SH": 7.43,
         "512890.SH": 1.245,
         "510300.SH": 4.08,
         "601088.SH": 40.0,
@@ -32,9 +39,12 @@ def test_step_paper_ledger_builds_all_4_sleeves_and_is_idempotent(tmp_path):
     r1 = mod.step_paper_ledger(ledger, b1_sig, c_sig, quotes, trade_date="2026-12-04")
     assert len(ledger["marks"]) == 1
     assert set(r1["nav"].keys()) == {
+        "R1_保守固收+_债红金",
         "B1_跨资产ETF_VolAdj",
         "C_主板真高股息9M_Top2",
         "E_真13k双仓_B1+C低价",
+        "R4_激进进攻ETF(对照)",
+        "R5_激进高息单吊_Top1",
         "BENCH_红利低波512890",
         "BENCH_沪深300_510300",
     }
@@ -66,9 +76,33 @@ def test_step_paper_ledger_builds_all_4_sleeves_and_is_idempotent(tmp_path):
     mod.save_ledger(p, ledger)
     reloaded = mod.load_ledger(p)
     md = mod.render_scorecard_markdown(reloaded)
+    assert "R1_保守固收+_债红金" in md
     assert "B1_跨资产ETF_VolAdj" in md
     assert "C_主板真高股息9M_Top2" in md
+    assert "R4_激进进攻ETF(对照)" in md
+    assert "R5_激进高息单吊_Top1" in md
     assert "BENCH_红利低波512890" in md
+
+
+def test_r1_all_weather_threshold_rebalance_only_on_drift():
+    mod = _load_mod()
+    ledger = mod.init_ledger(initial_capital=13000.0, start_date="2026-12-04")
+    q_init = {"511220.SH": 10.0, "512890.SH": 1.25, "518880.SH": 7.0, "510300.SH": 4.0}
+    mod.step_paper_ledger(ledger, None, None, q_init, trade_date="2026-12-04")
+    r1_sl = ledger["sleeves"]["R1_保守固收+_债红金"]
+    assert set(r1_sl["positions"].keys()) == {"511220.SH", "512890.SH", "518880.SH"}
+    t_init = len(r1_sl["trades"])
+
+    # 次月微小波动（未超 8% 偏离）：不触发再平衡
+    q_flat = {"511220.SH": 10.05, "512890.SH": 1.26, "518880.SH": 7.1, "510300.SH": 4.0}
+    mod.step_paper_ledger(ledger, None, None, q_flat, trade_date="2027-01-04")
+    assert len(r1_sl["trades"]) == t_init
+
+    # 下一月黄金翻倍（显著超 8% 偏离且超 ¥1,000）：触发卖出黄金补买债/红利
+    q_surge = {"511220.SH": 10.05, "512890.SH": 1.26, "518880.SH": 14.0, "510300.SH": 4.0}
+    mod.step_paper_ledger(ledger, None, None, q_surge, trade_date="2027-02-01")
+    assert len(r1_sl["trades"]) > t_init
+    assert any(t["side"] == "SELL" and t["symbol"] == "518880.SH" for t in r1_sl["trades"])
 
 
 def test_apply_cash_dividend_tiered_china_tax():

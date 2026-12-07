@@ -244,6 +244,47 @@ describe('SimulationComparePage', () => {
           split_13k_6500b1_6500c_top2_px28: { cagr_pct: 28.08, mdd_pct: -11.81, sharpe: 1.4, calmar: 2.38 },
         },
       },
+      risk_spectrum_audit: {
+        window: '2019-01 ~ 2026-12',
+        n_trials_dsr: 28,
+        results: [
+          {
+            key: 'R1_固收+迷你全天候',
+            tier: 'R1 保守防御',
+            label: '50%城投债511220 + 25%红利低波 + 25%黄金',
+            cagr_pct: 8.56,
+            mdd_pct: -8.63,
+            sharpe: 1.43,
+            calmar: 0.99,
+            dsr: 0.972,
+            cagr_2019_2022_pct: 7.68,
+            cagr_2023_2026_pct: 9.43,
+            corr_b1: 0.06,
+            corr_c3: -0.02,
+            total_trades: 11,
+            total_fee: 55,
+            verdict: 'PASS',
+          },
+          {
+            key: 'R5_A',
+            tier: 'R5 激进个股',
+            label: 'R5-A 质量成长+52周新高动量 Top-2 (纯多头)',
+            cagr_pct: -10.6,
+            mdd_pct: -89.3,
+            sharpe: -0.06,
+            calmar: -0.12,
+            dsr: 0.014,
+            cagr_2019_2022_pct: 5.5,
+            cagr_2023_2026_pct: -23.97,
+            leave_top3_cagr_pct: -17.04,
+            corr_b1: 0.1,
+            corr_c3: 0.13,
+            total_trades: 258,
+            total_fee: 2287,
+            verdict: 'FAIL',
+          },
+        ],
+      },
     };
     get.mockImplementation((url: string) => {
       if (url.includes('/v6-lab')) {
@@ -272,6 +313,10 @@ describe('SimulationComparePage', () => {
     expect(screen.getByText('锁定价差 +8.77%')).toBeInTheDocument();
     expect(screen.getByText(/\+4\.08% \(69%\)/)).toBeInTheDocument();
     expect(screen.getByText('¥1.3 万 (当前)')).toBeInTheDocument();
+    expect(screen.getByText(/多风险档位 8 年预注册横评与证伪结论/)).toBeInTheDocument();
+    expect(screen.getByText('50%城投债511220 + 25%红利低波 + 25%黄金')).toBeInTheDocument();
+    expect(screen.getByText('PASS')).toBeInTheDocument();
+    expect(screen.getByText('FAIL')).toBeInTheDocument();
 
     // 可展开虚拟成交流水
     fireEvent.click(screen.getByText(/展开最近 1 笔虚拟成交/));

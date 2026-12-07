@@ -23,6 +23,19 @@ C_SIGNAL_PATH = _REPO_ROOT / "quant_research" / "output" / "satellite_b_v6_lates
 DIRECTION_CMP_PATH = _REPO_ROOT / "quant_research" / "output" / "direction_comparison_2019_2026.json"
 WF_AUDIT_PATH = _REPO_ROOT / "quant_research" / "output" / "v6_walk_forward_bootstrap_audit.json"
 STRESS_AUDIT_PATH = _REPO_ROOT / "quant_research" / "output" / "v6_stress_audit.json"
+RISK_SPECTRUM_AUDIT_PATH = _REPO_ROOT / "quant_research" / "output" / "risk_spectrum_audit_2019_2026.json"
+
+SLEEVE_RISK_TIERS: Dict[str, str] = {
+    "R1_保守固收+_债红金": "R1 保守",
+    "E_真13k双仓_B1+C低价": "R2 稳健",
+    "D_50_50_双引擎(合成)": "R2 稳健",
+    "B1_跨资产ETF_VolAdj": "R3 进取",
+    "C_主板真高股息9M_Top2": "R3 进取",
+    "R4_激进进攻ETF(对照)": "R4 激进对照",
+    "R5_激进高息单吊_Top1": "R5 激进个股",
+    "BENCH_红利低波512890": "R0 基准",
+    "BENCH_沪深300_510300": "R0 基准",
+}
 
 # v6.0 影子期前向晋级与风控熔断门禁（与 AGENTS.md 3–6 个月前向纪律及 AutostopConfig 默认 20% 对齐）
 FORWARD_MIN_TRADING_DAYS = 60
@@ -131,15 +144,17 @@ def load_v6_lab_snapshot(
     direction_cmp_path: Path = DIRECTION_CMP_PATH,
     wf_audit_path: Path = WF_AUDIT_PATH,
     stress_audit_path: Path = STRESS_AUDIT_PATH,
+    risk_spectrum_audit_path: Path = RISK_SPECTRUM_AUDIT_PATH,
     event_arbitrage_state_path: Path = EVENT_ARBITRAGE_STATE_PATH,
 ) -> Dict[str, Any]:
-    """聚合 v6.0 纸面成绩单、最新双引擎信号、卫星 A 硬事件雷达、六方向历史 DSR、WF/Bootstrap 与对抗式压测审计摘要。"""
+    """聚合 v6.0 纸面成绩单、最新双引擎信号、卫星 A 硬事件雷达、多风险档位与 DSR/WF/压测审计摘要。"""
     ledger = _read_json(paper_ledger_path)
     b1 = _read_json(b1_signal_path)
     c_sig = _read_json(c_signal_path)
     cmp_doc = _read_json(direction_cmp_path)
     wf_audit = _read_json(wf_audit_path)
     stress_audit = _read_json(stress_audit_path)
+    risk_spectrum_audit = _read_json(risk_spectrum_audit_path)
     event_state = _read_json(event_arbitrage_state_path)
 
     paper_summary: Optional[Dict[str, Any]] = None
@@ -157,6 +172,7 @@ def load_v6_lab_snapshot(
             dd = (nav / peak - 1.0) * 100.0 if peak > 0 else 0.0
             sleeves_out.append({
                 "name": name,
+                "risk_tier": SLEEVE_RISK_TIERS.get(name, "未分级"),
                 "nav": round(nav, 2),
                 "return_pct": round(ret, 2),
                 "excess_vs_div_pct": round(ret - bench_ret, 2),
@@ -190,6 +206,7 @@ def load_v6_lab_snapshot(
                 2,
                 {
                     "name": "D_50_50_双引擎(合成)",
+                    "risk_tier": SLEEVE_RISK_TIERS["D_50_50_双引擎(合成)"],
                     "nav": round(d_nav, 2),
                     "return_pct": round(d_ret, 2),
                     "excess_vs_div_pct": round(d_ret - bench_ret, 2),
@@ -275,6 +292,7 @@ def load_v6_lab_snapshot(
         "direction_comparison": cmp_doc,
         "walk_forward_audit": wf_audit,
         "stress_audit": stress_audit,
+        "risk_spectrum_audit": risk_spectrum_audit,
     }
 
 
@@ -291,8 +309,9 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
             holds = ", ".join(
                 f"{s}×{int(p.get('shares') or 0)}" for s, p in (sl.get("positions") or {}).items()
             ) or "空仓"
+            tier_tag = f"[{sl['risk_tier']}] " if sl.get("risk_tier") else ""
             lines.append(
-                f"- {sl['name']}：¥{sl['nav']:,.2f}（{sl['return_pct']:+.2f}% ｜ 超额红利 {sl['excess_vs_div_pct']:+.2f}%）｜ {holds}"
+                f"- {tier_tag}{sl['name']}：¥{sl['nav']:,.2f}（{sl['return_pct']:+.2f}% ｜ 超额红利 {sl['excess_vs_div_pct']:+.2f}%）｜ {holds}"
             )
         gate = snapshot.get("forward_gate")
         if isinstance(gate, dict):
