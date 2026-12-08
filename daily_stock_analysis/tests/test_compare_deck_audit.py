@@ -636,3 +636,24 @@ def test_baostock_timeout_degrades_to_warn_promptly(monkeypatch):
     with pytest.raises(TimeoutError):
         mod._fetch_baostock_close_rows("sh.510300", "2026-12-01", "2026-12-08", timeout=0.15)
     assert (time.monotonic() - started) < 1.5
+
+
+def test_audit_quant_snapshot_backup_pass_and_missing_manifest_warn(monkeypatch, tmp_path):
+    """量化快照备份观测项：当日目录含 QUANT_MANIFEST.txt 判 PASS，缺清单判 WARN 且不阻断退出码。"""
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    log_txt = f"{_today()}T09:00:00 intraday start\n{_today()}T09:00:01 intraday exit=0\n"
+
+    case1 = tmp_path / "missing_manifest"
+    (case1 / "backups_close" / "quant" / _today()).mkdir(parents=True)
+    rc1, _, rows1 = _run_audit(monkeypatch, case1, _ledger([_today()]), log_txt)
+    assert rc1 == 0
+    assert _row(rows1, "量化快照备份")["status"] == "WARN"
+    assert "QUANT_MANIFEST.txt" in _row(rows1, "量化快照备份")["detail"]
+
+    case2 = tmp_path / "valid_manifest"
+    qdir = case2 / "backups_close" / "quant" / _today()
+    qdir.mkdir(parents=True)
+    (qdir / "QUANT_MANIFEST.txt").write_text("date=today\n", encoding="utf-8")
+    rc2, _, rows2 = _run_audit(monkeypatch, case2, _ledger([_today()]), log_txt)
+    assert rc2 == 0
+    assert _row(rows2, "量化快照备份")["status"] == "PASS"

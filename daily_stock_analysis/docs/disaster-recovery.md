@@ -3,14 +3,14 @@
 > 定位：账本与配置的单机备份对象、计划任务注册命令与三类崩溃场景的还原步骤
 > 状态：真源
 > 关联：[文档索引](INDEX.md)、[多策略对比盘](strategy-compare-deck.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-06
+> 最近修订：2026-12-08
 
 账户真源为单机单 SQLite（`data/stock_analysis.db`，含 `portfolio_*` 表与 append-only 审计），本文定义备份集合、计划任务与崩溃还原路径。
 
-### 2026-12-06 灾备现状与空间收紧
+### 2026-12-08 灾备现状与量化快照闭环
 
 1. **备份集合与校验**：`scripts/backup_ledger.py` 已覆盖账户库、`.env`、`strategies.yaml`、`mandate.yaml`、`output/v6_paper_ledger.json`（含 `--verify` 结构校验与 `MANIFEST.txt` SHA-256）、`output/sse_trade_cal_cache.json`、`data/cache/event_arbitrage_state.json`、`data/feishu_dispatch.jsonl`、`output/decision_snapshot/`、`output/order_sheets/`、`output/simulation_ledger/` 与对比盘台账；`DSA_Ledger_Backup` 与 `DSA_ETF_Signal` 均走同步透传退出码包装。
-2. **保留期收紧与去重（释放 5.36 GB）**：`backup_ledger.ps1`（08:30 晨间）保留最新 **1 份**（~177 MB），`backup_close.ps1`（17:25 收盘）保留最近 **3 份**（~637 MB），本机备份总占用控制在 **1 GB 以内**；同块物理硬盘的重复任务 `DSA_Offsite_Copy` 已停用并清理 `C:\DSA-Backup`。
+2. **保留期收紧与量化快照纳入收盘备份**：`backup_ledger.ps1`（08:30 晨间）保留最新 **1 份**（~177 MB），`backup_close.ps1`（17:25 收盘）保留最近 **3 份**账本全备（~637 MB），并在账本备份成功后自动追加调用 `scripts/backup_quant_snapshot.py` 向 `data/backups_close/quant/<日期>/` 保留最近 **2 份** SHA-256 校验量化快照（含 `convertible_pit.parquet`、`feeds_snapshot.pkl`、`feeds_snapshot_v6_meta.json`、`dividend_pit_snapshot.pkl`、v6.0 实时信号与四份审计 JSON，约 333 MB），本机总占用约 **1.15 GB**；同块物理硬盘的重复任务 `DSA_Offsite_Copy` 保持停用。
 3. **远端与离机状态**：代码与配置变更已推送至个人远端分支 `mirror/chore/tidy-structure`；运行态账本尚无真正物理隔离的外置盘/网盘目标，接入后修改 `scripts/backup_offsite_task.ps1` 的 `$Destination` 并重新启用 `DSA_Offsite_Copy` 即可。
 
 ## 一、备份什么、备在哪
@@ -99,15 +99,15 @@ py scripts/backup_offsite.py --destination E:\DSA-Backup --source-root data\back
   单独保存在密码管理器。默认模式会删除目标同日目录里上次遗留的 `.env`。
 - 脚本拒绝把目标放在 `data/backups/` 内（那不是离机）；也不做任何自动上传/云 API。
 - **2026-12-06 同盘重复副本已停用**：由于本机 C:/D: 属同一块物理盘，原 `DSA_Offsite_Copy`（每日向 `C:\DSA-Backup` 复制 7 份、占用 ~1.27 GB）既不防物理盘损坏又造成空间重复，已停用该计划任务并删除 `C:\DSA-Backup`。接入真正的外置盘或加密网盘后，修改 `scripts/backup_offsite_task.ps1` 的 `$Destination` 并执行 `Enable-ScheduledTask -TaskName 'DSA_Offsite_Copy'` 即可恢复自动离机同步。
-- **quant 信号输入副本（`scripts/backup_quant_snapshot.py`）**：启用离机同步时会一并把 `convertible_pit.parquet`、`paper_tracking/current_plan.json`、最新 `feeds_snapshot_v*.pkl`、`dividend_pit_snapshot.pkl`、v6.0 实时信号与统计/压测审计 JSON、最新 H 目标缓存和 `etf_mwu_cb_monthly.yaml` 复制到 `<destination>\quant\<date>\`，逐文件 sha256 并写 `QUANT_MANIFEST.txt`。
+- **quant 信号输入副本（`scripts/backup_quant_snapshot.py`）**：已接入每日 17:25 `DSA_Ledger_CloseBackup`（`scripts/backup_close.ps1`），自动把 `convertible_pit.parquet`、`paper_tracking/current_plan.json`、最新 `feeds_snapshot_v*.pkl`、`feeds_snapshot_v6_meta.json`、`dividend_pit_snapshot.pkl`、v6.0 实时信号与统计/压测审计 JSON、最新 H 目标缓存和 `etf_mwu_cb_monthly.yaml` 复制到 `data/backups_close/quant/<date>/`（保留最近 **2 份**），逐文件 sha256 并写 `QUANT_MANIFEST.txt`；启用外置盘离机同步时也会按同结构复制到 `<destination>\quant\<date>\`。
 
 ### 2.2 PIT / quant 快照恢复（2026-10-31 增）
 
 PIT 是 E/H 与账户操作单的输入，但不是账户真源；优先级是“先恢复快照/副本，再重建”。
 
-1. **优先从 quant 副本恢复（若 `DSA_Offsite_Copy` 已运行）**：
-   `C:\DSA-Backup\quant\<date>\convertible_pit.parquet` →
-   `quant_research/data/pit/convertible_pit.parquet`；同时核对 `QUANT_MANIFEST.txt` 的 sha256。
+1. **优先从本地收盘量化快照副本恢复**（或外置盘离机副本）：
+   `data/backups_close/quant/<date>/convertible_pit.parquet`（及 `feeds_snapshot.pkl` / `dividend_pit_snapshot.pkl`）→
+   对应 `quant_research/` 目标路径；同时核对 `QUANT_MANIFEST.txt` 的 sha256。
 2. **raw 缓存仍在时重建**（`quant_research/` 下）：
    ```bash
    py scripts/update_pit_tail.py --active-only --time-budget 2700
@@ -160,18 +160,18 @@ PIT 是 E/H 与账户操作单的输入，但不是账户真源；优先级是�
    `output/decision_snapshot/`、`output/order_sheets/`，以及
    `dsa-strategy-validation/compare_strategies.json` 与
    `dsa-strategy-validation/archive/cohort-manifest.jsonl`；quant 信号输入从
-   `C:\DSA-Backup\quant\<date>/` 恢复（含 PIT parquet，见 §2.2）；
+   `data/backups_close/quant/<date>/`（或外置盘 `<destination>\quant\<date>\`）恢复（含 PIT parquet，见 §2.2）；
 3. `pip install -r requirements.txt` → 重启 server → 重注册 keepalive、备份、PIT Daily/WeeklyFull/Close 等计划任务。
 
 ## 四、边界与已知限制
 
 - **默认只做本机备份**，不外传；离机需显式运行 `backup_offsite.py` 到你指定的第二存储（默认排除 `.env`）。抗盘坏需你实际配置目标。
-- **备份时点与保留期**：每日 08:30 的 `DSA_Ledger_Backup` 写入 `data/backups/<日期>/`（保留 **1 份**，满足盘前检查）；17:25 `DSA_Ledger_CloseBackup` 写入 `data/backups_close/<日期>/`（DB/.env/v6 纸面台账/对比盘台账，保留 **3 份**），不覆盖早上备份。17:30 `DSA_Deck_Audit` 另有台账快照（保留 30 份）。**这些都在本机 D 盘，同盘 `C:\DSA-Backup` 重复副本已停用清理**；抗盘坏仍需接外置盘/网盘后启用 `backup_offsite.py`。
-- **审计检查范围**：`DSA_Deck_Audit` 会检查 08:30 备份新鲜度、当日收盘备份、收盘台账快照（与 live 台账 sha 一致且 15:00 后）和 `DSA_Ledger_Backup` 结果；但**不检查离机目标或审计任务自身**。审计 FAIL 会 best-effort 推飞书；备份失败仍需看 `logs/backup_task.log` / `logs/backup_close.log`。
+- **备份时点与保留期**：每日 08:30 的 `DSA_Ledger_Backup` 写入 `data/backups/<日期>/`（保留 **1 份**，满足盘前检查）；17:25 `DSA_Ledger_CloseBackup` 写入 `data/backups_close/<日期>/`（DB/.env/v6 纸面台账/对比盘台账，保留 **3 份**）并追加写入 `data/backups_close/quant/<日期>/`（SHA-256 量化快照与审计证据，保留 **2 份**），不覆盖早上备份。17:30 `DSA_Deck_Audit` 另有台账快照（保留 30 份）并新增非阻断项 `量化快照备份` 检查。**这些都在本机 D 盘，同盘 `C:\DSA-Backup` 重复副本已停用清理**；抗盘坏仍需接外置盘/网盘后启用 `backup_offsite.py`。
+- **审计检查范围**：`DSA_Deck_Audit` 会检查 08:30 备份新鲜度、当日收盘备份、量化快照备份（`QUANT_MANIFEST.txt`）、收盘台账快照（与 live 台账 sha 一致且 15:00 后）和 `DSA_Ledger_Backup` 结果；但**不检查离机目标或审计任务自身**。审计 FAIL 会 best-effort 推飞书；备份失败仍需看 `logs/backup_task.log` / `logs/backup_close.log`。
 - 备份是**只增**的（滚动删旧），恢复是覆盖式，无回滚需求。
 - 跨项目契约 `quant_research/output/paper_tracking/current_plan.json` 是**运行时生成**的
-  （由 `run_paper_tracking.py`），未纳入每日账户备份——丢失时重跑管线即可再生；quant 快照副本会另存一份到 `C:\DSA-Backup\quant`。
-- PIT 数据（`quant_research/data/pit/*.parquet`）是可重建的数据缓存：parquet 会随 `DSA_Offsite_Copy` 的 quant 快照另存一份，raw CSV 缓存不在；
+  （由 `run_paper_tracking.py`），未纳入每日账户备份——丢失时重跑管线即可再生；收盘量化快照副本已随 `DSA_Ledger_CloseBackup` 每日另存一份到 `data/backups_close/quant/<日期>/`。
+- PIT 数据（`quant_research/data/pit/*.parquet`）是可重建的数据缓存：parquet 会随 `DSA_Ledger_CloseBackup`（以及启用后的 `DSA_Offsite_Copy`）的 quant 快照另存一份，raw CSV 缓存不在；
   恢复顺序与验收见 §2.2，不把它当作账户真源，也不要求在每日账户备份里。
 
 ## 已知局限

@@ -61,12 +61,34 @@ def test_missing_required_pit_fails(tmp_path):
 
 def test_backup_includes_optional_v6_snapshots_and_audits(tmp_path):
     quant, deck, dest = _seed(tmp_path)
+    (quant / "output" / "feeds_snapshot_v6_meta.json").write_text('{"source": "tushare_qfq"}', encoding="utf-8")
     (quant / "output" / "dividend_pit_snapshot.pkl").write_bytes(b"divpit")
     (quant / "output" / "cross_asset_v6_latest_signal.json").write_text('{"selected": []}', encoding="utf-8")
     (quant / "output" / "v6_stress_audit.json").write_text('{"ok": true}', encoding="utf-8")
     assert _run(quant, deck, dest) == 0
     target = dest / "quant" / "2026-10-28"
-    for name in ("dividend_pit_snapshot.pkl", "cross_asset_v6_latest_signal.json", "v6_stress_audit.json"):
+    for name in (
+        "feeds_snapshot_v6_meta.json",
+        "dividend_pit_snapshot.pkl",
+        "cross_asset_v6_latest_signal.json",
+        "v6_stress_audit.json",
+    ):
         assert (target / name).is_file()
     manifest = (target / "QUANT_MANIFEST.txt").read_text(encoding="utf-8")
+    assert mod._sha256(quant / "output" / "feeds_snapshot_v6_meta.json") in manifest
     assert mod._sha256(quant / "output" / "dividend_pit_snapshot.pkl") in manifest
+
+
+def test_backup_retention_prunes_oldest_date_dirs_only(tmp_path):
+    quant, deck, dest = _seed(tmp_path)
+    for day in ("2026-10-26", "2026-10-27", "2026-10-28"):
+        rc = mod.main([
+            "--quant-root", str(quant),
+            "--deck-root", str(deck),
+            "--destination", str(dest),
+            "--date", day,
+            "--retention", "2",
+        ])
+        assert rc == 0
+    kept = sorted(p.name for p in (dest / "quant").iterdir() if p.is_dir())
+    assert kept == ["2026-10-27", "2026-10-28"]

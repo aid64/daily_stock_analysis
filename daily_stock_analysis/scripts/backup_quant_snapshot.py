@@ -55,6 +55,8 @@ def _sources(quant_root: Path, deck_root: Path, day: str) -> list[tuple[str, Pat
         ("etf_mwu_cb_monthly.yaml",
          quant_root / "config" / "strategy" / "etf_mwu_cb_monthly.yaml", False),
         # v6.0 量化快照、实时信号与统计/对抗审计证据（可选，存在即纳入 SHA-256 校验副本）
+        ("feeds_snapshot_v6_meta.json",
+         quant_root / "output" / "feeds_snapshot_v6_meta.json", False),
         ("dividend_pit_snapshot.pkl",
          quant_root / "output" / "dividend_pit_snapshot.pkl", False),
         ("cross_asset_v6_latest_signal.json",

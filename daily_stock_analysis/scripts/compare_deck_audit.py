@@ -1174,6 +1174,27 @@ def main() -> int:
         else:
             check("收盘备份", "FAIL", f"最新收盘备份 {close_day}（{close_age} 天前）")
 
+    # 量化快照备份（非阻断观测项：校验 data/backups_close/quant/<date>/QUANT_MANIFEST.txt）
+    quant_backup_root = CLOSE_BACKUP_ROOT / "quant"
+    quant_latest = _latest_dated(quant_backup_root)
+    if quant_latest is None:
+        check("量化快照备份", "WARN", f"无量化快照备份目录: {quant_backup_root}")
+    else:
+        q_day, q_dir = quant_latest
+        q_manifest = q_dir / "QUANT_MANIFEST.txt"
+        q_age = (today - q_day).days
+        _qbak_due = datetime.now().hour * 100 + datetime.now().minute >= 1730
+        if not q_manifest.is_file():
+            check("量化快照备份", "WARN", f"{q_day} 缺少 QUANT_MANIFEST.txt")
+        elif q_age <= 0:
+            check("量化快照备份", "PASS", f"今日量化快照备份 {q_day}（含 SHA-256 清单）")
+        elif q_age == 1 and not _qbak_due:
+            check("量化快照备份", "PASS", f"最新量化快照备份 {q_day}（1 天前）；今日时点 17:30 未到")
+        elif not trading_today and q_age <= 3:
+            check("量化快照备份", "PASS", f"最新量化快照备份 {q_day}（{q_age} 天前）；非交易日，容忍至 3 天")
+        else:
+            check("量化快照备份", "WARN", f"最新量化快照备份 {q_day}（{q_age} 天前）")
+
     snapshot = LEDGER.parent / "postclose" / f"compare_strategies.{today:%Y%m%d}.json"
     try:
         snap_bytes = snapshot.read_bytes()
