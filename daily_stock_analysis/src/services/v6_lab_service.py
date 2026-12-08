@@ -37,6 +37,10 @@ SLEEVE_RISK_TIERS: Dict[str, str] = {
     "BENCH_沪深300_510300": "R0 基准",
 }
 
+SLEEVE_DISPLAY_ORDER: Dict[str, int] = {
+    name: idx for idx, name in enumerate(SLEEVE_RISK_TIERS.keys())
+}
+
 # v6.0 影子期前向晋级与风控熔断门禁（与 AGENTS.md 3–6 个月前向纪律及 AutostopConfig 默认 20% 对齐）
 FORWARD_MIN_TRADING_DAYS = 60
 FORWARD_TARGET_TRADING_DAYS = 120
@@ -216,6 +220,7 @@ def load_v6_lab_snapshot(
                     "positions": {"50%B1+50%C": {"shares": 0}},
                 },
             )
+        sleeves_out.sort(key=lambda s: (SLEEVE_DISPLAY_ORDER.get(str(s.get("name")), 99), str(s.get("name"))))
 
         marks_series = []
         for m in marks[-180:]:
@@ -327,6 +332,10 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
         blk_s = f"；自动拦截高溢价 {len(blk)} 只" if blk else ""
         crash_s = f"；拦截盘中急跌 {len(blk_crash)} 只" if blk_crash else ""
         lines.append(f"\nB1 跨资产(Score/Vol) [{b1.get('data_as_of')}]：{sel}{blk_s}{crash_s}")
+        r4_sig = b1.get("r4_aggressive_signal")
+        if isinstance(r4_sig, dict):
+            r4_sel = ", ".join(r4_sig.get("selected") or []) or "空仓防守"
+            lines.append(f"R4 激进进攻ETF(对照) [{r4_sig.get('data_as_of') or b1.get('data_as_of')}]：{r4_sel}")
 
     c_sig = snapshot.get("c_signal")
     if c_sig:

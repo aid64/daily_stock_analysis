@@ -757,34 +757,37 @@ export default function SimulationComparePage() {
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b text-left text-muted-foreground">
-                    <th className="py-1.5 pr-2">档位</th>
-                    <th className="py-1.5 pr-2">策略范式</th>
-                    <th className="py-1.5 pr-2 text-right">CAGR</th>
-                    <th className="py-1.5 pr-2 text-right">最大回撤</th>
-                    <th className="py-1.5 pr-2 text-right">Sharpe</th>
-                    <th className="py-1.5 pr-2 text-right">DSR</th>
-                    <th className="py-1.5 pr-2 text-right">19–22 / 23–26</th>
-                    <th className="py-1.5 pr-2 text-right">Leave-Top3</th>
-                    <th className="py-1.5 pr-2 text-right">与 B1/C3 相关</th>
-                    <th className="py-1.5 text-right">预注册裁决</th>
+                    <th className="py-1.5 pr-2">档位与策略范式</th>
+                    <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">CAGR</th>
+                    <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">回撤</th>
+                    <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">Sh/DSR</th>
+                    <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">19–22 / 23–26</th>
+                    <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">禁前3</th>
+                    <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">B1/C3相关</th>
+                    <th className="py-1.5 text-right whitespace-nowrap">裁决</th>
                   </tr>
                 </thead>
                 <tbody>
                   {riskSpectrumRows.map((row) => (
                     <tr key={row.key} className="border-b last:border-0">
-                      <td className="py-1.5 pr-2 whitespace-nowrap text-muted-foreground">{row.tier}</td>
-                      <td className="py-1.5 pr-2 font-medium">{row.label}</td>
-                      <td className="py-1.5 pr-2 text-right whitespace-nowrap">{fmtSignedPct(row.cagr_pct)}</td>
-                      <td className="py-1.5 pr-2 text-right whitespace-nowrap">{row.mdd_pct.toFixed(2)}%</td>
-                      <td className="py-1.5 pr-2 text-right">{row.sharpe.toFixed(2)}</td>
-                      <td className="py-1.5 pr-2 text-right">{row.dsr.toFixed(3)}</td>
-                      <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                      <td className="py-1.5 pr-2">
+                        <span className="mr-1 inline-block rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+                          {row.tier}
+                        </span>
+                        <span className="font-medium">{row.label}</span>
+                      </td>
+                      <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">{fmtSignedPct(row.cagr_pct)}</td>
+                      <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">{row.mdd_pct.toFixed(1)}%</td>
+                      <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">
+                        {row.sharpe.toFixed(2)} / {row.dsr.toFixed(2)}
+                      </td>
+                      <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">
                         {fmtSignedPct(row.cagr_2019_2022_pct)} / {fmtSignedPct(row.cagr_2023_2026_pct)}
                       </td>
-                      <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                      <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">
                         {typeof row.leave_top3_cagr_pct === 'number' ? fmtSignedPct(row.leave_top3_cagr_pct) : '—'}
                       </td>
-                      <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                      <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">
                         {row.corr_b1 ?? '-'} / {row.corr_c3 ?? '-'}
                       </td>
                       <td className="py-1.5 text-right whitespace-nowrap">

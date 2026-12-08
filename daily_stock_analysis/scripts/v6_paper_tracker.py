@@ -68,6 +68,20 @@ def _to_tencent_code(sym: str) -> str:
     return f"sz{code}"
 
 
+_TWENTY_PCT_ETF_CODES = frozenset({"159915", "159949", "159952", "159977"})
+
+
+def _limit_threshold_pct(symbol: str, name: str = "") -> float:
+    """按标的类型返回涨跌停拦截阈值：ST 5%(4.8)，科创/创业板 ETF 20%(19.8)，主板与常规 ETF 10%(9.8)。"""
+    u_name = str(name or "").upper()
+    if "ST" in u_name:
+        return 4.8
+    code = str(symbol or "").upper().split(".", 1)[0]
+    if code.startswith("588") or code in _TWENTY_PCT_ETF_CODES or ("科创" in name) or ("创业" in name):
+        return 19.8
+    return 9.8
+
+
 def fetch_quote_snapshots_tencent(
     symbols: Sequence[str], timeout: float = 8.0
 ) -> Dict[str, Dict[str, Any]]:
@@ -118,7 +132,7 @@ def fetch_quote_snapshots_tencent(
         except (TypeError, ValueError):
             volume = None
         pct_chg = ((px / prev_close - 1.0) * 100.0) if prev_close else None
-        limit_pct = 4.8 if ("ST" in name.upper()) else 9.8
+        limit_pct = _limit_threshold_pct(sym, name)
         out[sym] = {
             "price": px,
             "prev_close": prev_close,

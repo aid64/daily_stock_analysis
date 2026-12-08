@@ -105,6 +105,15 @@ def test_r1_all_weather_threshold_rebalance_only_on_drift():
     assert any(t["side"] == "SELL" and t["symbol"] == "518880.SH" for t in r1_sl["trades"])
 
 
+def test_limit_threshold_pct_handles_20pct_star_chinext_etfs():
+    mod = _load_mod()
+    assert mod._limit_threshold_pct("588000.SH", "科创50ETF") == 19.8
+    assert mod._limit_threshold_pct("159915.SZ", "创业板ETF") == 19.8
+    assert mod._limit_threshold_pct("512480.SH", "半导体ETF") == 9.8
+    assert mod._limit_threshold_pct("601838.SH", "成都银行") == 9.8
+    assert mod._limit_threshold_pct("600001.SH", "*ST示例") == 4.8
+
+
 def test_apply_cash_dividend_tiered_china_tax():
     mod = _load_mod()
     sl = {
