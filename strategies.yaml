@@ -124,6 +124,42 @@ strategies:
       recent_events_retention_days: 14
       main_board_only_flag: true
 
+  # ── R1 / R5 多风险档位扩展影子赛道（经 risk_spectrum_audit_2019_2026.json 预注册通过，
+  #    promotion_cap=shadow，与双引擎在 v6_paper_ledger.json 同口径对照）──
+  - id: conservative_all_weather_r1
+    name: R1 保守防御：固收+迷你全天候（50%城投债 + 25%红利低波 + 25%黄金）
+    tier: low_risk
+    risk: low
+    status: registered
+    source: 本项目 quant 管线（feeds_snapshot_v6.pkl 官复权 + risk_spectrum_audit_2019_2026.json）
+    evidence: |
+      2019–2026 同口径（¥13k + 华泰最低 ¥5 + 0.2% 滑点）：CAGR +8.56% / MDD -8.63% /
+      Sharpe +1.43 / DSR 0.972（N=28）/ 8 年仅 11 笔交易费 ¥55，与 B1/C3 相关性 0.06/-0.02。
+      verdict 报告已落地 quant_research/output/strategy_intake/（promotion_cap=shadow）。
+    params:
+      weights: {511220.SH: 0.50, 512890.SH: 0.25, 518880.SH: 0.25}
+      drift_threshold: 0.08
+      min_trade_yuan: 1000.0
+
+  - id: high_dividend_momentum_9m_top1
+    name: R5 激进个股对照：主板真高股息 + 9M 动量单票全仓 Top-1
+    tier: satellite
+    risk: high
+    status: registered
+    source: 本项目 quant 管线（dividend_pit_snapshot.pkl PIT + risk_spectrum_audit_2019_2026.json）
+    evidence: |
+      2019–2026 同口径（¥13k + 华泰最低 ¥5 + 印花税 + 差别化红利税 + 0.2% 滑点）：
+      CAGR +17.35% / MDD -35.24% / Sharpe +0.65 / 7/8 正年 / Leave-Top-3-Out +6.09%，
+      为唯一通过全部 R5 预注册门禁的激进个股对照赛道（无股息锚的 R5-A~D 8 组全部 FAIL）。
+      verdict 报告已落地 quant_research/output/strategy_intake/（promotion_cap=shadow）。
+    params:
+      top_k: 1
+      momentum_months: 9
+      min_dv_ttm: 4.0
+      max_pe_ttm: 20.0
+      min_daily_amount_wan: 5000.0
+      max_stock_price: 45.0
+
   # ── 低风险层（registered：待换源复现后 shadow → active；已证伪项转 rejected）──
   - id: cb_ytm_floor
     name: 转债高YTM底仓

@@ -3,7 +3,7 @@
 > 定位：quant 子项目当前状态、实验可信度登记、已作废结论清单与 v6.0 研究主线的唯一真源
 > 状态：真源
 > 关联：[quant 文档索引](docs/INDEX.md)、[转债研究计划](docs/CB-RESEARCH-PLAN.md)、[DSA 文档中心](../daily_stock_analysis/docs/INDEX.md)、[v6.0 策略重构计划](../daily_stock_analysis/docs/REFACTOR-PLAN-STRATEGY-CENTRIC.md)、[文档编写规范](../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-05
+> 最近修订：2026-12-08
 
 配套文档：[CB-RESEARCH-PLAN.md](docs/CB-RESEARCH-PLAN.md)（转债研究计划）、[ROADMAP-V2.md](docs/ROADMAP-V2.md)（历史交付记录）、[ROADMAP.md](docs/ROADMAP.md)（深度审视参考）、[PRIMARY_SOURCE_RESEARCH.md](PRIMARY_SOURCE_RESEARCH.md)。
 
@@ -12,9 +12,9 @@
 ### 0.1 周期与治理状态
 
 1. **8 周功能冻结已于 `2026-11-08` 期满结束**：正式解除名义冻结，v6.0 双引擎实证、样本外与对抗压测框架已全面落地并转入静默前向纸面验证期。
-2. **离线测试与数据资产**：离线单测 **`455 passed`**（`test_cross_asset_etf.py` + `test_high_dividend_momentum.py` 覆盖零前视、官复权防拆分、单行业上限、QDII 替补链、分块自助法与 `cached_qfq` 原子写入）；可转债 PIT 表 `data/pit/convertible_pit.parquet` 更新至 `2026-12-04`；跨资产官复权 ETF 快照 `output/feeds_snapshot_v6.pkl`（18 只 ETF `tushare_qfq` 至 `2026-12-04`）与全 A 股主板分红 PIT 快照 `output/dividend_pit_snapshot.pkl`（2019–2026，含 `industry`、`namechange`、年报现金流/利润）均已建成。
-3. **历史 Bug 修复、心跳解耦与重验结果（2026-12-04/05 已落地）**：
-   - **实验注册表解耦（已完成）**：`core/experiments.py` 新增 `status="operational"` 并将 `run_paper_tracking.py` 心跳与研究试验分离，清理 95 条历史心跳后真实试验数 `N` 由 `111` 恢复为 **`17`**。
+2. **离线测试与数据资产**：离线单测 **`463 passed`**（`test_cross_asset_etf.py` + `test_high_dividend_momentum.py` + `test_risk_spectrum.py` 覆盖零前视、官复权防拆分、单行业上限、QDII 替补链、分块自助法、`cached_qfq` 原子写入与 R0–R5 多风险档位）；可转债 PIT 表 `data/pit/convertible_pit.parquet` 持续自动更新；跨资产官复权 ETF 快照 `output/feeds_snapshot_v6.pkl`（19 只 ETF `tushare_qfq`，含千元纯债 `511220.SH`）、主板分红 PIT 快照 `output/dividend_pit_snapshot.pkl` 与 R5 季报/预告增量 PIT 快照 `output/r5_pit_supplement.pkl`（36.3 万行季报 + 5.7 万行预告 + 2018 预热）均已建成。
+3. **历史 Bug 修复、心跳解耦与重验结果（2026-12-04/05/08 已落地）**：
+   - **实验注册表解耦（已完成）**：`core/experiments.py` 新增 `status="operational"` 并将 `run_paper_tracking.py` 心跳与研究试验分离；叠加 2026-12-07 R0–R5 预注册盲测（11 项新试验）后当前真实研究试验数 `N = 28`（幂等防重跑膨胀）。
    - **D1 / `rebuild_true_ytm.py`（已修复并重跑）**：修正百分数票息 `/100`、去重末期票息与前瞻对齐；2021–2026 连续 6 年显著正 RankIC（`+0.069 ~ +0.165`），但在加入防违约底线（`>=AA-`, `px>=85`, `size>=3亿`）后 ¥13k 回测仅 `+3.02% CAGR / DSR 0.197`，方向 E 已淘汰。
    - **`double_low_verdict.py`（已修复并重跑）**：补齐 `DatetimeIndex` 后证实 2025–2026 双低失效根因——`price` 因子 IC 维持负值（`-0.048 ~ -0.139`）而 `premium_rate` 翻正（`+0.024 ~ +0.115`），二者互相抵消。
    - **E3 / `e3_revision_events.py`（已修复并重跑）**：严格按 `ann_date <= event_date` 过滤强赎（样本 328 → **998 例**），平均超额 `+0.18%` 未过 `>2%` 门槛，诚实判定 **`fail`**。
@@ -31,7 +31,10 @@
 | **P1（主引擎）** | **B1 跨资产 ETF `Score/Vol` Top-1 + QDII 低溢价替补链** | CAGR `+26.23%` / MDD `-15.45%` / Sharpe `+1.11` / DSR `0.922`；WF OOS `+25.53%` | 已接入 `DSA_V6_CrossAsset_1430` 每日静默纸面验证 |
 | **P1（副引擎）** | **C3 主板真高股息 + 9M 动量 (`max_per_industry=1`)** | CAGR `+28.65%` / MDD `-15.44%` / Sharpe `+1.08` / DSR `0.906`；Leave-Top-5-Out `+24.86%` | 已接入月度 `--live` 信号导出与纸面验证（含自动除息税） |
 | **P1（实操最优）** | **D 双引擎组合 / 真 ¥13k 分仓 (`6.5k B1 + 6.5k C Top2 ≤¥28`)** | WF OOS `+32.28%` / `P(>512890)=99.0%`；真 ¥13k 单账户 `+28.08%` / MDD `-11.81%` / Sh `+1.40` | Web `/assistant/compare` 与飞书 `/v6验证` 实时合成追踪 |
-| **已淘汰** | 纯 A 股 7 池 ETF（`+2.64%` / MDD `-59.7%`）、防雷转债高 YTM（`+3.02%` / DSR `0.197`）、旧 17 池慢动量、MWU+转债双低 | 跑输被动红利低波 `512890` (`+12.30%`) 或样本外崩塌 | 归档不推进实盘 |
+| **R1（保守防御）** | **固收+迷你全天候（50% 城投债 `511220` + 25% `512890` + 25% `518880`）** | CAGR `+8.56%` / MDD `-8.63%` / Sharpe `1.43` / DSR `0.972`（`N=28`），8 年 11 笔费 ¥55 | 已签发 `intake` 晋级 `shadow` 并接入每日纸面台账 |
+| **R5-E（激进对照）** | **主板真高股息 9M 单票全仓 Top-1 (`high_dividend_momentum_9m_top1`)** | CAGR `+17.35%` / MDD `-35.24%` / Sharpe `0.65` / Leave-Top-3 `+6.09%`（唯一过关 R5） | 已签发 `intake` 晋级 `shadow`（高风险对照线） |
+| **R4（高波观察）** | **6 只纯进攻高波 ETF（创/科/芯/券/恒科/纳，不降波 + MA20）** | CAGR `+21.62%` / MDD `-41.02%` / Sh `0.91`（踩穿 `-40%` 门禁判 **FAIL**） | 仅作纸面高波动对照线，不签发晋级裁决 |
+| **已淘汰** | 纯 A 股 7 池 ETF（`+2.64%` / MDD `-59.7%`）、防雷转债高 YTM（`+3.02%` / DSR `0.197`）、旧 17 池慢动量、MWU+转债双低、**R5-A~D 无股息锚激进个股 Top-2（8 组全 FAIL）** | 跑输红利低波、样本外崩塌或 Leave-Top-3 变负（`-3.8% ~ -17.0%`） | 归档不推进实盘 |
 
 ### 0.3 跨项目契约现状
 

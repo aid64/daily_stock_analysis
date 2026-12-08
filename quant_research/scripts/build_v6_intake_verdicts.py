@@ -26,6 +26,7 @@ OUT_DIR_DEFAULT = _QR_ROOT / "output" / "strategy_intake"
 CMP_JSON = _QR_ROOT / "output" / "direction_comparison_2019_2026.json"
 WF_JSON = _QR_ROOT / "output" / "v6_walk_forward_bootstrap_audit.json"
 STRESS_JSON = _QR_ROOT / "output" / "v6_stress_audit.json"
+RISK_SPECTRUM_JSON = _QR_ROOT / "output" / "risk_spectrum_audit_2019_2026.json"
 ETF_SNAP = _QR_ROOT / "output" / "feeds_snapshot_v6.pkl"
 DIV_SNAP = _QR_ROOT / "output" / "dividend_pit_snapshot.pkl"
 B1_SIG = _QR_ROOT / "output" / "cross_asset_v6_latest_signal.json"
@@ -52,8 +53,9 @@ def build_v6_verdicts(
     stress_doc: Dict[str, Any],
     data_as_of: str,
     evidence_hashes: Optional[Dict[str, Optional[str]]] = None,
+    risk_spectrum_doc: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
-    """根据三份锁定实证报告构造 4 份 strategy_intake_verdict_v1 正式裁决。"""
+    """根据锁定实证报告构造 strategy_intake_verdict_v1 正式裁决（可选含 R1/R5-E 多风险档位裁决）。"""
     hashes = evidence_hashes or {}
     strats = cmp_doc.get("strategies") or {}
     wf_oos = wf_doc.get("walk_forward_oos_2020_2026") or {}
@@ -173,6 +175,70 @@ def build_v6_verdicts(
             },
         },
     ]
+
+    if isinstance(risk_spectrum_doc, dict):
+        rs_rows = {
+            str(r.get("key") or ""): r
+            for r in (risk_spectrum_doc.get("results") or [])
+            if isinstance(r, dict)
+        }
+        rs_n_trials = int(risk_spectrum_doc.get("n_trials_dsr") or n_trials)
+        r1_row = rs_rows.get("R1_固收+迷你全天候")
+        if r1_row and r1_row.get("verdict") == "PASS":
+            verdicts.append({
+                "schema_version": "strategy_intake_verdict_v1",
+                "strategy_id": "conservative_all_weather_r1",
+                "pit_end": data_as_of,
+                "data_as_of": data_as_of,
+                "generated_at": now_iso,
+                "oos_window": f"2019-01-01~{data_as_of}",
+                "verdict": "promote",
+                "promotion_cap": "shadow",
+                "metrics": {
+                    "full_sample_2019_2026": r1_row,
+                    "dsr_n_trials_honest": rs_n_trials,
+                    "evidence_sha256": {
+                        "feeds_snapshot_v6": hashes.get("feeds_snapshot_v6"),
+                        "risk_spectrum_audit": hashes.get("risk_spectrum_audit"),
+                    },
+                    "caveats": [
+                        "promotion_cap=shadow：R1 保守防御档（50%城投债511220 + 25%红利低波512890 + 25%黄金518880，偏离>8%且≥¥1,000再平衡），先经前向纸面台账验证；",
+                        "利率大幅上行周期债券腿存在回撤风险，需结合黄金与红利低波长期低相关平滑。",
+                    ],
+                },
+                "evidence_files": {
+                    "risk_spectrum_audit_json": "quant_research/output/risk_spectrum_audit_2019_2026.json",
+                    "snapshot_pkl": "quant_research/output/feeds_snapshot_v6.pkl",
+                },
+            })
+        r5e_row = rs_rows.get("R5_E_C3Top1")
+        if r5e_row and r5e_row.get("verdict") == "PASS":
+            verdicts.append({
+                "schema_version": "strategy_intake_verdict_v1",
+                "strategy_id": "high_dividend_momentum_9m_top1",
+                "pit_end": data_as_of,
+                "data_as_of": data_as_of,
+                "generated_at": now_iso,
+                "oos_window": f"2019-01-01~{data_as_of}",
+                "verdict": "promote",
+                "promotion_cap": "shadow",
+                "metrics": {
+                    "full_sample_2019_2026": r5e_row,
+                    "dsr_n_trials_honest": rs_n_trials,
+                    "evidence_sha256": {
+                        "dividend_pit_snapshot": hashes.get("dividend_pit_snapshot"),
+                        "risk_spectrum_audit": hashes.get("risk_spectrum_audit"),
+                    },
+                    "caveats": [
+                        "promotion_cap=shadow：R5-E 主板真高股息9M 单票全仓 Top-1，为唯一通过全部 R5 预注册门禁（含 Leave-Top-3-Out +6.09%）的激进个股变体；",
+                        "单票集中回撤达 -35.24%（显著高于 C3 Top-2 的 -15.44%），定位为高风险对照影子赛道，不建议替代双引擎作为主力。",
+                    ],
+                },
+                "evidence_files": {
+                    "risk_spectrum_audit_json": "quant_research/output/risk_spectrum_audit_2019_2026.json",
+                    "snapshot_pkl": "quant_research/output/dividend_pit_snapshot.pkl",
+                },
+            })
     return verdicts
 
 
@@ -185,6 +251,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     cmp_doc = _load_json(CMP_JSON)
     wf_doc = _load_json(WF_JSON)
     stress_doc = _load_json(STRESS_JSON)
+    risk_spectrum_doc = _load_json(RISK_SPECTRUM_JSON) if RISK_SPECTRUM_JSON.exists() else None
 
     data_as_of = args.data_as_of.strip()
     if not data_as_of and B1_SIG.exists():
@@ -198,6 +265,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "direction_comparison": _sha256_file(CMP_JSON),
         "walk_forward_audit": _sha256_file(WF_JSON),
         "stress_audit": _sha256_file(STRESS_JSON),
+        "risk_spectrum_audit": _sha256_file(RISK_SPECTRUM_JSON),
     }
 
     verdicts = build_v6_verdicts(
@@ -206,6 +274,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         stress_doc=stress_doc,
         data_as_of=data_as_of,
         evidence_hashes=hashes,
+        risk_spectrum_doc=risk_spectrum_doc,
     )
 
     out_dir = Path(args.output_dir)

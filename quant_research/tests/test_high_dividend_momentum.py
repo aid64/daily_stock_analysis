@@ -269,3 +269,24 @@ def test_build_v6_intake_verdicts_emits_valid_schema_and_shadow_cap():
     assert by_id["high_dividend_momentum_9m"]["promotion_cap"] == "shadow"
     assert by_id["etf_momentum"]["verdict"] == "reject"
     assert by_id["cb_ytm_floor"]["verdict"] == "reject"
+
+    # 传入 risk_spectrum_doc 时增量生成 R1 与 R5-E 影子晋级裁决，跳过 FAIL 策略
+    rs_verdicts = mod.build_v6_verdicts(
+        cmp_doc={"dsr_n_trials": 17, "strategies": {}},
+        wf_doc={"walk_forward_oos_2020_2026": {}, "block_bootstrap_95ci_2019_2026": {}},
+        stress_doc={"b1_stress_tests": {}, "c3_stress_tests": {}},
+        data_as_of="2026-12-07",
+        risk_spectrum_doc={
+            "n_trials_dsr": 28,
+            "results": [
+                {"key": "R1_固收+迷你全天候", "verdict": "PASS", "cagr_pct": 8.56, "mdd_pct": -8.63},
+                {"key": "R4_纯进攻高波ETF", "verdict": "FAIL", "cagr_pct": 21.62, "mdd_pct": -41.02},
+                {"key": "R5_E_C3Top1", "verdict": "PASS", "cagr_pct": 17.35, "mdd_pct": -35.24},
+            ],
+        },
+    )
+    rs_ids = {v["strategy_id"]: v for v in rs_verdicts}
+    assert "conservative_all_weather_r1" in rs_ids
+    assert "high_dividend_momentum_9m_top1" in rs_ids
+    assert rs_ids["conservative_all_weather_r1"]["promotion_cap"] == "shadow"
+    assert rs_ids["high_dividend_momentum_9m_top1"]["promotion_cap"] == "shadow"
