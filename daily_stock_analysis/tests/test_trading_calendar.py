@@ -987,6 +987,68 @@ class ComputeEffectiveRegionTestCase(unittest.TestCase):
                 self.assertTrue(trading_calendar.is_market_open("cn", date(2027, 1, 4)))
                 # 2027-01-02 周六 -> 周末硬判定 False
                 self.assertFalse(trading_calendar.is_market_open("cn", date(2027, 1, 2)))
+                self.assertEqual(trading_calendar.get_cached_sse_last_session(), date(2027, 1, 4))
+
+    def test_infer_phase_and_effective_date_cn_2027_uses_sse_cache(self):
+        """2027 越界日期下 infer_market_phase 与 get_effective_trading_date 零联网复用 SSE 缓存。"""
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_file = Path(tmp) / "sse_trade_cal_cache.json"
+            cache_file.write_text(
+                json.dumps({
+                    "2026": {"20261231": 1},
+                    "2027": {"20270101": 0, "20270104": 1},
+                }),
+                encoding="utf-8",
+            )
+
+            class _Last2026Calendar:
+                last_session = pd.Timestamp("2026-12-31")
+
+                def is_session(self, _dt):
+                    raise ValueError("DateOutOfBounds: 2027")
+
+            with (
+                patch.object(trading_calendar, "_XCALS_AVAILABLE", True),
+                patch.object(trading_calendar, "xcals", SimpleNamespace(get_calendar=lambda _ex: _Last2026Calendar()), create=True),
+                patch.object(trading_calendar, "_SSE_TRADE_CAL_CACHE", cache_file),
+            ):
+                # 元旦休市日（周五）精确判 NON_TRADING，有效日线回溯至 2026-12-31
+                self.assertEqual(
+                    trading_calendar.infer_market_phase("cn", datetime(2027, 1, 1, 10, 30)),
+                    trading_calendar.MarketPhase.NON_TRADING,
+                )
+                self.assertEqual(
+                    trading_calendar.get_effective_trading_date("cn", datetime(2027, 1, 1, 10, 30)),
+                    date(2026, 12, 31),
+                )
+                # 2027-01-04 正常开市：盘中/午休/尾盘/盘后与有效交易日均精确判定
+                self.assertEqual(
+                    trading_calendar.infer_market_phase("cn", datetime(2027, 1, 4, 10, 0)),
+                    trading_calendar.MarketPhase.INTRADAY,
+                )
+                self.assertEqual(
+                    trading_calendar.infer_market_phase("cn", datetime(2027, 1, 4, 12, 0)),
+                    trading_calendar.MarketPhase.LUNCH_BREAK,
+                )
+                self.assertEqual(
+                    trading_calendar.infer_market_phase("cn", datetime(2027, 1, 4, 14, 58)),
+                    trading_calendar.MarketPhase.CLOSING_AUCTION,
+                )
+                self.assertEqual(
+                    trading_calendar.infer_market_phase("cn", datetime(2027, 1, 4, 15, 30)),
+                    trading_calendar.MarketPhase.POSTMARKET,
+                )
+                self.assertEqual(
+                    trading_calendar.get_effective_trading_date("cn", datetime(2027, 1, 4, 10, 0)),
+                    date(2026, 12, 31),
+                )
+                self.assertEqual(
+                    trading_calendar.get_effective_trading_date("cn", datetime(2027, 1, 4, 15, 30)),
+                    date(2027, 1, 4),
+                )
 
 
 if __name__ == "__main__":

@@ -47,13 +47,14 @@ _SSE_TRADE_CAL_CACHE = Path(__file__).resolve().parents[2] / "output" / "sse_tra
 
 
 def lookup_cached_sse_trading_day(
-    check_date: date, cache_path: Path = _SSE_TRADE_CAL_CACHE
+    check_date: date, cache_path: Optional[Path] = None
 ) -> Optional[bool]:
     """只读查询本地 SSE 年度交易日历缓存；未命中或文件缺失返回 None（绝不发起网络请求）。"""
+    target_path = cache_path if cache_path is not None else _SSE_TRADE_CAL_CACHE
     try:
-        if not cache_path.is_file():
+        if not target_path.is_file():
             return None
-        data = json.loads(cache_path.read_text(encoding="utf-8"))
+        data = json.loads(target_path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return None
         year_map = data.get(str(check_date.year))
@@ -63,6 +64,42 @@ def lookup_cached_sse_trading_day(
         return bool(val) if val is not None else None
     except Exception:  # noqa: BLE001
         return None
+
+
+def get_cached_sse_last_session(cache_path: Optional[Path] = None) -> Optional[date]:
+    """只读返回本地 SSE 年度缓存中最后一个开市交易日（零联网，缺失返回 None）。"""
+    target_path = cache_path if cache_path is not None else _SSE_TRADE_CAL_CACHE
+    try:
+        if not target_path.is_file():
+            return None
+        data = json.loads(target_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        best_ymd = ""
+        for year_map in data.values():
+            if not isinstance(year_map, dict):
+                continue
+            for ymd, is_open in year_map.items():
+                if is_open and isinstance(ymd, str) and len(ymd) == 8 and ymd > best_ymd:
+                    best_ymd = ymd
+        if not best_ymd:
+            return None
+        return date(int(best_ymd[:4]), int(best_ymd[4:6]), int(best_ymd[6:8]))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _cn_previous_cached_session(target_date: date, include_today: bool = False) -> Optional[date]:
+    """沿本地 SSE 年度缓存向前回溯最近一个开市日（最多 20 天，覆盖最长法定长假）。"""
+    start_offset = 0 if include_today else 1
+    for step in range(start_offset, 21):
+        cand = target_date - timedelta(days=step)
+        if cand.weekday() >= 5:
+            continue
+        cached = lookup_cached_sse_trading_day(cand)
+        if cached is True:
+            return cand
+    return None
 
 # Market -> IANA timezone for "today"
 MARKET_TIMEZONE = {
@@ -277,6 +314,18 @@ def get_effective_trading_date(
         cal = xcals.get_calendar(ex)
         local_date = market_now.date()
 
+        # 2027+ 越界日期：A 股零联网复用本地 SSE 年度缓存回溯最近已完成交易日
+        if market == "cn" and hasattr(cal, "last_session") and local_date > cal.last_session.date():
+            is_open_cached = False if local_date.weekday() >= 5 else lookup_cached_sse_trading_day(local_date)
+            if is_open_cached is not None:
+                hhmm = market_now.hour * 100 + market_now.minute
+                if is_open_cached and hhmm >= 1500:
+                    return local_date
+                prev_d = _cn_previous_cached_session(local_date, include_today=False)
+                if prev_d is not None:
+                    return prev_d
+                return cal.last_session.date()
+
         if not cal.is_session(local_date):
             return cal.date_to_session(local_date, direction="previous").date()
 
@@ -419,6 +468,25 @@ def infer_market_phase(
 
     try:
         cal = xcals.get_calendar(ex)
+        # 2027+ 越界日期：A 股零联网复用本地 SSE 年度缓存区分法定休市与常规时段
+        if market == "cn" and hasattr(cal, "last_session") and local_date > cal.last_session.date():
+            is_open_cached = lookup_cached_sse_trading_day(local_date)
+            if is_open_cached is False:
+                return MarketPhase.NON_TRADING
+            if is_open_cached is True:
+                hhmm = market_now.hour * 100 + market_now.minute
+                if hhmm < 930:
+                    return MarketPhase.PREMARKET
+                if hhmm < 1130:
+                    return MarketPhase.INTRADAY
+                if hhmm < 1300:
+                    return MarketPhase.LUNCH_BREAK
+                if hhmm < 1457:
+                    return MarketPhase.INTRADAY
+                if hhmm < 1500:
+                    return MarketPhase.CLOSING_AUCTION
+                return MarketPhase.POSTMARKET
+
         if not cal.is_session(local_date):
             return MarketPhase.NON_TRADING
 

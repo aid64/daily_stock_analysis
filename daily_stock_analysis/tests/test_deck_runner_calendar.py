@@ -136,3 +136,28 @@ def test_both_sources_blocked_falls_back_to_weekday(runner, monkeypatch):
     _block(monkeypatch, 'exchange_calendars')
     _block(monkeypatch, 'tushare')
     assert runner.is_exchange_trading_day(date(2026, 10, 1)) is True
+
+
+def test_local_calendar_2027_out_of_bounds_uses_sse_cache(runner, monkeypatch, tmp_path):
+    import json
+    import pandas as pd
+
+    class _BoundedCalendar:
+        last_session = pd.Timestamp('2026-12-31')
+
+        def is_session(self, timestamp):
+            raise ValueError(f'date out of bounds: {timestamp}')
+
+    module = types.ModuleType('exchange_calendars')
+    module.get_calendar = lambda name: _BoundedCalendar()
+    monkeypatch.setitem(sys.modules, 'exchange_calendars', module)
+    _block(monkeypatch, 'tushare')
+    cache_dir = tmp_path / 'output'
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / 'sse_trade_cal_cache.json').write_text(
+        json.dumps({'2027': {'20270101': 0, '20270104': 1}}),
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(runner, 'PROJECT_DIR', tmp_path)
+    assert runner.is_exchange_trading_day(date(2027, 1, 1)) is False
+    assert runner.is_exchange_trading_day(date(2027, 1, 4)) is True

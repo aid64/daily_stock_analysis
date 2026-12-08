@@ -2354,7 +2354,16 @@ def is_exchange_trading_day(d: date) -> bool:
     try:
         import exchange_calendars as xcals
         import pandas as pd
-        local = bool(xcals.get_calendar("XSHG").is_session(pd.Timestamp(d)))
+        cal = xcals.get_calendar("XSHG")
+        if hasattr(cal, "last_session") and d > cal.last_session.date():
+            from src.core.trading_calendar import lookup_cached_sse_trading_day
+            cached = lookup_cached_sse_trading_day(
+                d, cache_path=PROJECT_DIR / "output" / "sse_trade_cal_cache.json",
+            )
+            if cached is not None:
+                _CAL_CACHE[d.isoformat()] = cached
+                return cached
+        local = bool(cal.is_session(pd.Timestamp(d)))
         _CAL_CACHE[d.isoformat()] = local
         return local
     except Exception as exc:

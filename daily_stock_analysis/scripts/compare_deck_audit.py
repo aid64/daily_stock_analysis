@@ -18,11 +18,14 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib import request as urlrequest
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
+if str(PROJECT_DIR) not in sys.path:
+    sys.path.insert(0, str(PROJECT_DIR))
 LEDGER = PROJECT_DIR.parent / ".scratch" / "dsa-strategy-validation" / "compare_strategies.json"
 TASK_LOG = PROJECT_DIR / "logs" / "compare_deck_task.log"
 BACKUP_ROOT = PROJECT_DIR / "data" / "backups"
@@ -49,6 +52,13 @@ def _is_exchange_trading_day(d: date) -> bool:
         import pandas as pd
         return bool(xcals.get_calendar("XSHG").is_session(pd.Timestamp(d)))
     except Exception as exc:
+        try:
+            from src.core.trading_calendar import lookup_cached_sse_trading_day
+            cached = lookup_cached_sse_trading_day(d)
+            if cached is not None:
+                return cached
+        except Exception:  # noqa: BLE001
+            pass
         _CALENDAR_DEGRADED["hits"] = _CALENDAR_DEGRADED["hits"] + 1
         _CALENDAR_DEGRADED["reason"] = repr(exc)[:80]
         return d.weekday() < 5
@@ -64,15 +74,24 @@ _CALENDAR_EXPIRY_WARN_DAYS = 60
 
 
 def _calendar_last_session():
-    # 交易所日历覆盖末端：取不到时返回 (None, 原因)，由调用方决定如何报告。
+    # 交易所日历覆盖末端：综合 exchange-calendars 与本地 SSE 年度缓存（如 2027 官方日历）取最大覆盖末端。
+    candidates = []
+    err_reason = ""
     try:
         import exchange_calendars as xcals
+        candidates.append(xcals.get_calendar("XSHG").last_session.date())
     except Exception as exc:
-        return None, "日历库不可用: " + type(exc).__name__
+        err_reason = "日历库不可用: " + type(exc).__name__
     try:
-        return xcals.get_calendar("XSHG").last_session.date(), ""
-    except Exception as exc:
-        return None, "读取覆盖末端失败: " + type(exc).__name__
+        from src.core.trading_calendar import get_cached_sse_last_session
+        cached_last = get_cached_sse_last_session()
+        if cached_last is not None:
+            candidates.append(cached_last)
+    except Exception:  # noqa: BLE001
+        pass
+    if candidates:
+        return max(candidates), ""
+    return None, err_reason or "无法读取覆盖末端"
 
 
 def _calendar_coverage_gap(today, last):
@@ -219,12 +238,7 @@ def time_health(stamp: str, now: datetime | None = None) -> tuple[str, str]:
         # 分两种: 本机非交易日 → 时间戳停在最后交易日属正常（2026-11-21 周六实测：
         # 原逻辑把周五 16:14 的戳判成 WARN，文案自己都写着「市场已收盘」，属噪声）。
         # 本机是交易日而戳非当日 → 才可能是真断供，保持 WARN。
-        try:
-            from exchange_calendars import get_calendar as _gc
-            import pandas as _pd
-            _today_is_session = bool(_gc("XSHG").is_session(_pd.Timestamp(now.date())))
-        except Exception:
-            _today_is_session = now.weekday() < 5
+        _today_is_session = _is_exchange_trading_day(now.date())
         if not _today_is_session:
             return "PASS", (f"本机非交易日（{now:%Y-%m-%d} 休市），"
                             f"交易所时间戳停在 {ex:%m-%d %H:%M} 属正常")
