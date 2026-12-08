@@ -157,6 +157,52 @@ class TestRunDailyDigest:
         entries = read_day_entries()
         assert entries == []
 
+    def test_digest_shadow_metrics_respects_portfolio_page_size_limit(self, bus_dir, monkeypatch):
+        """回归：18:02 摘要与 /对比 周报必须遵守 PortfolioService._validate_paging (page_size<=100)。"""
+        from bot.commands.compare import CompareCommand
+        from bot.models import BotMessage
+        from src.services import portfolio_analysis_context as pac_mod
+        from src.services import portfolio_service as psvc_mod
+        from src.services.portfolio_service import PortfolioService
+        import src.notification as notification_mod
+
+        calls = []
+
+        class _StrictPagingPortfolioService:
+            def list_trade_events(self, **kw):
+                page, page_size = PortfolioService._validate_paging(
+                    page=int(kw.get("page", 1)),
+                    page_size=int(kw.get("page_size", 20)),
+                )
+                calls.append((page, page_size))
+                if page == 1:
+                    return {"items": [{"symbol": "512890", "side": "buy"}] * page_size, "total": page_size + 1}
+                return {"items": [{"symbol": "512890", "side": "sell"}], "total": page_size + 1}
+
+        sent = {}
+
+        class _FakeNotifier:
+            def send_with_results(self, content, **kw):
+                sent["content"] = content
+                return type("R", (), {"dispatched": True, "success": True})()
+
+        monkeypatch.setattr(psvc_mod, "PortfolioService", _StrictPagingPortfolioService)
+        monkeypatch.setattr(pac_mod, "get_or_create_default_account", lambda _svc: {"account_id": 1})
+        monkeypatch.setattr(notification_mod, "NotificationService", _FakeNotifier)
+
+        _append("大盘日报", route="report", dedup="paging-test")
+        text = run_daily_digest(force=True)
+        assert text and "—— 影子期（本周）——" in sent["content"]
+        assert calls == [(1, 100), (2, 100)]
+
+        calls.clear()
+        cmd = CompareCommand()
+        msg = BotMessage(platform="feishu", message_id="m1", user_id="u1", user_name="u", chat_id="c1", chat_type="private", content="/对比 周报")
+        resp = cmd.execute(msg, ["周报"])
+        assert "【影子期执行周报（近 4 周）】" in resp.text
+        assert "对比失败" not in resp.text
+        assert calls == [(1, 100), (2, 100)]
+
 
 class TestBackgroundTask:
     def test_task_entry_shape(self):

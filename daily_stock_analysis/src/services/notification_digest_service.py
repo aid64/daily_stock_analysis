@@ -303,9 +303,14 @@ def run_daily_digest(force: bool = False) -> Optional[str]:
         account = get_or_create_default_account(svc)
         trades = []
         if account is not None:
-            batch = svc.list_trade_events(
-                account_id=int(account["account_id"]), page=1, page_size=200)
-            trades = batch.get("items") or batch.get("events") or []
+            account_id = int(account["account_id"])
+            for page in range(1, 6):  # PortfolioService 校验 page_size∈[1,100]，分页上限 500 条
+                batch = svc.list_trade_events(
+                    account_id=account_id, page=page, page_size=100)
+                items = batch.get("items") or batch.get("events") or []
+                trades.extend(items)
+                if len(items) < 100:
+                    break
         report = collect_shadow_metrics(sheets_dir=SHEETS_DIR,
                                         real_trades=trades, days=7)
         text += "\n—— 影子期（本周）——\n" + render_weekly(report, weeks=1)

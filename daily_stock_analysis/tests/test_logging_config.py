@@ -101,3 +101,29 @@ def test_invalid_litellm_log_level_falls_back_to_warning(tmp_path, monkeypatch):
     assert "invalid level warning should remain" in debug_log_text
     assert "LITELLM_LOG_LEVEL" in debug_log_text
     assert "已回退为 WARNING" in debug_log_text
+
+
+def test_setup_logging_prunes_only_expired_dated_logs_for_prefix(tmp_path):
+    from datetime import date
+    from src.logging_config import _prune_old_dated_logs
+
+    old_main = tmp_path / "stock_analysis_20261001.log"
+    old_dbg = tmp_path / "stock_analysis_debug_20261001.log"
+    old_dbg_rot = tmp_path / "stock_analysis_debug_20261001.log.1"
+    recent_dbg = tmp_path / "stock_analysis_debug_20261201.log"
+    unrelated = tmp_path / "keepalive.log"
+    other_prefix = tmp_path / "api_server_20261001.log"
+
+    for p in (old_main, old_dbg, old_dbg_rot, recent_dbg, unrelated, other_prefix):
+        p.write_text("x", encoding="utf-8")
+
+    # retention_days=0 disables cleanup
+    assert _prune_old_dated_logs(tmp_path, "stock_analysis", retention_days=0, today=date(2026, 12, 8)) == 0
+    assert old_dbg.exists()
+
+    removed = _prune_old_dated_logs(tmp_path, "stock_analysis", retention_days=14, today=date(2026, 12, 8))
+    assert removed == 3
+    assert not old_main.exists() and not old_dbg.exists() and not old_dbg_rot.exists()
+    assert recent_dbg.exists()
+    assert unrelated.exists()
+    assert other_prefix.exists()

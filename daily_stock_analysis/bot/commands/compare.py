@@ -47,11 +47,11 @@ class CompareCommand(BotCommand):
                 proxy = _RealLedgerProxy(ledger_path=None)
                 trades = []
                 page = 1
-                while page <= 10:  # 分页取全量（上限 2000 条）
-                    batch = proxy.list_trade_events(page=page, page_size=200)
+                while page <= 20:  # 分页取全量（遵守 PortfolioService page_size<=100，上限 2000 条）
+                    batch = proxy.list_trade_events(page=page, page_size=100)
                     items = batch.get("items") or batch.get("events") or []
                     trades.extend(items)
-                    if len(items) < 200:
+                    if len(items) < 100:
                         break
                     page += 1
                 report = collect_shadow_metrics(

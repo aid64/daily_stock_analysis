@@ -12,8 +12,9 @@
 
 import logging
 import os
+import re
 import sys
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -87,12 +88,54 @@ def _resolve_litellm_log_level(raw_level: Optional[str] = None) -> Tuple[int, Op
     return level, None
 
 
+_DEFAULT_LOG_RETENTION_DAYS = 14
+
+
+def _prune_old_dated_logs(
+    log_path: Path,
+    log_prefix: str,
+    retention_days: int = _DEFAULT_LOG_RETENTION_DAYS,
+    *,
+    today: Optional[date] = None,
+) -> int:
+    """清理超出保留天数的历史按日日志文件（含 RotatingFileHandler 产生的 .1/.2 滚存副本）。
+
+    RotatingFileHandler 仅在同一文件名内按 backupCount 轮转；由于常规/调试日志均带
+    ``YYYYMMDD`` 日期后缀，跨天后历史文件永不触发轮转，长期运行会堆积至 GB 级。
+    本清理函数 fail-open（被占用文件跳过），且只删除匹配 ``log_prefix`` 的历史日期日志。
+    """
+    if retention_days <= 0 or not log_path.exists():
+        return 0
+    ref_day = today or datetime.now().date()
+    cutoff = ref_day - timedelta(days=retention_days)
+    pattern = re.compile(rf"^{re.escape(log_prefix)}(?:_debug)?_(\d{{8}})\.log(?:\.\d+)?$")
+    removed = 0
+    for entry in log_path.iterdir():
+        if not entry.is_file():
+            continue
+        match = pattern.match(entry.name)
+        if not match:
+            continue
+        try:
+            file_day = datetime.strptime(match.group(1), "%Y%m%d").date()
+        except ValueError:
+            continue
+        if file_day < cutoff:
+            try:
+                entry.unlink()
+                removed += 1
+            except OSError:
+                continue
+    return removed
+
+
 def setup_logging(
     log_prefix: str = "app",
     log_dir: str = "./logs",
     console_level: Optional[int] = None,
     debug: bool = False,
     extra_quiet_loggers: Optional[List[str]] = None,
+    retention_days: int = _DEFAULT_LOG_RETENTION_DAYS,
 ) -> None:
     """
     统一的日志系统初始化
@@ -115,9 +158,10 @@ def setup_logging(
     else:
         level = logging.DEBUG if debug else logging.INFO
 
-    # 创建日志目录
+    # 创建日志目录并清理过期按日历史日志
     log_path = Path(log_dir)
     log_path.mkdir(parents=True, exist_ok=True)
+    pruned_logs = _prune_old_dated_logs(log_path, log_prefix, retention_days=retention_days)
 
     # 日志文件路径（按日期分文件）
     today_str = datetime.now().strftime('%Y%m%d')
@@ -195,6 +239,8 @@ def setup_logging(
     logging.info(f"日志系统初始化完成，日志目录: {rel_log_path}")
     logging.info(f"常规日志: {rel_log_file}")
     logging.info(f"调试日志: {rel_debug_log_file}")
+    if pruned_logs > 0:
+        logging.info("已自动清理 %d 个超过 %d 天的历史日志文件", pruned_logs, retention_days)
     if invalid_litellm_level is not None:
         logging.warning(
             "LITELLM_LOG_LEVEL=%r 无效，已回退为 %s；可选值：%s",
