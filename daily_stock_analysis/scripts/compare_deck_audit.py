@@ -17,8 +17,10 @@ import argparse
 import hashlib
 import json
 import re
+import socket
 import subprocess
 import sys
+import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib import request as urlrequest
@@ -255,6 +257,50 @@ def time_health(stamp: str, now: datetime | None = None) -> tuple[str, str]:
     status = "WARN" if lag_min > 12 * 60 else "PASS"
     return status, (f"交易所时间戳 {ex:%m-%d %H:%M} | 行情戳滞后约 {lag_min/60:.1f}h"
                     "（该量是行情源更新间隔，不是本机时钟误差；时钟已另测在秒级）")
+
+
+_BAOSTOCK_TIMEOUT_S = 20.0
+
+
+def _fetch_baostock_close_rows(
+    code: str,
+    start_date: str,
+    end_date: str,
+    timeout: float | None = None,
+) -> list:
+    """带硬超时的 baostock 日线查询：防止 17:30 远端无响应导致 15 分钟强杀（267014）。"""
+    eff_timeout = _BAOSTOCK_TIMEOUT_S if timeout is None else float(timeout)
+    rows: list = []
+    err: list[BaseException] = []
+
+    def _worker() -> None:
+        prev_to = socket.getdefaulttimeout()
+        socket.setdefaulttimeout(min(eff_timeout, 15.0))
+        try:
+            import baostock as bs
+
+            bs.login()
+            try:
+                rs = bs.query_history_k_data_plus(
+                    code, "date,close", start_date=start_date, end_date=end_date,
+                )
+                while rs.error_code == "0" and rs.next():
+                    rows.append(rs.get_row_data())
+            finally:
+                bs.logout()
+        except BaseException as exc:  # noqa: BLE001
+            err.append(exc)
+        finally:
+            socket.setdefaulttimeout(prev_to)
+
+    worker = threading.Thread(target=_worker, daemon=True)
+    worker.start()
+    worker.join(timeout=eff_timeout)
+    if worker.is_alive():
+        raise TimeoutError(f"baostock 超时 (>{eff_timeout:.0f}s)")
+    if err:
+        raise err[0]
+    return rows
 
 
 def source_consistency(bs_rows: list, tencent_price, stamp: str,
@@ -1188,20 +1234,15 @@ def main() -> int:
         check("抽样净值", "WARN", "无可抽样持仓(行情缺失)")
     elif not any(r["check"] == "抽样净值" and r["status"] == "FAIL" for r in results):
         check("抽样净值", "PASS", "; ".join(drifts))
-    # 4b. 多源交叉验证: baostock vs 腾讯 同一行情日收盘价
+    # 4b. 多源交叉验证: baostock vs 腾讯 同一行情日收盘价（带硬超时防 baostock 卡死）
     stamp = exchange_stamp()
     try:
-        import baostock as bs
-        bs.login()
         today = datetime.now().date()
-        rs = bs.query_history_k_data_plus(
-            "sh.510300", "date,close",
-            start_date=(today - timedelta(days=10)).isoformat(),
-            end_date=today.isoformat())
-        bs_rows = []
-        while rs.error_code == "0" and rs.next():
-            bs_rows.append(rs.get_row_data())
-        bs.logout()
+        bs_rows = _fetch_baostock_close_rows(
+            "sh.510300",
+            (today - timedelta(days=10)).isoformat(),
+            today.isoformat(),
+        )
         tt = tencent_live(["sh510300"]).get("510300")
         status, detail = source_consistency(bs_rows, tt, stamp, datetime.now())
         check("多源一致性", status, detail)

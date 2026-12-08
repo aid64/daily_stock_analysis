@@ -616,3 +616,23 @@ def test_audit_passes_pit_close_1_when_last_log_round_succeeded(monkeypatch, tmp
                  + f"{_today()}T16:45:00 pit-refresh exit=0" + chr(10)),
     )
     assert _row(rows, "任务结果")["status"] == "PASS"
+
+
+def test_baostock_timeout_degrades_to_warn_promptly(monkeypatch):
+    """baostock 无响应时必须在硬超时内快速退出并抛 TimeoutError，不得卡死 15 分钟（267014 回归）。"""
+    import time
+    import pytest
+
+    def _hanging_login():
+        time.sleep(5.0)
+
+    fake_bs = SimpleNamespace(
+        login=_hanging_login,
+        logout=lambda: None,
+        query_history_k_data_plus=lambda *a, **k: SimpleNamespace(error_code="1"),
+    )
+    monkeypatch.setitem(sys.modules, "baostock", fake_bs)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        mod._fetch_baostock_close_rows("sh.510300", "2026-12-01", "2026-12-08", timeout=0.15)
+    assert (time.monotonic() - started) < 1.5

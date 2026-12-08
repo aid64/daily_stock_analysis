@@ -73,11 +73,12 @@ $ErrorActionPreference = "Continue"
 $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 
-Add-Content -Path $LogFile -Value "$stamp audit exit=$code" -Encoding UTF8
+$endStamp = Get-Date -Format "yyyy-MM-ddTHH:mm:ss"
+Add-Content -Path $LogFile -Value "$endStamp audit exit=$code" -Encoding UTF8
 
 # Best-effort Feishu alert on FAIL; never change the audit exit code.
 if ($code -ne 0) {
     & C:\WINDOWS\py.exe -X utf8 (Join-Path $PSScriptRoot "notify_deck_audit_fail.py") 2>&1 |
-        ForEach-Object { Add-Content -Path $LogFile -Value "$stamp $($_)" -Encoding UTF8 }
+        ForEach-Object { Add-Content -Path $LogFile -Value "$endStamp $($_)" -Encoding UTF8 }
 }
 exit $code

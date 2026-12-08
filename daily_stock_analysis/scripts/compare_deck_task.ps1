@@ -18,9 +18,20 @@ if ((Test-Path $LogFile) -and ((Get-Item $LogFile).Length -gt 5MB)) {
     Move-Item -Force $LogFile ($LogFile + ".old")
 }
 
+function Write-LogLine([string]$Line) {
+    for ($i = 0; $i -lt 5; $i++) {
+        try {
+            Add-Content -Path $LogFile -Value $Line -Encoding UTF8 -ErrorAction Stop
+            return
+        } catch {
+            Start-Sleep -Milliseconds 150
+        }
+    }
+}
+
 $stamp = Get-Date -Format "yyyy-MM-ddTHH:mm:ss"
 New-Item -ItemType Directory -Force -Path (Split-Path $LogFile) | Out-Null
-Add-Content -Path $LogFile -Value "$stamp $Mode start"
+Write-LogLine "$stamp $Mode start"
 
 $ErrorActionPreference = "Continue"
 $env:PYTHONIOENCODING = "utf-8"
@@ -38,7 +49,7 @@ $ES_SYSTEM_REQUIRED = [uint32]1
 $code = 1
 try {
     & $py $RunnerPy --mode $Mode 2>&1 |
-        ForEach-Object { Add-Content -Path $LogFile -Value "$_" -Encoding UTF8 }
+        ForEach-Object { Write-LogLine "$_" }
     $code = $LASTEXITCODE
 }
 finally {
@@ -47,5 +58,5 @@ finally {
 $ErrorActionPreference = "Stop"
 $endStamp = Get-Date -Format "yyyy-MM-ddTHH:mm:ss"
 
-Add-Content -Path $LogFile -Value "$endStamp $Mode exit=$code"
+Write-LogLine "$endStamp $Mode exit=$code"
 exit $code
