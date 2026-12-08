@@ -32,7 +32,8 @@ logger = logging.getLogger(__name__)
 
 SNAPSHOT_DIR = Path(__file__).resolve().parents[2] / "output" / "decision_snapshot"
 _REPO_ROOT = SNAPSHOT_DIR.parent.parent.parent      # 仓库根（daily_stock_analysis 的上级）
-PIT_PARQUET = _REPO_ROOT / "quant_research" / "data" / "pit" / "convertible_pit.parquet"
+_DEFAULT_PIT_PARQUET = _REPO_ROOT / "quant_research" / "data" / "pit" / "convertible_pit.parquet"
+PIT_PARQUET = _DEFAULT_PIT_PARQUET
 ARCHIVE_RETENTION_DAYS = 90
 SNAPSHOT_SCHEMA_VERSION = 2
 DECISION_CONTEXT_VERSION = 1
@@ -77,8 +78,27 @@ def evaluate_plan_freshness(plan: Optional[Dict[str, Any]]) -> tuple[bool, str]:
 
 
 def _pit_data_version() -> Dict[str, Any]:
-    """PIT parquet 指纹与覆盖统计（读失败不阻塞快照）。"""
-    info: Dict[str, Any] = {"pit_path": str(PIT_PARQUET)}
+    """PIT 数据版本与覆盖统计：优先经 cb_signal_bridge 读 current_plan.json，缺失时回落 parquet。"""
+    if PIT_PARQUET == _DEFAULT_PIT_PARQUET:
+        try:
+            from src.services.cb_signal_bridge import DEFAULT_PLAN_PATH, load_cb_plan_meta
+
+            meta = load_cb_plan_meta()
+            if isinstance(meta, dict):
+                pit_end = str(meta.get("pit_end") or "").strip()
+                n_bonds = meta.get("cross_section_bonds")
+                if pit_end and isinstance(n_bonds, int) and n_bonds > 0:
+                    return {
+                        "pit_source": "current_plan.json",
+                        "pit_path": str(DEFAULT_PLAN_PATH),
+                        "pit_sha256": str(meta.get("pit_data_version") or ""),
+                        "pit_end": pit_end,
+                        "cross_section_bonds": n_bonds,
+                    }
+        except Exception as exc:  # noqa: BLE001 - 契约读取失败回落 parquet
+            logger.debug("[snapshot] 从 current_plan.json 读取 PIT 元数据失败，回落 parquet: %r", exc)
+
+    info: Dict[str, Any] = {"pit_source": "parquet_fallback", "pit_path": str(PIT_PARQUET)}
     try:
         import pandas as pd
 

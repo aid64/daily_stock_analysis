@@ -12,6 +12,7 @@ from bot.commands.order_sheet import OrderSheetCommand
 from src.services.cb_signal_bridge import (
     cb_plan_to_targets,
     load_cb_plan,
+    load_cb_plan_meta,
 )
 from src.services.portfolio_analysis_context import (
     get_or_create_default_account,
@@ -83,6 +84,23 @@ class TestLoadPlan:
         p = tmp_path / "empty.json"
         p.write_text(json.dumps({**PLAN, "targets": {}}), encoding="utf-8")
         assert load_cb_plan(p) is None
+
+    def test_load_cb_plan_meta_accepts_empty_targets_for_metadata(self, tmp_path):
+        p = tmp_path / "empty_meta.json"
+        p.write_text(
+            json.dumps({
+                **PLAN,
+                "schema": "cb_current_plan_v2",
+                "targets": {},
+                "cross_section_bonds": 287,
+                "e2_percentile": 0.65,
+            }),
+            encoding="utf-8",
+        )
+        meta = load_cb_plan_meta(p)
+        assert meta is not None
+        assert meta["cross_section_bonds"] == 287
+        assert meta["e2_percentile"] == 0.65
 
 
 class TestTargets:

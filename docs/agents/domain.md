@@ -24,7 +24,7 @@
 | `quant_research/output/etf_momentum_tracking/signals.jsonl` | quant → dsa | 文件 | `bot/commands/rotation_signal.py` 读取（已修复默认快照读取最新 `feeds_snapshot_v*.pkl`） |
 | `quant_research/output/cross_asset_v6_latest_signal.json` | quant → dsa | 文件 | v6.0 跨资产集中动量 ETF 轮动（波动率风险调整 `Score/Vol`）最新 14:30 信号、华泰涨乐智能条件单参数及增量附加 `r4_aggressive_signal`（R4 纯进攻 6 池高波 ETF 对照信号，含 `qdii_substitutions` 与 `selected_ref_prices` 兜底参考价）；由 `daily_stock_analysis/scripts/run_v6_daily_1430.py` 导出账户+腾讯盘中现价/IOPV 溢价率至 `daily_stock_analysis/output/v6_live_portfolio.json`，再子进程触发 `quant_research/scripts/build_cross_asset_snapshot.py` 与 `run_cross_asset_v6.py --signal-only --portfolio-json ...` 生成，`render_v6_action_card.py` 与 `v6_paper_tracker.py` 只读消费 |
 | `quant_research/output/satellite_b_v6_latest_signal.json` | quant → dsa | 文件 | v6.0 Satellite B（A 股主板真高股息 `OCF>=NI & 分红<=NI` + 日成交额 `≥5000万` + 9M 正动量 Top-2，亦供 R5 激进单吊 Top-1 复用 `selected[0]`）最新月度前向信号；由 `quant_research/scripts/export_satellite_b_signal.py` 生成，`daily_stock_analysis/scripts/v6_paper_tracker.py` 与 `src/services/v6_lab_service.py` 只读消费 |
-| `quant_research/output/direction_comparison_2019_2026.json`、`v6_walk_forward_bootstrap_audit.json`、`v6_stress_audit.json` & `risk_spectrum_audit_2019_2026.json` | quant → dsa | 文件 | 六大方向同口径 DSR 对比、Walk-Forward OOS / Block Bootstrap 95% CI、对抗式证伪压测与 R0–R5 多风险档位预注册回测/证伪审计结果；由 `compare_all_directions.py` / `run_v6_walk_forward_audit.py` / `run_v6_stress_audit.py` / `run_risk_spectrum_audit.py` 生成，`src/services/v6_lab_service.py`（`/api/v1/assistant/v6-lab`、`/v6验证`、Web 实验室）只读消费 |
+| `quant_research/output/direction_comparison_2019_2026.json`、`v6_walk_forward_bootstrap_audit.json`、`v6_stress_audit.json` & `risk_spectrum_audit_2019_2026.json` | quant → dsa | 文件 | 六大方向同口径 DSR 对比、Walk-Forward OOS / Block Bootstrap 95% CI、对抗式证伪压测与 R0–R5 多风险档位预注册回测/证伪审计结果（含 `tier_deep_audit`：R1/R4/R5-E 自助法 95% CI、牛熊月拆解、3×滑点/扩容压测与 R1→D→R5-E 跨档组合前沿）；由 `compare_all_directions.py` / `run_v6_walk_forward_audit.py` / `run_v6_stress_audit.py` / `run_risk_spectrum_audit.py` 生成，`src/services/v6_lab_service.py`（`/api/v1/assistant/v6-lab`、`/v6验证`、Web 实验室）只读消费 |
 | `quant_research/output/feeds_snapshot_v*.pkl` & `dividend_pit_snapshot.pkl` | 双向（见下） | 文件 | `scripts/compare_deck_runner.py` 读取并可触发 `quant_research/scripts/build_feeds_snapshot.py` 刷新；`scripts/backup_quant_snapshot.py` 打包备份全部 v6.0 量化快照、信号与审计 JSON（含 SHA-256 校验） |
 | runner / pipeline → quant 子进程 | dsa → quant | 子进程 | `compare_deck_runner.py` / `precompute_deck_signals.py` 调 `extract_mwu_targets.py`（stdout JSON，容忍非 JSON 前置日志）及 `run_paper_tracking.py --export-plan`；`daily_pipeline_service.py` / `scripts/refresh_pit.ps1` 调 `update_pit_tail.py`、`build_pit_snapshot.py`、`run_paper_tracking.py` |
 | `daily_stock_analysis/output/simulation_ledger/` | dsa 内部 | 文件 | 模拟账本（不跨项目） |
@@ -33,14 +33,14 @@
 
 以下 DSA 侧代码直接读取 `quant_research` 数据文件或 `vendor/`，现如实登记，后续逐步收敛至单一契约发布：
 
-| 位置（2026-12-03 核实） | 读取目标 | 收口方向 |
+| 位置（2026-12-08 核实） | 读取目标 | 收口方向 |
 | --- | --- | --- |
-| `daily_stock_analysis/src/services/decision_snapshot_service.py:35` | `quant_research/data/pit/convertible_pit.parquet` | 指标经 `current_plan.json` 发布 |
-| `daily_stock_analysis/src/services/strategies/e2_timing.py` | 优先经 `cb_signal_bridge` 读 `current_plan.json`（旧快照缺字段时回落 `convertible_pit.parquet`） | 已基本收口（`bot/commands/health.py` 已零直读 parquet） |
-| `daily_stock_analysis/src/services/daily_pipeline_service.py:317` | `convertible_pit.parquet` | 同上 |
-| `daily_stock_analysis/scripts/compare_deck_audit.py:31` & `scripts/morning_check.py:32` | `convertible_pit.parquet` / `current_plan.json` | 经统一只读适配器读取 |
-| `daily_stock_analysis/scripts/compare_deck_runner.py:3150`（及 `:3179`） | `quant_research/vendor/Sequoia-X/`（不入库） | 第 3 阶段对比盘精简时解耦或下线 N 槽 |
-| `quant_research/scripts/run_paper_tracking.py:599`（反向耦合） | 默认 `--capital 12411.0` 对齐对比盘 | 改为调用方显式传 `--capital` |
+| `daily_stock_analysis/src/services/decision_snapshot_service.py` | 优先经 `cb_signal_bridge.load_cb_plan_meta()` 读 `current_plan.json`（缺失时回落 `convertible_pit.parquet`） | 已基本收口（常规路径零直读 parquet） |
+| `daily_stock_analysis/src/services/strategies/e2_timing.py` | 优先经 `cb_signal_bridge.load_cb_plan_meta()` 读 `current_plan.json`（空目标期亦有效，旧快照缺字段时回落 `convertible_pit.parquet`） | 已基本收口（`bot/commands/health.py` 已零直读 parquet） |
+| `daily_stock_analysis/src/services/daily_pipeline_service.py:317` | `convertible_pit.parquet`（紧跟 `assemble`、早于 `export_plan` 执行新鲜度护栏） | 保留为 `assemble` 后置护栏 |
+| `daily_stock_analysis/scripts/compare_deck_audit.py:33` & `scripts/morning_check.py:33` | `morning_check.py` 优先经 `cb_signal_bridge.load_cb_plan_meta()` 读取（08:45 早于 09:00 导出时回落 parquet）；`compare_deck_audit.py` 独立核验 `parquet` 新鲜度 | `morning_check` 已基本收口 |
+| `daily_stock_analysis/scripts/compare_deck_runner.py:3150`（及 `:3179`） | `quant_research/vendor/Sequoia-X/`（不入库） | 仅退役 N 槽遗留，后续清理 |
+| `quant_research/scripts/run_paper_tracking.py:622`（反向耦合） | 默认 `--capital 12411.0` 对齐对比盘 | 改为调用方显式传 `--capital` |
 
 ## 4. Collaboration Layout & Local Task Names
 

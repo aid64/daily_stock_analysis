@@ -15,7 +15,10 @@ BaostockFetcher - 备用数据源 2 (Priority 3)
 """
 
 import logging
+import os
 import re
+import socket
+import threading
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Optional, Generator
@@ -37,9 +40,37 @@ from .base import (
     normalize_stock_code,
     _is_hk_market,
 )
-import os
 
 logger = logging.getLogger(__name__)
+
+_BAOSTOCK_IO_LOCK = threading.RLock()
+_BAOSTOCK_DEFAULT_TIMEOUT = 20.0
+
+
+def _run_baostock_with_timeout(fn, timeout: float, op_name: str):
+    """在守护线程中带局部 socket 超时执行阻塞 Baostock I/O，防止远端无响应永久卡死。"""
+    eff_timeout = max(0.05, float(timeout))
+    result: list = []
+    err: list[BaseException] = []
+
+    def _worker() -> None:
+        prev_to = socket.getdefaulttimeout()
+        socket.setdefaulttimeout(min(eff_timeout, 15.0))
+        try:
+            result.append(fn())
+        except BaseException as exc:  # noqa: BLE001
+            err.append(exc)
+        finally:
+            socket.setdefaulttimeout(prev_to)
+
+    worker = threading.Thread(target=_worker, daemon=True)
+    worker.start()
+    worker.join(timeout=eff_timeout)
+    if worker.is_alive():
+        raise TimeoutError(f"Baostock {op_name} 超时 (>{eff_timeout:.1f}s)")
+    if err:
+        raise err[0]
+    return result[0] if result else None
 
 
 def _is_us_code(stock_code: str) -> bool:
@@ -75,10 +106,11 @@ class BaostockFetcher(BaseFetcher):
     name = "BaostockFetcher"
     priority = int(os.getenv("BAOSTOCK_PRIORITY", "3"))
     
-    def __init__(self):
+    def __init__(self, timeout: float = _BAOSTOCK_DEFAULT_TIMEOUT):
         """初始化 BaostockFetcher"""
         self._bs_module = None
-    
+        self._timeout = float(timeout) if timeout and timeout > 0 else _BAOSTOCK_DEFAULT_TIMEOUT
+
     def _get_baostock(self):
         """
         延迟加载 baostock 模块
@@ -96,38 +128,44 @@ class BaostockFetcher(BaseFetcher):
         Baostock 连接上下文管理器
         
         确保：
-        1. 进入上下文时自动登录
-        2. 退出上下文时自动登出
-        3. 异常时也能正确登出
-        
-        使用示例：
-            with self._baostock_session():
-                # 在这里执行数据查询
+        1. 串行保护单连接会话，避免并发 login/logout 互相踩踏
+        2. 登录与登出均受硬超时保护，防止远端卡死拖垮整条分析/调度链路
+        3. 退出上下文或异常时自动登出
         """
         bs = self._get_baostock()
-        login_result = None
-        
+        acquired = _BAOSTOCK_IO_LOCK.acquire(timeout=self._timeout)
+        if not acquired:
+            raise DataFetchError(f"Baostock 会话锁等待超时 (>{self._timeout:.1f}s)")
+        logged_in = False
+
         try:
-            # 登录 Baostock
-            login_result = bs.login()
-            
+            try:
+                login_result = _run_baostock_with_timeout(bs.login, self._timeout, "login")
+            except TimeoutError as exc:
+                raise DataFetchError(str(exc)) from exc
+
             if login_result.error_code != '0':
                 raise DataFetchError(f"Baostock 登录失败: {login_result.error_msg}")
-            
+
+            logged_in = True
             logger.debug("Baostock 登录成功")
-            
+
             yield bs
-            
+
         finally:
-            # 确保登出，防止连接泄露
             try:
-                logout_result = bs.logout()
-                if logout_result.error_code == '0':
-                    logger.debug("Baostock 登出成功")
-                else:
-                    logger.warning(f"Baostock 登出异常: {logout_result.error_msg}")
+                if logged_in:
+                    logout_result = _run_baostock_with_timeout(
+                        bs.logout, min(self._timeout, 5.0), "logout"
+                    )
+                    if logout_result and logout_result.error_code == '0':
+                        logger.debug("Baostock 登出成功")
+                    elif logout_result is not None:
+                        logger.warning(f"Baostock 登出异常: {logout_result.error_msg}")
             except Exception as e:
                 logger.warning(f"Baostock 登出时发生错误: {e}")
+            finally:
+                _BAOSTOCK_IO_LOCK.release()
     
     def _convert_stock_code(self, stock_code: str) -> str:
         """
@@ -221,32 +259,33 @@ class BaostockFetcher(BaseFetcher):
         
         with self._baostock_session() as bs:
             try:
-                # 查询日线数据
-                # adjustflag: 1-后复权，2-前复权，3-不复权
-                rs = bs.query_history_k_data_plus(
-                    code=bs_code,
-                    fields="date,open,high,low,close,volume,amount,pctChg",
-                    start_date=start_date,
-                    end_date=end_date,
-                    frequency="d",  # 日线
-                    adjustflag="2"  # 前复权
+                def _query_daily():
+                    # 查询日线数据（adjustflag: 1-后复权，2-前复权，3-不复权）
+                    rs = bs.query_history_k_data_plus(
+                        code=bs_code,
+                        fields="date,open,high,low,close,volume,amount,pctChg",
+                        start_date=start_date,
+                        end_date=end_date,
+                        frequency="d",
+                        adjustflag="2",
+                    )
+                    if rs.error_code != '0':
+                        raise DataFetchError(f"Baostock 查询失败: {rs.error_msg}")
+                    rows = []
+                    while rs.next():
+                        rows.append(rs.get_row_data())
+                    return rows, rs.fields
+
+                data_list, fields = _run_baostock_with_timeout(
+                    _query_daily, self._timeout, "query_history_k_data_plus"
                 )
-                
-                if rs.error_code != '0':
-                    raise DataFetchError(f"Baostock 查询失败: {rs.error_msg}")
-                
-                # 转换为 DataFrame
-                data_list = []
-                while rs.next():
-                    data_list.append(rs.get_row_data())
-                
                 if not data_list:
                     raise DataFetchError(f"Baostock 未查询到 {stock_code} 的数据")
-                
-                df = pd.DataFrame(data_list, columns=rs.fields)
-                
+
+                df = pd.DataFrame(data_list, columns=fields)
+
                 return df
-                
+
             except Exception as e:
                 if isinstance(e, DataFetchError):
                     raise
@@ -311,23 +350,25 @@ class BaostockFetcher(BaseFetcher):
             bs_code = self._convert_stock_code(stock_code)
             
             with self._baostock_session() as bs:
-                # 查询股票基本信息
-                rs = bs.query_stock_basic(code=bs_code)
-                
-                if rs.error_code == '0':
-                    data_list = []
+                def _query_name():
+                    rs = bs.query_stock_basic(code=bs_code)
+                    if rs.error_code != '0':
+                        return [], []
+                    rows = []
                     while rs.next():
-                        data_list.append(rs.get_row_data())
-                    
-                    if data_list:
-                        # Baostock 返回的字段：code, code_name, ipoDate, outDate, type, status
-                        fields = rs.fields
-                        name_idx = fields.index('code_name') if 'code_name' in fields else None
-                        if name_idx is not None and len(data_list[0]) > name_idx:
-                            name = data_list[0][name_idx]
-                            self._stock_name_cache[stock_code] = name
-                            logger.debug(f"Baostock 获取股票名称成功: {stock_code} -> {name}")
-                            return name
+                        rows.append(rs.get_row_data())
+                    return rows, rs.fields
+
+                data_list, fields = _run_baostock_with_timeout(
+                    _query_name, self._timeout, "query_stock_basic"
+                )
+                if data_list:
+                    name_idx = fields.index('code_name') if 'code_name' in fields else None
+                    if name_idx is not None and len(data_list[0]) > name_idx:
+                        name = data_list[0][name_idx]
+                        self._stock_name_cache[stock_code] = name
+                        logger.debug(f"Baostock 获取股票名称成功: {stock_code} -> {name}")
+                        return name
                 
         except Exception as e:
             logger.warning(f"Baostock 获取股票名称失败 {stock_code}: {e}")
@@ -345,29 +386,28 @@ class BaostockFetcher(BaseFetcher):
         """
         try:
             with self._baostock_session() as bs:
-                # 查询所有股票基本信息
-                rs = bs.query_stock_basic()
-                
-                if rs.error_code == '0':
-                    data_list = []
+                def _query_list():
+                    rs = bs.query_stock_basic()
+                    if rs.error_code != '0':
+                        return [], []
+                    rows = []
                     while rs.next():
-                        data_list.append(rs.get_row_data())
-                    
-                    if data_list:
-                        df = pd.DataFrame(data_list, columns=rs.fields)
-                        
-                        # 转换代码格式（去除 sh. 或 sz. 前缀）
-                        df['code'] = df['code'].apply(lambda x: x.split('.')[1] if '.' in x else x)
-                        df = df.rename(columns={'code_name': 'name'})
-                        
-                        # 更新缓存
-                        if not hasattr(self, '_stock_name_cache'):
-                            self._stock_name_cache = {}
-                        for _, row in df.iterrows():
-                            self._stock_name_cache[row['code']] = row['name']
-                        
-                        logger.info(f"Baostock 获取股票列表成功: {len(df)} 条")
-                        return df[['code', 'name']]
+                        rows.append(rs.get_row_data())
+                    return rows, rs.fields
+
+                data_list, fields = _run_baostock_with_timeout(
+                    _query_list, self._timeout, "query_stock_basic_all"
+                )
+                if data_list:
+                    df = pd.DataFrame(data_list, columns=fields)
+                    df['code'] = df['code'].apply(lambda x: x.split('.')[1] if '.' in x else x)
+                    df = df.rename(columns={'code_name': 'name'})
+                    if not hasattr(self, '_stock_name_cache'):
+                        self._stock_name_cache = {}
+                    for _, row in df.iterrows():
+                        self._stock_name_cache[row['code']] = row['name']
+                    logger.info(f"Baostock 获取股票列表成功: {len(df)} 条")
+                    return df[['code', 'name']]
                 
         except Exception as e:
             logger.warning(f"Baostock 获取股票列表失败: {e}")

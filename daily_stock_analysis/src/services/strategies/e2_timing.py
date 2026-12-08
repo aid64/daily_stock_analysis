@@ -28,9 +28,9 @@ def compute_e2_percentile() -> Tuple[Optional[float], str]:
     try:
         import math
 
-        from src.services.cb_signal_bridge import load_cb_plan
+        from src.services.cb_signal_bridge import load_cb_plan_meta
 
-        plan = load_cb_plan()
+        plan = load_cb_plan_meta()
         if isinstance(plan, dict) and plan.get("e2_percentile") is not None:
             raw = float(plan["e2_percentile"])
             as_of = str(plan.get("e2_as_of") or plan.get("pit_end") or "")

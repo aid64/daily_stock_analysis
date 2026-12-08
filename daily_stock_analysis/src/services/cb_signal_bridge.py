@@ -73,8 +73,8 @@ def lot_size_for(symbol: str) -> int:
     return 100
 
 
-def load_cb_plan(path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    """读取并校验信号契约；缺失/损坏/schema 不符 → None。"""
+def load_cb_plan_meta(path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """只读读取并校验信号契约元数据（允许 targets={}，供 E2/快照/盘前巡检消费 pit_end 与截面统计）。"""
     plan_path = Path(path) if path else DEFAULT_PLAN_PATH
     if not plan_path.exists():
         logger.info("CB 信号契约不存在: %s", plan_path)
@@ -84,8 +84,16 @@ def load_cb_plan(path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("CB 信号契约读取失败: %r", exc)
         return None
-    if plan.get("schema") not in SUPPORTED_SCHEMAS:
-        logger.warning("CB 信号契约 schema 不支持: %r", plan.get("schema"))
+    if not isinstance(plan, dict) or plan.get("schema") not in SUPPORTED_SCHEMAS:
+        logger.warning("CB 信号契约 schema 不支持: %r", plan.get("schema") if isinstance(plan, dict) else type(plan).__name__)
+        return None
+    return plan
+
+
+def load_cb_plan(path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """读取并校验信号契约；缺失/损坏/schema 不符/无目标 → None。"""
+    plan = load_cb_plan_meta(path)
+    if plan is None:
         return None
     targets = plan.get("targets")
     if not isinstance(targets, dict) or not targets:

@@ -96,22 +96,36 @@ def collect_checks(today: date) -> List[Tuple[str, str, str]]:
         checks.append(_check(f"dns {host}", resolved, "resolve ok" if resolved else "resolve failed"))
 
     try:
-        import pandas as pd
-
         from src.core.trading_calendar import get_effective_trading_date
+        from src.services.cb_signal_bridge import load_cb_plan_meta
 
-        pit_end = pd.Timestamp(
-            pd.read_parquet(PIT_PATH, columns=["as_of"])["as_of"].max()).date()
         # 仅用 7 天容差会把"落后一个交易日"当正常（2026-10-30 PIT 停在 10-28
         # 仍 PASS，账户操作单却被管线阻断）。盘前必须以最近已完成交易日为准。
         expected = get_effective_trading_date("cn")
+        pit_end = None
+        pit_src = "current_plan"
+        meta = load_cb_plan_meta()
+        if isinstance(meta, dict) and meta.get("pit_end"):
+            try:
+                cand = date.fromisoformat(str(meta["pit_end"])[:10])
+                if cand >= expected:
+                    pit_end = cand
+            except ValueError:
+                pit_end = None
+        if pit_end is None:
+            # 08:45 盘前检查时 07:30 refresh_pit 已刷新 parquet 但 09:00 export-plan 尚未运行，回落 parquet 核验
+            import pandas as pd
+
+            pit_end = pd.Timestamp(
+                pd.read_parquet(PIT_PATH, columns=["as_of"])["as_of"].max()).date()
+            pit_src = "parquet"
         fresh = pit_end >= expected
         if expected >= today:
             # exchange_calendars 不可用时会 fail-open 到自然日；盘后手工执行同理。
             # 此时退回旧 7 天容差，避免把正常的隔夜数据误判为断供。
             fresh = (today - pit_end).days <= 7
         checks.append(_check("PIT freshness", fresh,
-                             f"end={pit_end} expected>={expected} age={(today - pit_end).days}d"))
+                             f"end={pit_end} expected>={expected} age={(today - pit_end).days}d src={pit_src}"))
     except Exception as exc:
         checks.append(_check("PIT freshness", False, repr(exc)))
 

@@ -75,6 +75,27 @@ class TestSnapshotBuild:
         assert snap["quality"]["fresh"] is False
         assert any("信号过期" in w for w in snap["quality"]["warnings"])
 
+    def test_pit_data_version_prefers_current_plan_meta(self, monkeypatch, tmp_path):
+        import src.services.cb_signal_bridge as bridge
+
+        plan_file = tmp_path / "current_plan.json"
+        plan_file.write_text(
+            json.dumps({
+                "schema": "cb_current_plan_v2",
+                "pit_end": "2026-12-08",
+                "pit_data_version": "deadbeef1234",
+                "cross_section_bonds": 287,
+                "targets": {},
+            }),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(bridge, "DEFAULT_PLAN_PATH", plan_file)
+        ver = dss._pit_data_version()
+        assert ver["pit_source"] == "current_plan.json"
+        assert ver["pit_end"] == "2026-12-08"
+        assert ver["cross_section_bonds"] == 287
+        assert ver["pit_sha256"] == "deadbeef1234"
+
 
 class TestSnapshotPersistence:
     @pytest.fixture()
