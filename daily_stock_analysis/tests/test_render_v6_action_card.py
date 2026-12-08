@@ -213,9 +213,15 @@ def test_is_cn_trading_day_uses_real_calendar_and_2027_cache(tmp_path, monkeypat
     assert mod._is_cn_trading_day(date(2026, 12, 7)) is True
     assert mod._is_cn_trading_day(date(2026, 12, 5)) is False
 
-    # 2027-01-01 周五（元旦）超出本地 XSHG 日历，必须走 Tushare 年度缓存判 False
+    # 2027-01-01 周五（元旦）与合成节假日 2027-01-05 周二超出本地 XSHG 日历，必须走被 patch 的 _TRADE_CAL_CACHE
+    # 同时清空 TUSHARE_TOKEN 模拟干净 CI 环境（无本地缓存也无联网兜底）
     cal_cache = tmp_path / "sse_trade_cal_cache.json"
-    cal_cache.write_text(json.dumps({"2027": {"20270101": 0, "20270104": 1}}), encoding="utf-8")
+    cal_cache.write_text(
+        json.dumps({"2027": {"20270101": 0, "20270104": 1, "20270105": 0}}),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(mod, "_TRADE_CAL_CACHE", cal_cache)
+    monkeypatch.setattr(mod, "_load_tushare_token_from_env", lambda: "")
     assert mod._is_cn_trading_day(date(2027, 1, 1)) is False
     assert mod._is_cn_trading_day(date(2027, 1, 4)) is True
+    assert mod._is_cn_trading_day(date(2027, 1, 5)) is False

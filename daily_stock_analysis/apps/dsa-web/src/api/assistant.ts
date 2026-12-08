@@ -195,6 +195,15 @@ export interface V6LabSnapshot {
       substitute_name?: string;
       substitute_premium_pct?: number | null;
     }>;
+    r4_aggressive_signal?: {
+      data_as_of?: string;
+      mode?: string;
+      action_type?: string;
+      selected?: string[];
+      selected_ref_prices?: Record<string, number>;
+      blocked_high_premium?: Array<{ symbol: string; name?: string; premium_pct: number }>;
+      blocked_intraday_crash?: Array<{ symbol: string; name?: string; intraday_pct: number }>;
+    } | null;
   } | null;
   c_signal: {
     rebalance_ym?: string;

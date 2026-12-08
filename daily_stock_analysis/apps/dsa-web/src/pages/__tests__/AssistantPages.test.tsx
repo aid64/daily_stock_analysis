@@ -155,6 +155,13 @@ describe('SimulationComparePage', () => {
             substitute_premium_pct: 2.63,
           },
         ],
+        r4_aggressive_signal: {
+          data_as_of: '2026-12-04',
+          mode: 'INVEST',
+          action_type: 'BUY_NEW',
+          selected: ['588000.SH'],
+          selected_ref_prices: { '588000.SH': 1.448 },
+        },
       },
       c_signal: {
         rebalance_ym: '202612',
@@ -307,6 +314,8 @@ describe('SimulationComparePage', () => {
     expect(screen.getByText(/观察进度 1 \/ 60 交易日/)).toBeInTheDocument();
     expect(screen.getByText(/日经ETF\(513520\.SH \+2\.63%\)/)).toBeInTheDocument();
     expect(screen.getByText(/半导体ETF\(512480\.SH -5\.20%\)/)).toBeInTheDocument();
+    expect(screen.getByText(/R4 激进进攻 ETF（对照）：/)).toBeInTheDocument();
+    expect(screen.getByText('588000.SH')).toBeInTheDocument();
     expect(screen.getByText(/成都银行 \(601838\.SH · 银行\)/)).toBeInTheDocument();
     expect(screen.getByText('主板可参与')).toBeInTheDocument();
     expect(screen.getByText('非主板/无权限')).toBeInTheDocument();

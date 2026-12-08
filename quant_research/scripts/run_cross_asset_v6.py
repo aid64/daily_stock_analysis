@@ -173,7 +173,7 @@ def generate_live_signal(
                 scores.pop(sym, None)
 
     ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-    targets = select_targets_with_buffer(scores, holds_in, ages_in, cfg)
+    targets = select_targets_with_buffer(scores, holds_in, ages_in, active_cfg)
 
     sell_symbols = [s for s in holds_in if s not in targets]
     buy_symbols = [s for s in targets if s not in holds_in]
@@ -348,8 +348,14 @@ def main() -> int:
             "mode": r4_sig["mode"],
             "action_type": r4_sig["action_type"],
             "selected": r4_sig["selected"],
+            "selected_ref_prices": {
+                str(o["symbol"]): float(o["ref_price"])
+                for o in (r4_sig.get("actionable_orders") or [])
+                if o.get("symbol") and o.get("ref_price")
+            },
             "blocked_high_premium": r4_sig["blocked_high_premium"],
             "blocked_intraday_crash": r4_sig["blocked_intraday_crash"],
+            "qdii_substitutions": r4_sig["qdii_substitutions"],
             "ranked_scores": r4_sig["ranked_scores"][:5],
         }
         SIGNAL_PATH.write_text(json.dumps(sig, ensure_ascii=False, indent=2), encoding="utf-8")

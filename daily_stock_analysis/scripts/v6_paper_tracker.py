@@ -4,13 +4,16 @@
 定位：
 面向“暂不实仓、优先验证并横向比较不同方向”的阶段，每日 14:25 使用真实腾讯盘中/收盘价、
 真实 IOPV 溢价拦闸、涨跌停/停牌撮合拦截、华泰不免五最低 ¥5 佣金、A 股卖出万五印花税、
-Tushare 股票/ETF 除息现金分红与 100 股整手，平行跟踪 5 条 ¥13,000 真实虚拟验证赛道（叠加
-`v6_lab_service.py` 合成的 `D_50_50_双引擎(合成)` 共 6 条）：
-1. `B1_跨资产ETF_VolAdj`  ：跨资产 9 池波动率风险调整动量 Top-1（读 `cross_asset_v6_latest_signal.json`）
-2. `C_主板真高股息9M_Top2`：A 股主板真高股息+流动性≥5000万+9M 正动量 Top-2（读 `satellite_b_v6_latest_signal.json`，月度换仓）
-3. `E_真13k双仓_B1+C低价` ：真实 ¥13k 单账户整手分仓（¥6.5k B1 + ¥6.5k C9M Top-2 ≤28元，各自独立复利）
-4. `BENCH_红利低波512890` ：被动买入持有 512890.SH（强标杆）
-5. `BENCH_沪深300_510300` ：被动买入持有 510300.SH（A 股 Beta 基线）
+Tushare 股票/ETF 除息现金分红与 100 股整手，平行跟踪 8 条 ¥13,000 真实虚拟验证赛道（叠加
+`v6_lab_service.py` 合成的 `D_50_50_双引擎(合成)` 共 9 条，覆盖 R0 基准 → R5 激进个股）：
+1. `R1_保守固收+_债红金`  ：50% 城投债 511220 + 25% 红利低波 + 25% 黄金（偏离 >8% 且 ≥¥1,000 再平衡）
+2. `E_真13k双仓_B1+C低价` ：真实 ¥13k 单账户整手分仓（¥6.5k B1 + ¥6.5k C9M Top-2 ≤28元，各自独立复利）
+3. `B1_跨资产ETF_VolAdj`  ：跨资产 9 池波动率风险调整动量 Top-1（读 `cross_asset_v6_latest_signal.json`）
+4. `C_主板真高股息9M_Top2`：A 股主板真高股息+流动性≥5000万+9M 正动量 Top-2（读 `satellite_b_v6_latest_signal.json`，月度换仓）
+5. `R4_激进进攻ETF(对照)` ：6 只纯进攻高波 ETF 不降波 + MA20 现金闸（读 `r4_aggressive_signal`，观察对照线）
+6. `R5_激进高息单吊_Top1` ：主板真高股息 9M 动量单票全仓 Top-1（复用 `satellite_b` 首位，月频）
+7. `BENCH_红利低波512890` ：被动买入持有 512890.SH（强标杆）
+8. `BENCH_沪深300_510300` ：被动买入持有 510300.SH（A 股 Beta 基线）
 
 硬边界：严格只读 `quant_research/output/*.json` 文件契约，禁止跨项目 Python import。
 """
@@ -805,7 +808,7 @@ def main(argv: list[str] | None = None) -> int:
             except Exception:  # noqa: BLE001
                 pass
 
-    ap = argparse.ArgumentParser(description="v6.0 前向纸面验证台账更新与成绩单输出（5 真实赛道 + 合成双引擎）")
+    ap = argparse.ArgumentParser(description="v6.0 前向纸面验证台账更新与成绩单输出（8 真实赛道 + 合成双引擎）")
     ap.add_argument("--ledger", default=str(DEFAULT_LEDGER))
     ap.add_argument("--b1-signal", default=str(DEFAULT_B1_SIGNAL))
     ap.add_argument("--c-signal", default=str(DEFAULT_C_SIGNAL))
@@ -840,11 +843,21 @@ def main(argv: list[str] | None = None) -> int:
 
     quote_snaps = fetch_quote_snapshots_tencent(sorted(syms_needed))
     quotes = {sym: float(s["price"]) for sym, s in quote_snaps.items()}
-    # 兜底：若腾讯缺某标的，使用信号自带的 ref_price/close
+    # 兜底：若腾讯缺某标的，使用信号自带的 ref_price/close（覆盖 B1、R4 与 C/R5）
     if b1_sig:
         for o in b1_sig.get("actionable_orders") or []:
             if o.get("symbol") not in quotes and o.get("ref_price"):
                 quotes[o["symbol"]] = float(o["ref_price"])
+        r4_sig = b1_sig.get("r4_aggressive_signal")
+        if isinstance(r4_sig, dict):
+            for sym, px in (r4_sig.get("selected_ref_prices") or {}).items():
+                if sym not in quotes and px:
+                    try:
+                        val = float(px)
+                        if math.isfinite(val) and val > 0:
+                            quotes[str(sym)] = val
+                    except (TypeError, ValueError):
+                        pass
     if c_sig:
         for d in list(c_sig.get("selected_details") or []) + list(c_sig.get("top_candidates") or []):
             if d.get("symbol") not in quotes and d.get("close"):

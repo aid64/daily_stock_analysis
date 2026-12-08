@@ -358,6 +358,16 @@ export default function SimulationComparePage() {
                       .join('、')}
                   </p>
                 ) : null}
+                {b1Sig.r4_aggressive_signal ? (
+                  <p className="mt-1.5 border-t pt-1.5 text-xs text-muted-foreground">
+                    R4 激进进攻 ETF（对照）：
+                    <span className="font-medium text-foreground">
+                      {(b1Sig.r4_aggressive_signal.selected && b1Sig.r4_aggressive_signal.selected.length > 0)
+                        ? b1Sig.r4_aggressive_signal.selected.join(', ')
+                        : '空仓防守'}
+                    </span>
+                  </p>
+                ) : null}
               </Card>
             ) : null}
 

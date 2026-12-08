@@ -164,7 +164,7 @@ def parse_rating_table(answer: str, symbol: str) -> tuple[Optional[str], list[tu
     pending: list[str] = []  # 当前数据行累计（评级单元格内可能含真实换行）
 
     def _flush():
-        nonlocal list_date, events
+        nonlocal list_date
         if not pending:
             return
         line = "\n".join(pending)

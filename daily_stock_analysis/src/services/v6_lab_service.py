@@ -2,7 +2,7 @@
 """v6.0 策略验证实验室只读聚合服务（单一真源，供 FastAPI 与飞书 Bot 共同消费）
 
 严格遵循 docs/agents/domain.md 双项目文件契约（零跨项目 Python import）：
-- `daily_stock_analysis/output/v6_paper_ledger.json`（四赛道前向纸面验证台账）
+- `daily_stock_analysis/output/v6_paper_ledger.json`（R0–R5 八实测赛道前向纸面验证台账，叠加合成双引擎共九条曲线）
 - `quant_research/output/cross_asset_v6_latest_signal.json`（B1 跨资产 Score/Vol 信号）
 - `quant_research/output/satellite_b_v6_latest_signal.json`（C 主板真高股息 9M 信号）
 - `quant_research/output/direction_comparison_2019_2026.json`（六方向同口径 DSR 对比）
@@ -335,7 +335,14 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
         r4_sig = b1.get("r4_aggressive_signal")
         if isinstance(r4_sig, dict):
             r4_sel = ", ".join(r4_sig.get("selected") or []) or "空仓防守"
-            lines.append(f"R4 激进进攻ETF(对照) [{r4_sig.get('data_as_of') or b1.get('data_as_of')}]：{r4_sel}")
+            r4_blk = r4_sig.get("blocked_high_premium") or []
+            r4_crash = r4_sig.get("blocked_intraday_crash") or []
+            r4_notes = ""
+            if r4_blk:
+                r4_notes += f"；拦截高溢价 {len(r4_blk)} 只"
+            if r4_crash:
+                r4_notes += f"；拦截急跌 {len(r4_crash)} 只"
+            lines.append(f"R4 激进进攻ETF(对照) [{r4_sig.get('data_as_of') or b1.get('data_as_of')}]：{r4_sel}{r4_notes}")
 
     c_sig = snapshot.get("c_signal")
     if c_sig:

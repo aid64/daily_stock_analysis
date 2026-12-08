@@ -133,14 +133,15 @@ def _load_tushare_token_from_env() -> str:
     return ""
 
 
-def _is_sse_trading_day_tushare(today: date, cache_path: Path = _TRADE_CAL_CACHE) -> bool | None:
+def _is_sse_trading_day_tushare(today: date, cache_path: Path | None = None) -> bool | None:
     """当 exchange-calendars 日历越界（如 2027 年初）时，按年缓存 Tushare SSE 交易日历判定法定节假日。"""
+    resolved_cache = cache_path if cache_path is not None else _TRADE_CAL_CACHE
     yr = str(today.year)
     ymd = today.strftime("%Y%m%d")
     cache: Dict[str, Dict[str, int]] = {}
-    if cache_path.exists():
+    if resolved_cache.exists():
         try:
-            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+            loaded = json.loads(resolved_cache.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 cache = loaded
         except Exception:  # noqa: BLE001
@@ -159,10 +160,10 @@ def _is_sse_trading_day_tushare(today: date, cache_path: Path = _TRADE_CAL_CACHE
                 return None
             year_map = {str(r.cal_date): int(r.is_open) for r in df.itertuples(index=False)}
             cache[yr] = year_map
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cache_path.with_suffix(".json.tmp")
+            resolved_cache.parent.mkdir(parents=True, exist_ok=True)
+            tmp = resolved_cache.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, cache_path)
+            os.replace(tmp, resolved_cache)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Tushare 年度交易日历拉取失败: %r", exc)
             return None

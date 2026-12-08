@@ -464,3 +464,94 @@ def test_action_card_and_v6_lab_render_intraday_crash_block():
     assert "512480.SH" in md
     txt = render_v6_lab_text({"b1_signal": sig})
     assert "拦截盘中急跌 1 只" in txt
+
+
+def test_late_joining_r1_r4_r5_sleeves_build_cleanly_with_r4_price_fallback(tmp_path, monkeypatch):
+    """验证已有 2 日 5 赛道旧台账在 Day 3 首次接入 R1/R4/R5 时能无损补齐并消费 r4_aggressive_signal 兜底价。"""
+    import json
+
+    mod = _load_mod()
+    legacy_ledger = {
+        "schema_version": "v6_paper_ledger_v1",
+        "start_date": "2026-12-04",
+        "initial_capital": 13000.0,
+        "sleeves": {
+            "B1_跨资产ETF_VolAdj": mod._new_sleeve_state("etf", "B1", 13000.0),
+            "C_主板真高股息9M_Top2": {
+                **mod._new_sleeve_state("stock", "C", 13000.0),
+                "cash": 1000.0,
+                "positions": {"601838.SH": {"shares": 300, "avg_cost": 21.3, "last_price": 21.39, "entry_date": "2026-12-04", "hold_days": 1}},
+                "last_rebalance_ym": "202612",
+            },
+            "E_真13k双仓_B1+C低价": mod._new_sleeve_state("hybrid", "E", 13000.0),
+            "BENCH_红利低波512890": mod._new_sleeve_state("etf", "div", 13000.0),
+            "BENCH_沪深300_510300": mod._new_sleeve_state("etf", "hs300", 13000.0),
+        },
+        "marks": [
+            {"date": "2026-12-04", "nav": {"B1_跨资产ETF_VolAdj": 12982.0, "C_主板真高股息9M_Top2": 12978.0}},
+            {"date": "2026-12-07", "nav": {"B1_跨资产ETF_VolAdj": 13132.0, "C_主板真高股息9M_Top2": 13219.0}},
+        ],
+    }
+    ledger_p = tmp_path / "v6_paper_ledger.json"
+    b1_p = tmp_path / "b1.json"
+    c_p = tmp_path / "c.json"
+    ledger_p.write_text(json.dumps(legacy_ledger, ensure_ascii=False), encoding="utf-8")
+    b1_p.write_text(
+        json.dumps(
+            {
+                "data_as_of": "2026-12-07",
+                "selected": [],
+                "actionable_orders": [],
+                "r4_aggressive_signal": {
+                    "data_as_of": "2026-12-07",
+                    "mode": "INVEST",
+                    "action_type": "BUY_NEW",
+                    "selected": ["588000.SH"],
+                    "selected_ref_prices": {"588000.SH": 1.448},
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    c_p.write_text(
+        json.dumps(
+            {
+                "rebalance_ym": "202612",
+                "selected": ["601838.SH", "601083.SH"],
+                "selected_details": [
+                    {"symbol": "601838.SH", "close": 21.39, "industry": "银行"},
+                    {"symbol": "601083.SH", "close": 14.44, "industry": "水运"},
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    # 故意不返回 588000.SH 的腾讯实时价，验证 R4 自动回退到 selected_ref_prices
+    monkeypatch.setattr(
+        mod,
+        "fetch_quote_snapshots_tencent",
+        lambda syms, timeout=8.0: {
+            "511220.SH": {"price": 10.40, "suspended": False, "limit_up": False, "limit_down": False},
+            "512890.SH": {"price": 1.25, "suspended": False, "limit_up": False, "limit_down": False},
+            "518880.SH": {"price": 7.43, "suspended": False, "limit_up": False, "limit_down": False},
+            "510300.SH": {"price": 4.06, "suspended": False, "limit_up": False, "limit_down": False},
+            "601838.SH": {"price": 21.39, "suspended": False, "limit_up": False, "limit_down": False},
+            "601083.SH": {"price": 14.44, "suspended": False, "limit_up": False, "limit_down": False},
+        },
+    )
+    monkeypatch.setattr(mod, "fetch_ex_dividends_tushare", lambda syms, d: {})
+    rc = mod.main([
+        "--ledger", str(ledger_p),
+        "--b1-signal", str(b1_p),
+        "--c-signal", str(c_p),
+        "--trade-date", "2026-12-08",
+    ])
+    assert rc == 0
+    saved = json.loads(ledger_p.read_text(encoding="utf-8"))
+    assert len(saved["marks"]) == 3
+    assert set(saved["sleeves"]["R1_保守固收+_债红金"]["positions"].keys()) == {"511220.SH", "512890.SH", "518880.SH"}
+    assert "588000.SH" in saved["sleeves"]["R4_激进进攻ETF(对照)"]["positions"]
+    assert list(saved["sleeves"]["R5_激进高息单吊_Top1"]["positions"].keys()) == ["601838.SH"]
+    assert saved["sleeves"]["R5_激进高息单吊_Top1"]["last_rebalance_ym"] == "202612"
