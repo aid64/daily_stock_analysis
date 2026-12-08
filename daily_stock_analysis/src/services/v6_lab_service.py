@@ -52,6 +52,102 @@ _GATE_TRACKED_SLEEVES = (
     "C_主板真高股息9M_Top2",
 )
 
+R1_TARGET_WEIGHTS: Dict[str, float] = {
+    "511220.SH": 0.50,
+    "512890.SH": 0.25,
+    "518880.SH": 0.25,
+}
+R1_DRIFT_THRESHOLD_PCT = 8.0
+
+_TIER_RISK_ENVELOPES: tuple[tuple[str, float, str], ...] = (
+    ("R1_保守固收+_债红金", -12.0, "shadow"),
+    ("E_真13k双仓_B1+C低价", -20.0, "core_shadow"),
+    ("B1_跨资产ETF_VolAdj", -20.0, "shadow"),
+    ("C_主板真高股息9M_Top2", -20.0, "shadow"),
+    ("R4_激进进攻ETF(对照)", -40.0, "control_only"),
+    ("R5_激进高息单吊_Top1", -35.0, "shadow"),
+)
+
+
+def evaluate_r1_drift_status(ledger: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """只读计算 R1 固收+（50% 城投债 / 25% 红利低波 / 25% 黄金）当前实盘纸面权重与 8% 再平衡阈值距离。"""
+    if not isinstance(ledger, dict):
+        return None
+    sl = (ledger.get("sleeves") or {}).get("R1_保守固收+_债红金")
+    if not isinstance(sl, dict):
+        return None
+    positions = sl.get("positions") or {}
+    if not positions:
+        return None
+    cash = float(sl.get("cash") or 0.0)
+    asset_vals: Dict[str, float] = {}
+    for sym in R1_TARGET_WEIGHTS:
+        pos = positions.get(sym) or {}
+        shares = int(pos.get("shares") or 0)
+        px = float(pos.get("last_price") or pos.get("avg_cost") or 0.0)
+        asset_vals[sym] = max(0.0, shares * px)
+    total_nav = cash + sum(asset_vals.values())
+    if total_nav <= 0:
+        return None
+    weights_out: Dict[str, Dict[str, float]] = {}
+    max_drift = 0.0
+    max_drift_sym = ""
+    for sym, target_w in R1_TARGET_WEIGHTS.items():
+        cur_w_pct = (asset_vals[sym] / total_nav) * 100.0
+        target_pct = target_w * 100.0
+        drift_pct = cur_w_pct - target_pct
+        if abs(drift_pct) >= abs(max_drift):
+            max_drift = drift_pct
+            max_drift_sym = sym
+        weights_out[sym] = {
+            "current_pct": round(cur_w_pct, 2),
+            "target_pct": round(target_pct, 1),
+            "drift_pct": round(drift_pct, 2),
+        }
+    return {
+        "nav": round(total_nav, 2),
+        "cash_pct": round((cash / total_nav) * 100.0, 2),
+        "weights": weights_out,
+        "max_drift_pct": round(abs(max_drift), 2),
+        "max_drift_symbol": max_drift_sym,
+        "drift_threshold_pct": R1_DRIFT_THRESHOLD_PCT,
+        "rebalance_due": abs(max_drift) > R1_DRIFT_THRESHOLD_PCT,
+    }
+
+
+def evaluate_tier_risk_monitors(paper_summary: Optional[Dict[str, Any]]) -> list[Dict[str, Any]]:
+    """按各风险档位校准后的历史回撤包络生成只读风险水位监测（不改变核心 3 赛道晋级熔断门禁）。"""
+    if not isinstance(paper_summary, dict):
+        return []
+    by_name = {
+        str(sl.get("name")): sl
+        for sl in (paper_summary.get("sleeves") or [])
+        if isinstance(sl, dict) and sl.get("name")
+    }
+    monitors: list[Dict[str, Any]] = []
+    for name, envelope_pct, role in _TIER_RISK_ENVELOPES:
+        sl = by_name.get(name)
+        if sl is None:
+            continue
+        dd = float(sl.get("drawdown_pct") or 0.0)
+        util = min(200.0, max(0.0, (abs(min(0.0, dd)) / abs(envelope_pct)) * 100.0))
+        if dd <= envelope_pct:
+            status = "BREACH"
+        elif util >= 70.0:
+            status = "WARN"
+        else:
+            status = "OK"
+        monitors.append({
+            "name": name,
+            "risk_tier": SLEEVE_RISK_TIERS.get(name, "未分级"),
+            "role": role,
+            "drawdown_pct": round(dd, 2),
+            "envelope_pct": envelope_pct,
+            "utilization_pct": round(util, 1),
+            "status": status,
+        })
+    return monitors
+
 
 def evaluate_v6_forward_gate(paper_summary: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """根据前向纸面台账确定性评估 shadow → active 观察进度与熔断红线。"""
@@ -291,6 +387,8 @@ def load_v6_lab_snapshot(
     return {
         "paper_tracking": paper_summary,
         "forward_gate": evaluate_v6_forward_gate(paper_summary),
+        "r1_drift_status": evaluate_r1_drift_status(ledger),
+        "tier_risk_monitors": evaluate_tier_risk_monitors(paper_summary),
         "b1_signal": b1,
         "c_signal": c_sig,
         "satellite_a_events": satellite_a_summary,
@@ -321,6 +419,12 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
         gate = snapshot.get("forward_gate")
         if isinstance(gate, dict):
             lines.append(f"晋级门禁 [{gate.get('status_label')}]：{gate.get('summary')}")
+        r1_drift = snapshot.get("r1_drift_status")
+        if isinstance(r1_drift, dict):
+            due_tag = "⚠ 触发再平衡" if r1_drift.get("rebalance_due") else "无需调仓"
+            lines.append(
+                f"R1 固收+ 权重偏离：最大偏离 {r1_drift.get('max_drift_pct', 0):.2f}%（{r1_drift.get('max_drift_symbol')} / 阈值 {r1_drift.get('drift_threshold_pct', 8.0):.0f}%，{due_tag}）"
+            )
     else:
         lines.append("前向纸面：尚未建账（运行 scripts/run_v6_daily_1430.py --paper-ledger 初始化）。")
 
@@ -353,6 +457,11 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
             sel_parts.append(f"{d.get('name')}({d.get('symbol')}{ind}, 股息{d.get('dv_ttm_pct')}%)")
         sel_s = "、".join(sel_parts) or "空仓"
         lines.append(f"C 主板真高股息9M [{c_sig.get('rebalance_ym')}]：{sel_s}")
+        if dets:
+            top1 = dets[0]
+            lines.append(
+                f"R5-E 激进高息单吊 Top-1 [{c_sig.get('rebalance_ym')}]：{top1.get('name')}({top1.get('symbol')}, 股息{top1.get('dv_ttm_pct')}%)"
+            )
 
     sat_a = snapshot.get("satellite_a_events")
     if isinstance(sat_a, dict) and sat_a.get("state_available"):

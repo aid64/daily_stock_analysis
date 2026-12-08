@@ -555,3 +555,53 @@ def test_late_joining_r1_r4_r5_sleeves_build_cleanly_with_r4_price_fallback(tmp_
     assert "588000.SH" in saved["sleeves"]["R4_激进进攻ETF(对照)"]["positions"]
     assert list(saved["sleeves"]["R5_激进高息单吊_Top1"]["positions"].keys()) == ["601838.SH"]
     assert saved["sleeves"]["R5_激进高息单吊_Top1"]["last_rebalance_ym"] == "202612"
+
+
+def test_r1_drift_status_and_tier_risk_monitors():
+    """验证 R1 权重偏离度计算与分档回撤包络监测（R1 -12% / 核心 -20% / R5-E -35% / R4 对照 -40%）。"""
+    from src.services.v6_lab_service import (
+        evaluate_r1_drift_status,
+        evaluate_tier_risk_monitors,
+        render_v6_lab_text,
+    )
+
+    ledger = {
+        "sleeves": {
+            "R1_保守固收+_债红金": {
+                "cash": 500.0,
+                "positions": {
+                    "511220.SH": {"shares": 600, "last_price": 10.0},  # 6000
+                    "512890.SH": {"shares": 2500, "last_price": 1.2},  # 3000
+                    "518880.SH": {"shares": 400, "last_price": 15.0},  # 6000 -> total 15500 -> 38.71% (+13.71% drift!)
+                },
+            }
+        }
+    }
+    drift = evaluate_r1_drift_status(ledger)
+    assert drift is not None
+    assert drift["max_drift_symbol"] == "518880.SH"
+    assert drift["max_drift_pct"] > 8.0
+    assert drift["rebalance_due"] is True
+
+    monitors = evaluate_tier_risk_monitors({
+        "sleeves": [
+            {"name": "R1_保守固收+_债红金", "drawdown_pct": -9.0},     # 75% of -12% -> WARN
+            {"name": "E_真13k双仓_B1+C低价", "drawdown_pct": -4.0},    # 20% of -20% -> OK
+            {"name": "R4_激进进攻ETF(对照)", "drawdown_pct": -42.0},   # > -40% -> BREACH (control_only)
+            {"name": "R5_激进高息单吊_Top1", "drawdown_pct": -18.0},   # 51.4% of -35% -> OK
+        ]
+    })
+    by_name = {m["name"]: m for m in monitors}
+    assert by_name["R1_保守固收+_债红金"]["status"] == "WARN"
+    assert by_name["E_真13k双仓_B1+C低价"]["status"] == "OK"
+    assert by_name["R4_激进进攻ETF(对照)"]["status"] == "BREACH"
+    assert by_name["R4_激进进攻ETF(对照)"]["role"] == "control_only"
+    assert by_name["R5_激进高息单吊_Top1"]["status"] == "OK"
+
+    txt = render_v6_lab_text({
+        "paper_tracking": {"start_date": "2026-12-04", "latest_date": "2026-12-08", "trading_days": 3, "initial_capital": 13000, "sleeves": []},
+        "r1_drift_status": drift,
+        "c_signal": {"rebalance_ym": "202612", "selected_details": [{"symbol": "601838.SH", "name": "成都银行", "dv_ttm_pct": 6.75}]},
+    })
+    assert "R1 固收+ 权重偏离" in txt and "触发再平衡" in txt
+    assert "R5-E 激进高息单吊 Top-1" in txt and "成都银行" in txt

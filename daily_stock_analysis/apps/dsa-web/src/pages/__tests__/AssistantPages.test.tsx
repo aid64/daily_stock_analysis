@@ -142,6 +142,30 @@ describe('SimulationComparePage', () => {
         breached_sleeves: [],
         summary: '已累计 1/60 交易日（距最低 3 个月观察期还差 59 日）。',
       },
+      r1_drift_status: {
+        nav: 12972.44,
+        cash_pct: 4.92,
+        weights: {
+          '511220.SH': { current_pct: 48.1, target_pct: 50.0, drift_pct: -1.9 },
+          '512890.SH': { current_pct: 25.0, target_pct: 25.0, drift_pct: 0.0 },
+          '518880.SH': { current_pct: 22.0, target_pct: 25.0, drift_pct: -3.0 },
+        },
+        max_drift_pct: 3.0,
+        max_drift_symbol: '518880.SH',
+        drift_threshold_pct: 8.0,
+        rebalance_due: false,
+      },
+      tier_risk_monitors: [
+        {
+          name: 'R1_保守固收+_债红金',
+          risk_tier: 'R1 保守',
+          role: 'shadow',
+          drawdown_pct: -0.2,
+          envelope_pct: -12.0,
+          utilization_pct: 1.7,
+          status: 'OK',
+        },
+      ],
       b1_signal: {
         data_as_of: '2026-12-04',
         selected: ['159985.SZ'],
@@ -291,6 +315,43 @@ describe('SimulationComparePage', () => {
             verdict: 'FAIL',
           },
         ],
+        tier_deep_audit: {
+          bootstrap_95ci: {
+            'R1_固收+迷你全天候': {
+              cagr_ci95_pct: [4.2, 13.1],
+              sharpe_ci95: [0.65, 2.3],
+              prob_positive_cagr: 0.998,
+              prob_beat_512890: 0.31,
+              prob_beat_hs300: 0.72,
+            },
+          },
+          regime_breakdown_vs_hs300: {
+            'R1_固收+迷你全天候': {
+              'bear_months(HS300<-2%)': { months: 29, avg_monthly_pct: 0.45, win_rate_pct: 62.0 },
+              'flat_months(-2%~+2%)': { months: 35, avg_monthly_pct: 0.71, win_rate_pct: 71.0 },
+              'bull_months(HS300>+2%)': { months: 30, avg_monthly_pct: 0.92, win_rate_pct: 73.0 },
+            },
+          },
+          stress_and_scaling: {
+            'R1_固收+迷你全天候': {
+              slippage_3x_0_6pct: { cagr_pct: 8.48, mdd_pct: -8.65, sharpe: 1.41, calmar: 0.98 },
+              cap_50k: { cagr_pct: 8.85, mdd_pct: -8.4, sharpe: 1.49, calmar: 1.05 },
+            },
+          },
+          multi_tier_frontier: [
+            {
+              key: 'R1_50_D_50',
+              tier: 'R1.5 低波均衡',
+              label: '50% R1 + 50% D双引擎(25%B1+25%C3)',
+              cagr_pct: 19.1,
+              mdd_pct: -5.4,
+              sharpe: 1.88,
+              calmar: 3.54,
+              cagr_2019_2022_pct: 15.8,
+              cagr_2023_2026_pct: 22.5,
+            },
+          ],
+        },
       },
     };
     get.mockImplementation((url: string) => {
@@ -326,6 +387,12 @@ describe('SimulationComparePage', () => {
     expect(screen.getByText('50%城投债511220 + 25%红利低波 + 25%黄金')).toBeInTheDocument();
     expect(screen.getByText('PASS')).toBeInTheDocument();
     expect(screen.getByText('FAIL')).toBeInTheDocument();
+    expect(screen.getByText(/R1保守固收\+ 回撤 -0\.2% \/ 包络 -12%/)).toBeInTheDocument();
+    expect(screen.getByText(/3\.00% \(518880\.SH\)/)).toBeInTheDocument();
+    expect(screen.getByText(/R5-E 单票高息 Top-1：/)).toBeInTheDocument();
+    expect(screen.getByText(/R1 \/ R4 \/ R5-E 机构级深度体检/)).toBeInTheDocument();
+    expect(screen.getByText(/跨档位风险收益前沿/)).toBeInTheDocument();
+    expect(screen.getByText('50% R1 + 50% D双引擎(25%B1+25%C3)')).toBeInTheDocument();
 
     // 可展开虚拟成交流水
     fireEvent.click(screen.getByText(/展开最近 1 笔虚拟成交/));

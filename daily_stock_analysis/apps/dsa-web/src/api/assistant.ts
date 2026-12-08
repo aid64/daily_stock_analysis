@@ -137,6 +137,38 @@ export interface V6SatelliteAEvents {
   events: V6SatelliteAEvent[];
 }
 
+export interface V6R1DriftStatus {
+  nav: number;
+  cash_pct: number;
+  weights: Record<string, { current_pct: number; target_pct: number; drift_pct: number }>;
+  max_drift_pct: number;
+  max_drift_symbol: string;
+  drift_threshold_pct: number;
+  rebalance_due: boolean;
+}
+
+export interface V6TierRiskMonitor {
+  name: string;
+  risk_tier: string;
+  role: string;
+  drawdown_pct: number;
+  envelope_pct: number;
+  utilization_pct: number;
+  status: 'OK' | 'WARN' | 'BREACH' | string;
+}
+
+export interface V6TierFrontierRow {
+  key: string;
+  tier: string;
+  label: string;
+  cagr_pct: number;
+  mdd_pct: number;
+  sharpe: number;
+  calmar: number;
+  cagr_2019_2022_pct: number;
+  cagr_2023_2026_pct: number;
+}
+
 export interface V6ForwardGate {
   status: 'OBSERVING' | 'KILL_ALERT' | 'READY_FOR_REVIEW' | string;
   status_label: string;
@@ -177,6 +209,8 @@ export interface V6LabSnapshot {
     }>;
   } | null;
   forward_gate?: V6ForwardGate | null;
+  r1_drift_status?: V6R1DriftStatus | null;
+  tier_risk_monitors?: V6TierRiskMonitor[];
   b1_signal: {
     data_as_of?: string;
     selected?: string[];
@@ -249,6 +283,27 @@ export interface V6LabSnapshot {
     window?: string;
     n_trials_dsr?: number;
     results?: V6RiskSpectrumRow[];
+    tier_deep_audit?: {
+      bootstrap_95ci?: Record<
+        string,
+        {
+          cagr_ci95_pct: [number, number];
+          sharpe_ci95: [number, number];
+          prob_positive_cagr: number;
+          prob_beat_512890: number;
+          prob_beat_hs300?: number;
+        }
+      >;
+      regime_breakdown_vs_hs300?: Record<
+        string,
+        Record<string, { months: number; avg_monthly_pct: number; win_rate_pct: number }>
+      >;
+      stress_and_scaling?: Record<
+        string,
+        Record<string, { cagr_pct: number; mdd_pct: number; sharpe: number; calmar: number; fee_drag_pct_of_cap?: number }>
+      >;
+      multi_tier_frontier?: V6TierFrontierRow[];
+    };
   } | null;
 }
 

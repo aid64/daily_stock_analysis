@@ -111,6 +111,8 @@ export default function SimulationComparePage() {
 
   const paper = v6Lab?.paper_tracking ?? null;
   const forwardGate = v6Lab?.forward_gate ?? null;
+  const r1Drift = v6Lab?.r1_drift_status ?? null;
+  const tierMonitors = v6Lab?.tier_risk_monitors ?? [];
   const b1Sig = v6Lab?.b1_signal ?? null;
   const cSig = v6Lab?.c_signal ?? null;
   const satA = v6Lab?.satellite_a_events ?? null;
@@ -121,6 +123,8 @@ export default function SimulationComparePage() {
   const subperiodStability = v6Lab?.stress_audit?.subperiod_stability ?? null;
   const capitalScaling = v6Lab?.stress_audit?.capital_scaling ?? null;
   const riskSpectrumRows = v6Lab?.risk_spectrum_audit?.results ?? [];
+  const tierDeepAudit = v6Lab?.risk_spectrum_audit?.tier_deep_audit ?? null;
+  const tierFrontierRows = tierDeepAudit?.multi_tier_frontier ?? [];
   const marksSeries = paper?.marks_series ?? [];
   const recentTrades = paper?.recent_trades ?? [];
   const chartData = marksSeries.map((pt) => ({
@@ -191,6 +195,28 @@ export default function SimulationComparePage() {
                     />
                   </div>
                   <p className="text-muted-foreground">{forwardGate.summary}</p>
+                  {tierMonitors.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5 border-t pt-2">
+                      {tierMonitors.map((tm) => {
+                        const shortName =
+                          SLEEVE_CHART_SERIES.find((s) => s.key === tm.name)?.label ?? tm.risk_tier;
+                        return (
+                          <span
+                            key={tm.name}
+                            className={
+                              tm.status === 'BREACH'
+                                ? 'rounded bg-rose-500/15 px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-400'
+                                : tm.status === 'WARN'
+                                  ? 'rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] text-amber-600 dark:text-amber-400'
+                                  : 'rounded bg-background/80 px-1.5 py-0.5 text-[11px] text-muted-foreground'
+                            }
+                          >
+                            {shortName} 回撤 {tm.drawdown_pct.toFixed(1)}% / 包络 {tm.envelope_pct.toFixed(0)}%
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
               <table className="w-full text-sm">
@@ -390,6 +416,28 @@ export default function SimulationComparePage() {
                   ))}
                   {(!cSig.selected_details || cSig.selected_details.length === 0) ? (
                     <span className="text-xs text-muted-foreground">暂无入选标的</span>
+                  ) : (
+                    <p className="mt-1.5 border-t pt-1.5 text-xs text-muted-foreground">
+                      R5-E 单票高息 Top-1：
+                      <span className="font-medium text-foreground">
+                        {cSig.selected_details[0].name} ({cSig.selected_details[0].symbol})
+                      </span>
+                    </p>
+                  )}
+                  {r1Drift ? (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      R1 固收+ 最大偏离：
+                      <span
+                        className={
+                          r1Drift.rebalance_due
+                            ? 'font-semibold text-amber-600 dark:text-amber-400'
+                            : 'font-medium text-foreground'
+                        }
+                      >
+                        {r1Drift.max_drift_pct.toFixed(2)}% ({r1Drift.max_drift_symbol})
+                      </span>{' '}
+                      / 阈值 {r1Drift.drift_threshold_pct.toFixed(0)}%（{r1Drift.rebalance_due ? '触发再平衡' : '无需调仓'}）
+                    </p>
                   ) : null}
                 </div>
               </Card>
@@ -817,6 +865,109 @@ export default function SimulationComparePage() {
                   ))}
                 </tbody>
               </table>
+              {tierDeepAudit?.bootstrap_95ci ? (
+                <div className="mt-4 border-t pt-3 min-w-0 overflow-x-auto">
+                  <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="text-xs font-semibold text-muted-foreground">
+                      R1 / R4 / R5-E 机构级深度体检（2,000 次自助法 95% CI · 熊/震荡/牛月 · 3×滑点压测）
+                    </span>
+                  </div>
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b text-left text-muted-foreground">
+                        <th className="py-1.5 pr-2">档位策略</th>
+                        <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">CAGR 95% CI</th>
+                        <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">P(&gt;0)/P(&gt;300)</th>
+                        <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">熊 / 震 / 牛月</th>
+                        <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">3×滑点</th>
+                        <th className="py-1.5 text-right whitespace-nowrap">¥50k 扩容</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(['R1_固收+迷你全天候', 'R4_纯进攻高波ETF', 'R5_E_C3Top1'] as const).map((tk) => {
+                        const bt = tierDeepAudit.bootstrap_95ci?.[tk];
+                        const rg = tierDeepAudit.regime_breakdown_vs_hs300?.[tk];
+                        const st = tierDeepAudit.stress_and_scaling?.[tk];
+                        if (!bt) return null;
+                        const bearM = rg?.['bear_months(HS300<-2%)']?.avg_monthly_pct;
+                        const flatM = rg?.['flat_months(-2%~+2%)']?.avg_monthly_pct;
+                        const bullM = rg?.['bull_months(HS300>+2%)']?.avg_monthly_pct;
+                        const s3 = st?.slippage_3x_0_6pct;
+                        const s50 = st?.cap_50k;
+                        const shortLabel =
+                          tk === 'R1_固收+迷你全天候'
+                            ? 'R1 固收+全天候'
+                            : tk === 'R4_纯进攻高波ETF'
+                              ? 'R4 激进ETF(对照)'
+                              : 'R5-E 高息单吊Top1';
+                        return (
+                          <tr key={tk} className="border-b last:border-0">
+                            <td className="py-1.5 pr-2 font-medium whitespace-nowrap">{shortLabel}</td>
+                            <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">
+                              [{fmtSignedPct(bt.cagr_ci95_pct[0])}, {fmtSignedPct(bt.cagr_ci95_pct[1])}]
+                            </td>
+                            <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">
+                              {(bt.prob_positive_cagr * 100).toFixed(0)}% /{' '}
+                              {typeof bt.prob_beat_hs300 === 'number'
+                                ? `${(bt.prob_beat_hs300 * 100).toFixed(0)}%`
+                                : '-'}
+                            </td>
+                            <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">
+                              {fmtSignedPct(bearM)} / {fmtSignedPct(flatM)} / {fmtSignedPct(bullM)}
+                            </td>
+                            <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">
+                              {s3 ? `${fmtSignedPct(s3.cagr_pct)}` : '-'}
+                            </td>
+                            <td className="py-1.5 text-right whitespace-nowrap">
+                              {s50 ? `${fmtSignedPct(s50.cagr_pct)}` : '-'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+              {tierFrontierRows.length > 0 ? (
+                <div className="mt-4 border-t pt-3 min-w-0 overflow-x-auto">
+                  <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="text-xs font-semibold text-muted-foreground">
+                      跨档位风险收益前沿（R1 保守 → D双引擎 → R5-E 激进单吊）
+                    </span>
+                  </div>
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b text-left text-muted-foreground">
+                        <th className="py-1.5 pr-2">组合阶梯</th>
+                        <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">CAGR</th>
+                        <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">回撤</th>
+                        <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">Sharpe</th>
+                        <th className="py-1.5 pr-1.5 text-right whitespace-nowrap">Calmar</th>
+                        <th className="py-1.5 text-right whitespace-nowrap">19–22 / 23–26</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tierFrontierRows.map((fr) => (
+                        <tr key={fr.key} className="border-b last:border-0">
+                          <td className="py-1.5 pr-2">
+                            <span className="mr-1 inline-block rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+                              {fr.tier}
+                            </span>
+                            <span className="font-medium">{fr.label}</span>
+                          </td>
+                          <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">{fmtSignedPct(fr.cagr_pct)}</td>
+                          <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">{fr.mdd_pct.toFixed(1)}%</td>
+                          <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">{fr.sharpe.toFixed(2)}</td>
+                          <td className="py-1.5 pr-1.5 text-right whitespace-nowrap">{fr.calmar.toFixed(2)}</td>
+                          <td className="py-1.5 text-right whitespace-nowrap">
+                            {fmtSignedPct(fr.cagr_2019_2022_pct)} / {fmtSignedPct(fr.cagr_2023_2026_pct)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
             </Card>
           ) : null}
         </div>

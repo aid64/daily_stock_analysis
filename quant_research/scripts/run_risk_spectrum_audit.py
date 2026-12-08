@@ -54,6 +54,7 @@ from quant_research.backtest.risk_spectrum import (  # noqa: E402
 )
 from quant_research.core.experiments import count_trials, record_run  # noqa: E402
 from scripts.compare_all_directions import deflated_sharpe_prob  # noqa: E402
+from scripts.run_v6_walk_forward_audit import block_bootstrap_ci, regime_breakdown  # noqa: E402
 
 ETF_SNAP = _QUANT_ROOT / "output" / "feeds_snapshot_v6.pkl"
 DIV_SNAP = _QUANT_ROOT / "output" / "dividend_pit_snapshot.pkl"
@@ -146,9 +147,16 @@ def main() -> int:
     r5_supp = pickle.loads(R5_SUPP.read_bytes())
     csi300_df = feeds["510300.SH"]
 
-    # 真实试验数基线（含本批 R1 + R4 + 8 组 R5-A~D + R5-E C3 Top-1 = 11 次新试验）
+    from quant_research.core.experiments import list_runs
+
+    # 真实试验数基线（幂等计算：仅对尚未登记的本批 11 次新试验做加总，防止重跑脚本重复膨胀 N）
+    existing_keys = {
+        str((r.get("params") or {}).get("key") or "")
+        for r in list_runs(tags={"family": "risk_spectrum_v1"}, status="completed")
+    }
     base_trials = count_trials()
-    n_trials_eff = max(base_trials + 11, 28)
+    pending_new_trials = max(0, 11 - len(existing_keys))
+    n_trials_eff = max(base_trials + pending_new_trials, 28)
 
     # 基准与现有核心双引擎
     nav_300 = _buy_hold_monthly(feeds, "510300.SH", 13000.0)
@@ -367,13 +375,149 @@ def main() -> int:
         },
     ))
 
-    # 登记到实验台账（按 key 幂等登记，避免重跑脚本重复叠加 DSR 试验数 N）
-    from quant_research.core.experiments import list_runs
+    # 4. 对已通过预注册门禁的新档位（R1 / R5-E）及 R4 观察对照执行同规格机构级深度体检：
+    #    - 2,000 次 3 月分块自助法 95% CI（相对红利低波 512890 与沪深300 胜率）
+    #    - 按沪深300涨跌拆解熊/震荡/牛月表现
+    #    - 3× 滑点 (0.6%) 与 ¥13k / ¥50k / ¥200k 资金规模弹性压测
+    #    - 跨档位风险阶梯组合前沿（R1 → D双引擎 → R5-E，月度再平衡诊断）
+    ret_300 = nav_300.pct_change().dropna()
+    ret_512890 = nav_512890.pct_change().dropna()
+    ret_b1 = nav_b1.pct_change().dropna()
+    ret_c3 = nav_c3.pct_change().dropna()
+    ret_r1 = nav_r1.pct_change().dropna()
+    ret_r4 = nav_r4.pct_change().dropna()
+    ret_r5e = nav_c3_top1.pct_change().dropna()
 
-    existing_keys = {
-        str((r.get("params") or {}).get("key") or "")
-        for r in list_runs(tags={"family": "risk_spectrum_v1"}, status="completed")
+    def _boot_with_hs300(strat_r: pd.Series) -> Dict[str, Any]:
+        base_b = block_bootstrap_ci(strat_r, ret_512890, n_boot=2000, block_len=3, seed=20261208)
+        vs_300 = block_bootstrap_ci(strat_r, ret_300, n_boot=2000, block_len=3, seed=20261208)
+        if base_b and vs_300:
+            base_b["prob_beat_hs300"] = vs_300.get("prob_beat_512890")
+        return base_b
+
+    tier_bootstrap = {
+        "R1_固收+迷你全天候": _boot_with_hs300(ret_r1),
+        "R4_纯进攻高波ETF": _boot_with_hs300(ret_r4),
+        "R5_E_C3Top1": _boot_with_hs300(ret_r5e),
     }
+    tier_regimes = {
+        "R1_固收+迷你全天候": regime_breakdown(ret_r1, ret_300),
+        "R4_纯进攻高波ETF": regime_breakdown(ret_r4, ret_300),
+        "R5_E_C3Top1": regime_breakdown(ret_r5e, ret_300),
+    }
+
+    def _brief_metrics(nav_m: pd.Series, total_fee: float, cap: float) -> Dict[str, Any]:
+        mm = _metrics(nav_m, n_trials_eff)
+        return {
+            "cagr_pct": mm["cagr_pct"],
+            "mdd_pct": mm["mdd_pct"],
+            "sharpe": mm["sharpe"],
+            "calmar": mm["calmar"],
+            "fee_drag_pct_of_cap": round((total_fee / max(cap, 1.0)) * 100.0, 2),
+        }
+
+    r1_3x = run_conservative_all_weather_backtest(
+        feeds, ConservativeAllWeatherConfig(initial_capital=13000.0, slippage_bps=30.0), start_date="2019-01-01"
+    )
+    r1_50k = run_conservative_all_weather_backtest(
+        feeds, ConservativeAllWeatherConfig(initial_capital=50000.0), start_date="2019-01-01"
+    )
+    r1_200k = run_conservative_all_weather_backtest(
+        feeds, ConservativeAllWeatherConfig(initial_capital=200000.0), start_date="2019-01-01"
+    )
+
+    r4_3x_cfg = CrossAssetConfig(**{**build_r4_aggressive_etf_config(initial_capital=13000.0).__dict__, "slippage_bps": 30.0})
+    r4_3x = run_cross_asset_backtest(feeds, r4_3x_cfg, start_date="2019-01-01")
+    r4_50k = run_cross_asset_backtest(feeds, build_r4_aggressive_etf_config(initial_capital=50000.0), start_date="2019-01-01")
+
+    r5e_3x = run_high_dividend_backtest(
+        div_snap,
+        HighDivConfig(
+            top_k=1, initial_capital=13000.0, momentum_months=9,
+            max_per_industry=1, min_daily_amount_wan=5000.0, max_stock_price=45.0, slippage_bps=30.0,
+        ),
+        start_ym="201901",
+    )
+    r5e_50k = run_high_dividend_backtest(
+        div_snap,
+        HighDivConfig(
+            top_k=1, initial_capital=50000.0, momentum_months=9,
+            max_per_industry=1, min_daily_amount_wan=5000.0, max_stock_price=45.0,
+        ),
+        start_ym="201901",
+    )
+    r5e_200k = run_high_dividend_backtest(
+        div_snap,
+        HighDivConfig(
+            top_k=1, initial_capital=200000.0, momentum_months=9,
+            max_per_industry=1, min_daily_amount_wan=5000.0, max_stock_price=45.0,
+        ),
+        start_ym="201901",
+    )
+
+    tier_stress_scaling = {
+        "R1_固收+迷你全天候": {
+            "baseline_13k": _brief_metrics(nav_r1, r1_res.total_commission, 13000.0),
+            "slippage_3x_0_6pct": _brief_metrics(_to_monthly(r1_3x.nav_series), r1_3x.total_commission, 13000.0),
+            "cap_50k": _brief_metrics(_to_monthly(r1_50k.nav_series), r1_50k.total_commission, 50000.0),
+            "cap_200k": _brief_metrics(_to_monthly(r1_200k.nav_series), r1_200k.total_commission, 200000.0),
+        },
+        "R4_纯进攻高波ETF": {
+            "baseline_13k": _brief_metrics(nav_r4, r4_res.total_commission, 13000.0),
+            "slippage_3x_0_6pct": _brief_metrics(_to_monthly(r4_3x.nav_series), r4_3x.total_commission, 13000.0),
+            "cap_50k": _brief_metrics(_to_monthly(r4_50k.nav_series), r4_50k.total_commission, 50000.0),
+        },
+        "R5_E_C3Top1": {
+            "baseline_13k": _brief_metrics(nav_c3_top1, c3_top1_res.total_commission + c3_top1_res.total_stamp_duty, 13000.0),
+            "slippage_3x_0_6pct": _brief_metrics(_to_monthly(r5e_3x.equity_curve), r5e_3x.total_commission + r5e_3x.total_stamp_duty, 13000.0),
+            "leave_top3_out": _brief_metrics(_to_monthly(c3_top1_lt3_res.equity_curve), c3_top1_lt3_res.total_commission + c3_top1_lt3_res.total_stamp_duty, 13000.0),
+            "cap_50k": _brief_metrics(_to_monthly(r5e_50k.equity_curve), r5e_50k.total_commission + r5e_50k.total_stamp_duty, 50000.0),
+            "cap_200k": _brief_metrics(_to_monthly(r5e_200k.equity_curve), r5e_200k.total_commission + r5e_200k.total_stamp_duty, 200000.0),
+        },
+    }
+
+    # 跨档位组合前沿（月频对齐；纯风险收益诊断，不引入任何新策略参数搜索）
+    aligned_f = pd.concat(
+        [ret_r1.rename("r1"), ret_b1.rename("b1"), ret_c3.rename("c3"), ret_r5e.rename("r5e")],
+        axis=1,
+        join="inner",
+    ).dropna()
+    ret_d = 0.5 * aligned_f["b1"] + 0.5 * aligned_f["c3"]
+    frontier_specs = [
+        ("R1_100pct", "R1 保守", "100% R1 固收+迷你全天候", aligned_f["r1"]),
+        ("R1_50_D_50", "R1.5 低波均衡", "50% R1 + 50% D双引擎(25%B1+25%C3)", 0.50 * aligned_f["r1"] + 0.50 * ret_d),
+        ("R1_25_D_75", "R2 稳健进取", "25% R1 + 75% D双引擎", 0.25 * aligned_f["r1"] + 0.75 * ret_d),
+        ("D_100pct", "R2.5 核心双引擎", "100% D双引擎 (50% B1 + 50% C3)", ret_d),
+        ("D_70_R5E_30", "R3.5 进取增强", "70% D双引擎 + 30% R5-E 高息单吊", 0.70 * ret_d + 0.30 * aligned_f["r5e"]),
+        ("R5E_100pct", "R5 激进单票", "100% R5-E 主板真高股息 Top-1", aligned_f["r5e"]),
+    ]
+    multi_tier_frontier: List[Dict[str, Any]] = []
+    for f_key, f_tier, f_label, f_rets in frontier_specs:
+        f_nav = 13000.0 * (1.0 + f_rets).cumprod()
+        # 补起点 13000 以对齐 _metrics 期初基准
+        start_idx = f_nav.index[0] - pd.offsets.MonthEnd(1)
+        f_nav_full = pd.concat([pd.Series([13000.0], index=[start_idx]), f_nav])
+        fm = _metrics(f_nav_full, n_trials_eff)
+        multi_tier_frontier.append({
+            "key": f_key,
+            "tier": f_tier,
+            "label": f_label,
+            "cagr_pct": fm["cagr_pct"],
+            "mdd_pct": fm["mdd_pct"],
+            "sharpe": fm["sharpe"],
+            "calmar": fm["calmar"],
+            "cagr_2019_2022_pct": fm["cagr_2019_2022_pct"],
+            "cagr_2023_2026_pct": fm["cagr_2023_2026_pct"],
+        })
+
+    tier_deep_audit = {
+        "bootstrap_95ci": tier_bootstrap,
+        "regime_breakdown_vs_hs300": tier_regimes,
+        "stress_and_scaling": tier_stress_scaling,
+        "multi_tier_frontier": multi_tier_frontier,
+    }
+
+    # 登记到实验台账（按 key 幂等登记，避免重跑脚本重复叠加 DSR 试验数 N）
     for row in results:
         if row["tier"] in ("R1 保守防御", "R4 激进ETF", "R5 激进个股") and row["key"] not in existing_keys:
             record_run(
@@ -402,6 +546,7 @@ def main() -> int:
         "cost_model": "Huatai min ¥5 (0.00845%) + A-share stamp duty + diff dividend tax + 0.2% RT slippage + 100-lot + 09:30 zero-lookahead limit gate",
         "n_trials_dsr": n_trials_eff,
         "results": results,
+        "tier_deep_audit": tier_deep_audit,
     }
     tmp_json = OUT_JSON.with_suffix(".json.tmp")
     tmp_json.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -439,6 +584,42 @@ def main() -> int:
             lines.append(f"- **{r['key']} ({r['verdict']})**：{r.get('verdict_reason', '')} ｜ 逐年：`{ann_str}`")
             if r.get("top3_contributors"):
                 lines.append(f"  - 前 3 盈利股：`{', '.join(r['top3_contributors'])}` → 封禁后 CAGR `{r['leave_top3_cagr_pct']:+.2f}%` / MDD `{r['leave_top3_mdd_pct']:.2f}%`")
+
+    lines.append("")
+    lines.append("## 机构级深度体检（R1 / R4 / R5-E 自助法 95% CI · 熊震荡牛月 · 3×滑点）")
+    lines.append("")
+    lines.append("| 策略 | CAGR 95% CI | P(>0) / P(>300) | 熊月 / 震荡 / 牛月均值 | 3×滑点 CAGR / MDD | ¥50k / ¥200k CAGR |")
+    lines.append("| --- | --- | ---: | --- | ---: | ---: |")
+    for tk in ("R1_固收+迷你全天候", "R4_纯进攻高波ETF", "R5_E_C3Top1"):
+        bt = tier_bootstrap.get(tk) or {}
+        rg = tier_regimes.get(tk) or {}
+        st = tier_stress_scaling.get(tk) or {}
+        ci = bt.get("cagr_ci95_pct") or [0.0, 0.0]
+        p_pos = f"{bt.get('prob_positive_cagr', 0.0)*100:.1f}%"
+        p_300 = f"{bt.get('prob_beat_hs300', 0.0)*100:.1f}%" if bt.get("prob_beat_hs300") is not None else "-"
+        bear_m = (rg.get("bear_months(HS300<-2%)") or {}).get("avg_monthly_pct", 0.0)
+        flat_m = (rg.get("flat_months(-2%~+2%)") or {}).get("avg_monthly_pct", 0.0)
+        bull_m = (rg.get("bull_months(HS300>+2%)") or {}).get("avg_monthly_pct", 0.0)
+        s3 = st.get("slippage_3x_0_6pct") or {}
+        s50 = st.get("cap_50k") or {}
+        s200 = st.get("cap_200k")
+        cap_s = f"{s50.get('cagr_pct', 0.0):+.2f}% / " + (f"{s200['cagr_pct']:+.2f}%" if s200 else "—")
+        lines.append(
+            f"| {tk} | `[{ci[0]:+.1f}%, {ci[1]:+.1f}%]` | {p_pos} / {p_300} | "
+            f"{bear_m:+.2f}% / {flat_m:+.2f}% / {bull_m:+.2f}% | "
+            f"{s3.get('cagr_pct', 0.0):+.2f}% / {s3.get('mdd_pct', 0.0):.1f}% | {cap_s} |"
+        )
+
+    lines.append("")
+    lines.append("## 跨档位风险收益前沿（R1 保守 → D双引擎 → R5-E 激进单吊）")
+    lines.append("")
+    lines.append("| 风险档位 | 组合配比 | CAGR | 最大回撤 | Sharpe | Calmar | 2019–22 / 2023–26 |")
+    lines.append("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
+    for fr in multi_tier_frontier:
+        lines.append(
+            f"| {fr['tier']} | {fr['label']} | {fr['cagr_pct']:+.2f}% | {fr['mdd_pct']:.2f}% | "
+            f"{fr['sharpe']:.2f} | {fr['calmar']:.2f} | {fr['cagr_2019_2022_pct']:+.2f}% / {fr['cagr_2023_2026_pct']:+.2f}% |"
+        )
 
     tmp_md = OUT_MD.with_suffix(".md.tmp")
     tmp_md.write_text("\n".join(lines) + "\n", encoding="utf-8")

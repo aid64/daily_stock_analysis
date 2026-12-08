@@ -194,3 +194,25 @@ def test_compute_leave_top_k_symbols_ranks_realized_pnl() -> None:
         {"symbol": "600003.SH", "side": "SELL", "shares": 100, "price": 8.0, "comm": 5.0, "stamp": 0.4},
     ]
     assert compute_leave_top_k_symbols(log, k=3) == ("600001.SH", "600002.SH")
+
+
+def test_r1_slippage_and_capital_scaling_invariants() -> None:
+    dates = pd.bdate_range("2024-01-02", periods=90)
+    n = len(dates)
+    feeds = {
+        "511220.SH": _make_etf_df(dates, [10.0 + i * 0.005 for i in range(n)]),
+        "512890.SH": _make_etf_df(dates, [1.2 + i * 0.002 for i in range(n)]),
+        "518880.SH": _make_etf_df(dates, [5.0 if i < 25 else 8.5 for i in range(n)]),
+    }
+    base = run_conservative_all_weather_backtest(
+        feeds, ConservativeAllWeatherConfig(initial_capital=13000.0, slippage_bps=10.0), start_date="2024-01-01"
+    )
+    high_slip = run_conservative_all_weather_backtest(
+        feeds, ConservativeAllWeatherConfig(initial_capital=13000.0, slippage_bps=30.0), start_date="2024-01-01"
+    )
+    scaled = run_conservative_all_weather_backtest(
+        feeds, ConservativeAllWeatherConfig(initial_capital=50000.0, slippage_bps=10.0), start_date="2024-01-01"
+    )
+    assert high_slip.final_value < base.final_value
+    # 50k 资金下华泰最低 ¥5 佣金磨损率应显著低于 13k
+    assert (scaled.total_commission / 50000.0) < (base.total_commission / 13000.0)
