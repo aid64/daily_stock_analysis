@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -206,8 +208,64 @@ def _save_registry(path: Path, data: Dict[str, Any]) -> None:
     with tmp.open("w", encoding="utf-8") as fh:
         yaml.safe_dump(data, fh, allow_unicode=True, sort_keys=False,
                        default_flow_style=False)
-    import os
     os.replace(tmp, path)
+
+
+def _replace_entry_status_in_text(
+    raw_text: str,
+    strategy_id: str,
+    new_status: str,
+) -> Optional[str]:
+    """仅原地替换目标策略块内的 status 值，完整保留文件头注释、分组注释与行尾注释。"""
+    lines = raw_text.splitlines(keepends=True)
+    id_pat = re.compile(
+        rf"^(\s*)-\s+id:\s*(['\"]?){re.escape(strategy_id)}\2(?:\s+#.*)?\r?\n?$"
+    )
+    status_pat = re.compile(
+        r"^(\s*status:\s*)(['\"]?)[^\s#'\"]+\2(\s*(?:#.*)?(?:\r?\n)?)$"
+    )
+    for idx, line in enumerate(lines):
+        m_id = id_pat.match(line)
+        if not m_id:
+            continue
+        item_indent = len(m_id.group(1))
+        for j in range(idx + 1, len(lines)):
+            cur = lines[j]
+            stripped = cur.lstrip(" ")
+            if not stripped.strip() or stripped.startswith("#"):
+                continue
+            indent = len(cur) - len(stripped)
+            if indent <= item_indent:
+                break
+            m_st = status_pat.match(cur)
+            if m_st:
+                lines[j] = f"{m_st.group(1)}{m_st.group(2)}{new_status}{m_st.group(2)}{m_st.group(3)}"
+                return "".join(lines)
+        break
+    return None
+
+
+def _save_registry_status(
+    path: Path,
+    strategy_id: str,
+    new_status: str,
+    fallback_data: Dict[str, Any],
+) -> None:
+    """原子更新注册表中单个策略的 status，优先保留全部 YAML 注释并自校验语义等价。"""
+    import yaml
+
+    p = Path(path)
+    try:
+        raw_text = p.read_text(encoding="utf-8")
+        patched = _replace_entry_status_in_text(raw_text, strategy_id, new_status)
+        if patched is not None and yaml.safe_load(patched) == fallback_data:
+            tmp = p.with_suffix(".yaml.tmp")
+            tmp.write_text(patched, encoding="utf-8")
+            os.replace(tmp, p)
+            return
+    except Exception as exc:  # noqa: BLE001 - 保注释路径异常时安全回落全量序列化
+        logger.debug("[strategy-intake] 保注释写回回落 safe_dump: %r", exc)
+    _save_registry(p, fallback_data)
 
 
 def _find_entry(entries: List[Dict[str, Any]], strategy_id: str) -> Optional[Dict[str, Any]]:
@@ -265,7 +323,7 @@ def evaluate_intake(
         result.reasons.append("裁决 reject → rejected")
         if apply:
             entry["status"] = STATUS_REJECTED
-            _save_registry(registry_path, _data)
+            _save_registry_status(registry_path, strategy_id, STATUS_REJECTED, _data)
         return result
 
     if verdict == "hold":
@@ -323,7 +381,7 @@ def evaluate_intake(
     result.reasons.append(f"裁决 promote + 数据新鲜（滞后 {stale} 日）：{cur} → {nxt}")
     if apply:
         entry["status"] = nxt
-        _save_registry(registry_path, _data)
+        _save_registry_status(registry_path, strategy_id, nxt, _data)
     return result
 
 
@@ -351,7 +409,7 @@ def set_registry_status(
         return False
     entry["status"] = status
     try:
-        _save_registry(registry_path, _data)
+        _save_registry_status(registry_path, strategy_id, status, _data)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[strategy-intake] 注册表状态同步写盘失败: %r", exc)
         return False

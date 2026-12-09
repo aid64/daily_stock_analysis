@@ -239,6 +239,52 @@ class TestProcessIntakeDir:
         }
         assert registry.stat().st_mtime_ns == mtime_after_first
 
+    def test_status_updates_preserve_yaml_comments_and_fallback_on_flow_style(self, tmp_path: Path):
+        """准入推进与 autostop 写回必须保留 strategies.yaml 头注释、分组注释与行尾注释，且兼容 flow 语法。"""
+        import yaml
+
+        commented = (
+            "# ============================================================\n"
+            "# strategies.yaml — 策略部署注册表（唯一真源）\n"
+            "# ============================================================\n"
+            "buy_side:\n"
+            "  intent: observe  # 默认只读\n"
+            "strategies:\n"
+            "  # ── 卫星候选 ──\n"
+            "  - id: etf_momentum_rotation4\n"
+            "    name: ETF四资产\n"
+            "    status: registered  # 待准入\n"
+            "    evidence: |\n"
+            "      多行说明保留\n"
+            "  - id: reverse_repo_window\n"
+            "    name: 逆回购\n"
+            "    status: active\n"
+        )
+        reg = tmp_path / "strategies.yaml"
+        reg.write_text(commented, encoding="utf-8")
+
+        res = evaluate_intake(_report(), registry_path=reg, apply=True)
+        assert res.action == "promoted" and res.to_status == "shadow"
+        after_promote = reg.read_text(encoding="utf-8")
+        assert "# strategies.yaml — 策略部署注册表（唯一真源）" in after_promote
+        assert "# ── 卫星候选 ──" in after_promote
+        assert "status: shadow  # 待准入" in after_promote
+        assert "intent: observe  # 默认只读" in after_promote
+
+        assert set_registry_status("reverse_repo_window", "dormant", registry_path=reg) is True
+        after_dormant = reg.read_text(encoding="utf-8")
+        assert "# strategies.yaml — 策略部署注册表（唯一真源）" in after_dormant
+        parsed = yaml.safe_load(after_dormant)
+        by_id = {e["id"]: e["status"] for e in parsed["strategies"]}
+        assert by_id == {"etf_momentum_rotation4": "shadow", "reverse_repo_window": "dormant"}
+
+        # Flow-style inline mapping safely falls back to safe_dump
+        flow_reg = tmp_path / "flow.yaml"
+        flow_reg.write_text("strategies:\n  - {id: etf_momentum_rotation4, status: registered}\n", encoding="utf-8")
+        res_flow = evaluate_intake(_report(), registry_path=flow_reg, apply=True)
+        assert res_flow.action == "promoted"
+        assert yaml.safe_load(flow_reg.read_text(encoding="utf-8"))["strategies"][0]["status"] == "shadow"
+
 
 class TestAutostopUnderperformMargin:
     def test_within_margin_not_underperforming(self):
