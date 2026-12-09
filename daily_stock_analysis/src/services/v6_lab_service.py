@@ -410,7 +410,8 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
         )
         for sl in paper.get("sleeves") or []:
             holds = ", ".join(
-                f"{s}×{int(p.get('shares') or 0)}" for s, p in (sl.get("positions") or {}).items()
+                f"{s}×{int(p.get('shares') or 0)}" if int(p.get("shares") or 0) > 0 else str(s)
+                for s, p in (sl.get("positions") or {}).items()
             ) or "空仓"
             tier_tag = f"[{sl['risk_tier']}] " if sl.get("risk_tier") else ""
             lines.append(
@@ -468,11 +469,18 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
         ev_list = sat_a.get("events") or []
         if ev_list:
             top_parts = []
-            for ev in ev_list[:3]:
+            seen_ev_keys = set()
+            for ev in ev_list:
+                ev_key = (str(ev.get("code") or ""), str(ev.get("keyword") or ""))
+                if ev_key in seen_ev_keys:
+                    continue
+                seen_ev_keys.add(ev_key)
                 board = "主板" if ev.get("main_board_eligible") else "非主板"
                 spread = ev.get("spread_pct")
                 spread_s = f" {spread:+.1f}%" if isinstance(spread, (int, float)) else ""
                 top_parts.append(f"{ev.get('name')}({ev.get('code')}/{board}/{ev.get('keyword')}{spread_s})")
+                if len(top_parts) >= 3:
+                    break
             lines.append(
                 f"卫星 A 硬事件雷达（近14日 {sat_a.get('total_recent', 0)} 条，主板可参与 {sat_a.get('main_board_count', 0)} 条）："
                 + "、".join(top_parts)

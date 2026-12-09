@@ -605,3 +605,43 @@ def test_r1_drift_status_and_tier_risk_monitors():
     })
     assert "R1 固收+ 权重偏离" in txt and "触发再平衡" in txt
     assert "R5-E 激进高息单吊 Top-1" in txt and "成都银行" in txt
+
+
+def test_render_v6_lab_text_omits_zero_shares_and_dedups_satellite_a_events():
+    """合成赛道零份标签不输出 ×0，卫星 A 摘要按 (code, keyword) 去重以展示更多不同标的。"""
+    from src.services.v6_lab_service import render_v6_lab_text
+
+    txt = render_v6_lab_text({
+        "paper_tracking": {
+            "start_date": "2026-12-04",
+            "latest_date": "2026-12-09",
+            "trading_days": 4,
+            "initial_capital": 13000,
+            "sleeves": [
+                {
+                    "name": "D_50_50_双引擎(合成)",
+                    "risk_tier": "R2 稳健",
+                    "nav": 13177.8,
+                    "return_pct": 1.37,
+                    "excess_vs_div_pct": 1.91,
+                    "positions": {"50%B1+50%C": {"shares": 0}},
+                },
+            ],
+        },
+        "satellite_a_events": {
+            "state_available": True,
+            "total_recent": 4,
+            "main_board_count": 4,
+            "seen_count": 10,
+            "events": [
+                {"code": "603213", "name": "镇洋发展", "main_board_eligible": True, "keyword": "吸收合并"},
+                {"code": "603213", "name": "镇洋发展", "main_board_eligible": True, "keyword": "吸收合并"},
+                {"code": "603213", "name": "镇洋发展", "main_board_eligible": True, "keyword": "现金选择权"},
+                {"code": "600001", "name": "样本股", "main_board_eligible": True, "keyword": "要约收购", "spread_pct": 2.4},
+            ],
+        },
+    })
+    assert "50%B1+50%C×0" not in txt
+    assert "｜ 50%B1+50%C" in txt
+    assert txt.count("镇洋发展(603213/主板/吸收合并)") == 1
+    assert "样本股(600001/主板/要约收购 +2.4%)" in txt
