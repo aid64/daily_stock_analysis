@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [改进] 为卫星 A 事件套利监控（`src/services/event_arbitrage_monitor.py`）补齐公告正文要约/行权价提取与腾讯优先现价查询：① 新增 `extract_eastmoney_art_code()`、`extract_offer_price_from_body()` 与可注入 `notice_body_fetcher`（默认按需拉取东财公告第 1 页正文 `np-cnotice-stock.eastmoney.com`，精准提取「要约收购/现金选择权行权价格为 X 元/股」并严格排除收盘价、保证金与转债 `元/张` 面值），解决真实 A 股公告标题不含价格导致 `offer_price`/`spread_pct` 长期全 `None` 的盲区；② `_default_price_fetcher()` 改为优先查询低延迟腾讯行情 `qt.gtimg.cn` 并保留 `ak.stock_bid_ask_em` 回落，新增离线回归单测 `tests/test_event_arbitrage_enrichment.py`。
 - [改进] 优化飞书 `/v6验证` 摘要可读性（`src/services/v6_lab_service.py`）：合成赛道 `D_50_50_双引擎(合成)` 零份数占位持仓不再渲染冗余 `×0` 后缀，卫星 A 硬事件摘要前 3 条改为按 `(code, keyword)` 去重以呈现更多不同标的事件，并补齐离线回归单测。
 - [修复] 修复 `src/services/strategy_intake.py` 推进或降级策略状态时 `yaml.safe_dump` 抹除根 `strategies.yaml` 全部注释的缺陷：新增 `_replace_entry_status_in_text()` 与 `_save_registry_status()`，原子原地替换目标策略块的 `status` 值并通过 `yaml.safe_load` 自校验语义等价后再落盘（兼容保留全部头注释/分组注释/行尾注释，非标准 inline flow YAML 安全回落 `safe_dump`），同步补齐离线回归单测。
 - [修复] 消除笔记本休眠唤醒集中补跑导致的计划任务并发抢跑缺陷：`scripts/morning_check.ps1`、`scripts/backup_close.ps1` 与 `scripts/run_deck_audit.ps1`（均保持纯 ASCII 与带重试 `Write-LogLine`）新增只读 `Wait-UpstreamTasks` 上游礼让等待——常规准点触发零额外等待，唤醒并发时自动礼让上游任务落盘（盘前检查等待 `DSA_Ledger_Backup`、收盘备份等待 `DSA_V6_CrossAsset_1430` 与 `DSA_Deck_Close`、盘后审计等待三者全部完成），根除半写库误检、收盘备份抓到昨日台账与审计抢跑伪 `FAIL`。

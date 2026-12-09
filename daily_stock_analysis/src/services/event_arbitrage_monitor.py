@@ -22,6 +22,8 @@ import json
 import logging
 import math
 import os
+import re
+import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -104,12 +106,11 @@ def extract_offer_price(title: str) -> Optional[float]:
     """
     if not title:
         return None
-    import re
 
     for pattern in (
         r"(\d+(?:\.\d+)?)\s*元/股",
-        r"(?:要约|收购|行权|现金选择权)价格[为约]?\s*(?:人民币)?\s*(\d+(?:\.\d+)?)\s*元",
-        r"价格[为]\s*(?:人民币)?\s*(\d+(?:\.\d+)?)\s*元",
+        r"(?:要约|收购|行权|现金选择权)价格[为约]?\s*(?:人民币)?\s*(\d+(?:\.\d+)?)\s*元(?![\s/]*张|万|亿)",
+        r"价格[为]\s*(?:人民币)?\s*(\d+(?:\.\d+)?)\s*元(?![\s/]*张|万|亿)",
     ):
         match = re.search(pattern, title)
         if match:
@@ -117,8 +118,70 @@ def extract_offer_price(title: str) -> Optional[float]:
                 value = float(match.group(1))
             except ValueError:
                 continue
-            if math.isfinite(value) and value > 0:
+            if math.isfinite(value) and 0 < value < 5000.0:
                 return value
+    return None
+
+
+def extract_eastmoney_art_code(url: str) -> Optional[str]:
+    """从东财公告详情 URL 提取 art_code（如 AN202612081832482962）。"""
+    if not url:
+        return None
+    match = re.search(r"(AN\d{10,})", str(url))
+    return match.group(1) if match else None
+
+
+_BODY_OFFER_PATTERNS: tuple[str, ...] = (
+    r"(?:要约收购|全面要约|部分要约|要约|收购)(?:的)?价格(?:调整)?(?:确定)?[为约]?\s*(?:人民币)?\s*(\d+(?:\.\d+)?)\s*元/股",
+    r"(?:异议股东)?现金选择权(?:的)?(?:行权)?价格(?:调整)?(?:确定)?[为约]?\s*(?:人民币)?\s*(\d+(?:\.\d+)?)\s*元/股",
+    r"(?:要约收购|全面要约|部分要约|现金选择权|收购)价格(?:调整)?(?:确定)?[为约]?\s*(?:人民币)?\s*(\d+(?:\.\d+)?)\s*元(?![\s/]*张|万|亿)",
+)
+
+
+def extract_offer_price_from_body(body: Optional[str]) -> Optional[float]:
+    """从东财公告正文提取每股要约/现金选择权价格（严格排除收盘价、保证金与转债 元/张 面值）。"""
+    if not body:
+        return None
+    # 东财 PDF 转文本常在句中换行，先折叠换行再做精准短语匹配
+    compact = re.sub(r"[\r\n]+", "", str(body))[:8000]
+    for pattern in _BODY_OFFER_PATTERNS:
+        match = re.search(pattern, compact)
+        if match:
+            try:
+                value = float(match.group(1))
+            except ValueError:
+                continue
+            if math.isfinite(value) and 0 < value < 5000.0:
+                return value
+    return None
+
+
+def _to_tencent_stock_code(code: str) -> Optional[str]:
+    base = str(code or "").strip().upper().split(".")[0]
+    if base.startswith(("SH", "SZ")) and len(base) == 8 and base[2:].isdigit():
+        return base[:2].lower() + base[2:]
+    if len(base) != 6 or not base.isdigit():
+        return None
+    if base.startswith(("6", "5")):
+        return f"sh{base}"
+    if base.startswith(("0", "3", "1")):
+        return f"sz{base}"
+    return None
+
+
+def _parse_tencent_stock_price(raw: str) -> Optional[float]:
+    for line in str(raw or "").strip().splitlines():
+        if "~" not in line:
+            continue
+        parts = line.split("~")
+        if len(parts) < 5:
+            continue
+        try:
+            value = float(parts[3])
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value) and value > 0:
+            return value
     return None
 
 
@@ -212,6 +275,7 @@ class EventArbitrageMonitorService:
         now_provider: Optional[Callable[[], date]] = None,
         lookback_days: int = 1,
         price_fetcher: Optional[Callable[[str], Optional[float]]] = None,
+        notice_body_fetcher: Optional[Callable[[str], Optional[str]]] = None,
     ) -> None:
         """初始化。
 
@@ -221,12 +285,15 @@ class EventArbitrageMonitorService:
             now_provider: 当前日期提供器（测试注入用）
             lookback_days: 向前扫描天数（默认 1 = 今天 + 昨天，重启不漏）
             price_fetcher: 现价获取器（P2-1，参数为股票代码，返回最新价或
-                None；缺省用 akshare 单券询价接口，失败降级为 None）
+                None；缺省优先腾讯实时行情、回落 akshare 单券询价，失败降级为 None）
+            notice_body_fetcher: 公告正文获取器（参数为公告详情 URL，返回正文文本或 None；
+                仅在标题未含价格时按需调用，失败 fail-open 返回 None）
         """
         self.notifier = notifier
         self.now_provider = now_provider or date.today
         self.lookback_days = max(0, int(lookback_days))
         self.price_fetcher = price_fetcher or self._default_price_fetcher
+        self.notice_body_fetcher = notice_body_fetcher or self._default_notice_body_fetcher
         project_root = Path(__file__).resolve().parents[2]
         self.state_path = Path(state_path) if state_path else (
             project_root / "data" / "cache" / "event_arbitrage_state.json"
@@ -245,8 +312,42 @@ class EventArbitrageMonitorService:
 
 
     @staticmethod
+    def _default_notice_body_fetcher(url: str) -> Optional[str]:
+        """按东财公告 art_code 拉取第 1 页正文（best-effort，8s 超时，失败返回 None）。"""
+        art_code = extract_eastmoney_art_code(url)
+        if not art_code:
+            return None
+        api_url = (
+            f"https://np-cnotice-stock.eastmoney.com/api/content/ann"
+            f"?art_code={art_code}&client_source=web&page_index=1"
+        )
+        try:
+            req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=8.0) as resp:
+                payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            content = (payload.get("data") or {}).get("notice_content")
+            return str(content)[:8000] if content else None
+        except Exception as exc:  # noqa: BLE001 - 正文拉取失败降级为无价差，不阻断监控
+            logger.debug("[EventArbitrageMonitor] %s 正文获取失败: %s", art_code, exc)
+            return None
+
+    @staticmethod
     def _default_price_fetcher(code: str) -> Optional[float]:
-        """akshare 单券询价（stock_bid_ask_em）；任何失败返回 None（best-effort）。"""
+        """优先腾讯实时行情（qt.gtimg.cn），回落 akshare 单券询价；任何失败返回 None。"""
+        tc_code = _to_tencent_stock_code(code)
+        if tc_code:
+            try:
+                req = urllib.request.Request(
+                    f"https://qt.gtimg.cn/q={tc_code}",
+                    headers={"User-Agent": "Mozilla/5.0"},
+                )
+                with urllib.request.urlopen(req, timeout=6.0) as resp:
+                    raw = resp.read().decode("gbk", errors="ignore")
+                px = _parse_tencent_stock_price(raw)
+                if px is not None:
+                    return px
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("[EventArbitrageMonitor] %s 腾讯现价获取失败，回落 akshare: %s", code, exc)
         try:
             import akshare as ak
 
@@ -538,10 +639,17 @@ class EventArbitrageMonitorService:
         if not fresh:
             return stats
 
-        # P2-1 富化：提取要约价 + 获取现价 → 价差分类（假套利排除）。
+        # P2-1 富化：标题提取不到要约价时按需拉取公告正文补提，再取现价 → 价差分类（假套利排除）。
         # 价格获取失败仅降级为 unknown，不影响推送。
+        body_fetcher = getattr(self, "notice_body_fetcher", None)
         for item in fresh:
             item.offer_price = extract_offer_price(item.title)
+            if item.offer_price is None and callable(body_fetcher) and item.url:
+                try:
+                    body = body_fetcher(item.url)
+                    item.offer_price = extract_offer_price_from_body(body)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("[EventArbitrageMonitor] %s 正文解析异常: %s", item.code, exc)
             if item.offer_price is not None:
                 try:
                     item.current_price = self.price_fetcher(item.code)
