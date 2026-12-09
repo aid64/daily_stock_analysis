@@ -290,3 +290,49 @@ def test_build_v6_intake_verdicts_emits_valid_schema_and_shadow_cap():
     assert "high_dividend_momentum_9m_top1" in rs_ids
     assert rs_ids["conservative_all_weather_r1"]["promotion_cap"] == "shadow"
     assert rs_ids["high_dividend_momentum_9m_top1"]["promotion_cap"] == "shadow"
+
+
+def test_export_satellite_b_signal_preserves_selected_beyond_top10_under_industry_cap():
+    import importlib.util
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "export_satellite_b_signal.py"
+    spec = importlib.util.spec_from_file_location("export_satellite_b_signal_test", script)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 构造 12 只股票：前 10 名全部为银行，第 11 名为电力、第 12 名为交运
+    codes = [f"6000{i:02d}.SH" for i in range(1, 13)]
+    industries = ["银行"] * 10 + ["电力", "交运"]
+    dvs = [9.0 - 0.1 * i for i in range(12)]
+    db = pd.DataFrame({
+        "ts_code": codes,
+        "close": [10.0] * 12,
+        "dv_ttm": dvs,
+        "pe_ttm": [6.0] * 12,
+        "total_mv": [1_000_000.0] * 12,
+    })
+    dl = pd.DataFrame({"ts_code": codes, "open": [10.0] * 12, "close": [10.0] * 12, "amount": [100000.0] * 12})
+    af = pd.DataFrame({"ts_code": codes, "adj_factor": [1.0] * 12})
+    snap = {
+        "month_pairs": [{"ym": "202701", "signal_date": "20261231", "exec_date": "20270104"}],
+        "stock_basic": pd.DataFrame({"ts_code": codes, "name": [f"股{i}" for i in range(1, 13)], "industry": industries}),
+        "namechange": pd.DataFrame(columns=["ts_code", "name", "start_date", "end_date"]),
+        "daily_basic": {"20261231": db},
+        "daily": {"20261231": dl},
+        "adj_factor": {"20261231": af},
+        "income_annual": pd.DataFrame({
+            "ts_code": codes, "ann_date": ["20260401"] * 12, "f_ann_date": ["20260401"] * 12,
+            "end_date": ["20251231"] * 12, "n_income_attr_p": [10e8] * 12,
+        }),
+        "cashflow_annual": pd.DataFrame({
+            "ts_code": codes, "ann_date": ["20260401"] * 12, "f_ann_date": ["20260401"] * 12,
+            "end_date": ["20251231"] * 12, "n_cashflow_act": [12e8] * 12,
+        }),
+    }
+    cfg = HighDivConfig(top_k=2, momentum_months=0, max_per_industry=1)
+    sig = mod.generate_satellite_b_signal(snap, cfg)
+    assert sig["selected"] == ["600001.SH", "600011.SH"]
+    assert [r["symbol"] for r in sig["selected_details"]] == ["600001.SH", "600011.SH"]
+    assert len(sig["top_candidates"]) == 12

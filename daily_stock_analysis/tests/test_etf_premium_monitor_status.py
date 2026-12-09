@@ -125,7 +125,48 @@ def test_below_threshold_does_not_notify(tmp_path) -> None:
 def test_env_example_documents_the_missing_iopv() -> None:
     text = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
     assert "ETF_PREMIUM_MONITOR_ENABLED" in text
-    assert "IOPV" in text, (
-        "the sample must say that no IOPV source is available, otherwise someone"
-        " will enable this and assume it works"
+    assert "IOPV" in text
+
+
+def test_tencent_etf_code_and_iopv_premium_parser() -> None:
+    from src.services.etf_premium_monitor import (
+        _to_tencent_etf_code,
+        parse_tencent_etf_premium,
     )
+
+    assert _to_tencent_etf_code("511380") == "sh511380"
+    assert _to_tencent_etf_code("511380.SH") == "sh511380"
+    assert _to_tencent_etf_code("SH511380") == "sh511380"
+    assert _to_tencent_etf_code("159915.SZ") == "sz159915"
+    assert _to_tencent_etf_code("bad") is None
+
+    parts = [""] * 85
+    parts[1] = "可转债ETF博时"
+    parts[2] = "511380"
+    parts[3] = "12.112"
+    parts[77] = "-0.19"
+    parts[78] = "12.1347"
+    prem = parse_tencent_etf_premium('v_sh511380="' + "~".join(parts) + '";')
+    assert prem is not None
+    assert abs(prem - ((12.112 / 12.1347 - 1.0) * 100.0)) < 1e-6
+
+    # Missing IOPV falls back to parts[77] reported premium if finite
+    parts[78] = ""
+    parts[77] = "1.85"
+    assert parse_tencent_etf_premium('v_sh511380="' + "~".join(parts) + '";') == 1.85
+
+    # Non-finite or empty payload fails open to None
+    parts[77] = "nan"
+    assert parse_tencent_etf_premium('v_sh511380="' + "~".join(parts) + '";') is None
+    assert parse_tencent_etf_premium("") is None
+
+
+def test_default_fetcher_fails_open_on_network_error(monkeypatch) -> None:
+    import urllib.request
+
+    def _boom(*args, **kwargs):
+        raise OSError("network down")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _boom)
+    svc = EtfPremiumMonitorService(symbol="511380")
+    assert svc._default_premium_fetcher() is None

@@ -7,12 +7,12 @@
 （2026-08 实测：近一年仅 +1.15%，市价相对净值溢价偏高）。本服务在溢价
 率超过阈值时提醒暂缓买入，帮助执行"低溢价分批买入"纪律。
 
-数据源（2026-11-27 修正）：原用 ak.fund_etf_spot_em()，但该表不含 511380——
-实测 1691 行里 511 开头有 24 只，独缺 511380（转债 ETF 不在东财现货快照内），
-于是溢价恒为 None，监控从部署起就没生效，却每小时付约 100 秒全量拉取成本。
-改用 ak.fund_etf_hist_em() 按代码取日线（能查到 511380），并加「代码不存在」
-短路缓存，避免每轮重复拉网。
-溢价率 = (最新价 / IOPV - 1) × 100；IOPV 缺失/非正/列缺失返回 None（不推送、
+数据源（2026-12-08 升级）：原 ak.fund_etf_spot_em() 不含 511380，后续改用的
+ak.fund_etf_hist_em() 又不含 IOPV 导致监控长期空转且频繁触发东财断连告警。现改用
+腾讯实时行情接口（qt.gtimg.cn，与 v6.0 14:30 溢价拦闸同源），一次请求同时拿到
+511380 等场内 ETF 的现价（parts[3]）与实时 IOPV（parts[78]，缺失时回退官方溢价字段
+parts[77]）。
+溢价率 = (最新价 / IOPV - 1) × 100；IOPV 与溢价均缺失/非正/非有限时返回 None（不推送、
 不报错）。注意盘中 IOPV 与收盘净值存在口径差异，阈值判断为近似护栏。
 
 使用方式：作为 schedule 模式后台任务周期调用 run_once()（见 main.py 注册）。
@@ -20,9 +20,11 @@
 
 from __future__ import annotations
 
-import math
 import json
 import logging
+import math
+import os
+import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
@@ -53,6 +55,54 @@ def compute_premium_pct(price: Optional[float], iopv: Optional[float]) -> Option
     if price <= 0 or iopv <= 0:
         return None
     return (price / iopv - 1.0) * 100.0
+
+
+def _to_tencent_etf_code(symbol: str) -> Optional[str]:
+    """将 511380 / 511380.SH / SH511380 / 159915.SZ 归一化为腾讯行情代码（sh511380 / sz159915）。"""
+    raw = str(symbol or "").strip().upper()
+    if not raw:
+        return None
+    if raw.startswith(("SH", "SZ")) and len(raw) == 8 and raw[2:].isdigit():
+        return raw[:2].lower() + raw[2:]
+    code, _, exch = raw.partition(".")
+    if len(code) != 6 or not code.isdigit():
+        return None
+    if exch == "SH" or (not exch and code.startswith(("5", "6"))):
+        return f"sh{code}"
+    if exch == "SZ" or (not exch and code.startswith(("1", "0", "3"))):
+        return f"sz{code}"
+    return None
+
+
+def parse_tencent_etf_premium(raw: str) -> Optional[float]:
+    """解析腾讯实时行情响应，优先用 (price / iopv - 1) * 100 计算溢价率，缺失 IOPV 时回退 parts[77]。"""
+    for line in str(raw or "").strip().splitlines():
+        if "~" not in line:
+            continue
+        parts = line.split("~")
+        if len(parts) < 40:
+            continue
+        try:
+            price = float(parts[3])
+        except (TypeError, ValueError):
+            price = None
+        iopv = None
+        if len(parts) > 78 and parts[78].strip():
+            try:
+                iopv = float(parts[78])
+            except (TypeError, ValueError):
+                iopv = None
+        prem = compute_premium_pct(price, iopv)
+        if prem is not None:
+            return prem
+        if len(parts) > 77 and parts[77].strip():
+            try:
+                cand = float(parts[77])
+                if math.isfinite(cand):
+                    return cand
+            except (TypeError, ValueError):
+                pass
+    return None
 
 
 class EtfPremiumMonitorService:
@@ -124,9 +174,11 @@ class EtfPremiumMonitorService:
         self._notified = pruned
         try:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
-            self.state_path.write_text(
+            tmp_path = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
+            tmp_path.write_text(
                 json.dumps({"notified": pruned}, ensure_ascii=False), encoding="utf-8"
             )
+            os.replace(tmp_path, self.state_path)
         except OSError as exc:
             logger.warning("[EtfPremiumMonitor] 状态文件写入失败（不影响本轮推送）: %s", exc)
 
@@ -135,45 +187,26 @@ class EtfPremiumMonitorService:
     # ------------------------------------------------------------------
 
     def _default_premium_fetcher(self) -> Optional[float]:
-        """按代码取 ETF 日线 → 溢价率（%）；任何失败返回 None。
-
-        用 fund_etf_hist_em 而不是 fund_etf_spot_em：后者是东财现货快照表，
-        实测 1691 行不含 511380（转债 ETF 不在其中），溢价恒为 None。
-        历史接口按代码查，能拿到 511380 的收盘价。
-
-        IOPV 仍然拿不到——历史接口只给价格。没有 IOPV 就无法算真实溢价，
-        所以这里返回 None 并记一条 WARNING，而不是拿价格假装是溢价。
-        要真正启用本监控，需要接入集思录等含 IOPV 的数据源（见 premium_fetcher
-        注入参数）。
-        """
-        try:
-            import akshare as ak
-
-            today = self.now_provider()
-            start = (today - timedelta(days=7)).strftime("%Y%m%d")
-            end = today.strftime("%Y%m%d")
-            df = ak.fund_etf_hist_em(
-                symbol=self.symbol, period="daily",
-                start_date=start, end_date=end, adjust="",
-            )
-        except Exception as exc:  # noqa: BLE001 - 网络失败不应拖垮后台任务
-            logger.warning("[EtfPremiumMonitor] ETF 日线拉取失败: %s", exc)
+        """通过腾讯实时行情（qt.gtimg.cn）拉取 ETF 现价与实时 IOPV 计算溢价率（%）；失败返回 None。"""
+        tc_code = _to_tencent_etf_code(self.symbol)
+        if not tc_code:
+            logger.warning("[EtfPremiumMonitor] 无法识别的 ETF 代码: %s", self.symbol)
             return None
-        if df is None or len(df) == 0:
+        url = f"https://qt.gtimg.cn/q={tc_code}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=8.0) as resp:
+                raw = resp.read().decode("gbk", errors="ignore")
+        except Exception as exc:  # noqa: BLE001 - 网络失败不应拖垮后台任务
+            logger.warning("[EtfPremiumMonitor] %s 腾讯实时 IOPV 拉取失败: %s", self.symbol, exc)
+            return None
+        prem = parse_tencent_etf_premium(raw)
+        if prem is None:
             logger.warning(
-                "[EtfPremiumMonitor] %s 无日线数据（代码可能不存在或已退市）",
+                "[EtfPremiumMonitor] %s 腾讯行情缺少有效 IOPV/溢价字段，本次跳过",
                 self.symbol,
             )
-            return None
-        # 历史接口没有 IOPV，无法计算溢价。明确说明而不是静默返回一个假值。
-        logger.warning(
-            "[EtfPremiumMonitor] %s 日线可取（%d 行），但 fund_etf_hist_em 不含",
-            self.symbol, len(df),
-        )
-        logger.warning(
-            "IOPV，无法计算溢价率。需接入含 IOPV 的数据源后本监控才会生效。",
-        )
-        return None
+        return prem
 
     # ------------------------------------------------------------------
     # 消息构建

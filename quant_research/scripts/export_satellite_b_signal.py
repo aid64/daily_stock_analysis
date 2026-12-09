@@ -12,9 +12,10 @@ import json
 import os
 import pickle
 import sys
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 import pandas as pd
 
@@ -48,6 +49,20 @@ def _load_tushare_token() -> str:
     raise RuntimeError("未找到 TUSHARE_TOKEN，无法使用 --live 实时月度增量模式")
 
 
+def _ts_call(fn: Callable[..., Any], *args: Any, attempts: int = 3, delay_s: float = 1.0, **kwargs: Any) -> Any:
+    """对 Tushare 接口做有限次退避重试，避免月初调仓瞬时限流导致整月信号中断。"""
+    last_exc: Exception | None = None
+    for i in range(max(1, attempts)):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            if i + 1 < attempts:
+                time.sleep(delay_s * (i + 1))
+    assert last_exc is not None
+    raise last_exc
+
+
 def generate_satellite_b_signal_live(
     cfg: HighDivConfig,
     current_holds: List[str] | None = None,
@@ -60,7 +75,7 @@ def generate_satellite_b_signal_live(
     ref_day = as_of or date.today()
     start_cal = (ref_day - timedelta(days=400)).strftime("%Y%m%d")
     end_cal = ref_day.strftime("%Y%m%d")
-    cal = pro.trade_cal(exchange="SSE", start_date=start_cal, end_date=end_cal, is_open="1")
+    cal = _ts_call(pro.trade_cal, exchange="SSE", start_date=start_cal, end_date=end_cal, is_open="1")
     tds = sorted(cal["cal_date"].astype(str).tolist())
     if len(tds) < 20:
         raise RuntimeError(f"交易日历不足: {len(tds)}")
@@ -80,24 +95,27 @@ def generate_satellite_b_signal_live(
     prev_ym_idx = max(0, len(yms) - 1 - cfg.momentum_months)
     prev_sig_d = by_ym[yms[prev_ym_idx]][-1]
 
-    db_sig = pro.daily_basic(
+    db_sig = _ts_call(
+        pro.daily_basic,
         trade_date=sig_d, fields="ts_code,close,dv_ttm,pe_ttm,pb,total_mv,turnover_rate"
     )
-    dl_sig = pro.daily(trade_date=sig_d, fields="ts_code,open,close,amount")
-    af_sig = pro.adj_factor(trade_date=sig_d, fields="ts_code,adj_factor")
-    dl_prev = pro.daily(trade_date=prev_sig_d, fields="ts_code,close")
-    af_prev = pro.adj_factor(trade_date=prev_sig_d, fields="ts_code,adj_factor")
-    sb = pro.stock_basic(list_status="L", fields="ts_code,name,industry,list_date")
-    nc = pro.namechange(fields="ts_code,name,start_date,end_date")
+    dl_sig = _ts_call(pro.daily, trade_date=sig_d, fields="ts_code,open,close,amount")
+    af_sig = _ts_call(pro.adj_factor, trade_date=sig_d, fields="ts_code,adj_factor")
+    dl_prev = _ts_call(pro.daily, trade_date=prev_sig_d, fields="ts_code,close")
+    af_prev = _ts_call(pro.adj_factor, trade_date=prev_sig_d, fields="ts_code,adj_factor")
+    sb = _ts_call(pro.stock_basic, list_status="L", fields="ts_code,name,industry,list_date")
+    nc = _ts_call(pro.namechange, fields="ts_code,name,start_date,end_date")
 
     yr = int(sig_d[:4])
     inc_parts, cf_parts = [], []
     for y in (yr - 2, yr - 1):
-        inc = pro.income_vip(
+        inc = _ts_call(
+            pro.income_vip,
             period=f"{y}1231", report_type="1",
             fields="ts_code,ann_date,f_ann_date,end_date,n_income_attr_p",
         )
-        cf = pro.cashflow_vip(
+        cf = _ts_call(
+            pro.cashflow_vip,
             period=f"{y}1231", report_type="1",
             fields="ts_code,ann_date,f_ann_date,end_date,n_cashflow_act",
         )
@@ -130,9 +148,13 @@ def generate_satellite_b_signal_live(
         min_daily_amount_wan=cfg.min_daily_amount_wan,
         max_stock_price=cfg.max_stock_price,
         require_true_cash_div=cfg.require_true_cash_div,
+        min_ocf_to_ni=cfg.min_ocf_to_ni,
+        max_payout_ratio=cfg.max_payout_ratio,
         require_pos_momentum=cfg.require_pos_momentum,
         rank_mode=cfg.rank_mode,
         rebalance_buffer_rank=cfg.rebalance_buffer_rank,
+        max_per_industry=cfg.max_per_industry,
+        exclude_symbols=cfg.exclude_symbols,
         dividend_tax_enabled=cfg.dividend_tax_enabled,
     )
     out = generate_satellite_b_signal(mini_snap, live_cfg, current_holds=current_holds)
@@ -220,10 +242,9 @@ def generate_satellite_b_signal(
         if ind:
             ind_cnt[ind] = ind_cnt.get(ind, 0) + 1
 
-    top_rows = []
-    for c in cands[:10]:
+    def _format_row(c: Dict[str, Any]) -> Dict[str, Any]:
         sym = c["ts_code"]
-        top_rows.append({
+        return {
             "symbol": sym,
             "name": name_map.get(sym, sym),
             "industry": ind_map.get(sym, "未知"),
@@ -232,7 +253,11 @@ def generate_satellite_b_signal(
             "close": round(float(c["close"]), 2),
             "total_mv_yi": round(float(c["total_mv_yi"]), 1),
             "mom_pct": round(float(c["mom"]) * 100.0, 2),
-        })
+        }
+
+    row_by_sym = {c["ts_code"]: _format_row(c) for c in cands}
+    top_rows = [row_by_sym[c["ts_code"]] for c in cands[:20]]
+    selected_details = [row_by_sym[s] for s in targets if s in row_by_sym]
 
     return {
         "schema_version": "satellite_b_v6_signal_v1",
@@ -249,9 +274,10 @@ def generate_satellite_b_signal(
             "min_daily_amount_wan": cfg.min_daily_amount_wan,
             "max_stock_price": cfg.max_stock_price,
             "rebalance_buffer_rank": cfg.rebalance_buffer_rank,
+            "max_per_industry": cfg.max_per_industry,
         },
         "selected": targets,
-        "selected_details": [r for r in top_rows if r["symbol"] in set(targets)],
+        "selected_details": selected_details,
         "top_candidates": top_rows,
     }
 
@@ -287,8 +313,11 @@ def main(argv: list[str] | None = None) -> int:
         sig["source"] = "snapshot_offline"
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
-    out_p.write_text(json.dumps(sig, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps(sig, ensure_ascii=False, indent=2))
+    text = json.dumps(sig, ensure_ascii=False, indent=2)
+    tmp_p = out_p.with_name(out_p.name + ".tmp")
+    tmp_p.write_text(text, encoding="utf-8")
+    os.replace(tmp_p, out_p)
+    print(text)
     return 0
 
 
