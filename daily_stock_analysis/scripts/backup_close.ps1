@@ -25,6 +25,34 @@ function Write-LogLine([string]$Line) {
     }
 }
 
+function Wait-UpstreamTasks([string[]]$TaskNames, [int]$MaxWaitSec = 240, [int]$PollSec = 5) {
+    $waited = 0
+    while ($waited -lt $MaxWaitSec) {
+        $running = @()
+        foreach ($name in $TaskNames) {
+            try {
+                $t = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+                if ($t -and $t.State -eq "Running") {
+                    $running += $name
+                }
+            } catch {}
+        }
+        if ($running.Count -eq 0) {
+            break
+        }
+        if ($waited -eq 0) {
+            $ts = Get-Date -Format "yyyy-MM-ddTHH:mm:ss"
+            Write-LogLine "$ts close-backup waiting for upstream: $($running -join ',')"
+        }
+        Start-Sleep -Seconds $PollSec
+        $waited += $PollSec
+    }
+    if ($waited -gt 0) {
+        $ts = Get-Date -Format "yyyy-MM-ddTHH:mm:ss"
+        Write-LogLine "$ts close-backup resumed after ${waited}s"
+    }
+}
+
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $env:PYTHONIOENCODING = "utf-8"
 $py = "C:\WINDOWS\py.exe"
@@ -33,6 +61,10 @@ if (-not (Test-Path $py)) { $py = "py" }
 New-Item -ItemType Directory -Force -Path (Split-Path $LogFile) | Out-Null
 $stamp = Get-Date -Format "yyyy-MM-ddTHH:mm:ss"
 Write-LogLine "$stamp close-backup start"
+
+# On wake-from-sleep bursts, wait for v6 14:25 and Deck Close to finish writing
+# today's final ledgers before capturing the post-close backup.
+Wait-UpstreamTasks -TaskNames @("DSA_V6_CrossAsset_1430", "DSA_Deck_Close") -MaxWaitSec 240 -PollSec 5
 
 $ErrorActionPreference = "Continue"
 & $py $BackupPy --retention 3 2>&1 |

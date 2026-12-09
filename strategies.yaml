@@ -130,7 +130,7 @@ strategies:
     name: R1 保守防御：固收+迷你全天候（50%城投债 + 25%红利低波 + 25%黄金）
     tier: low_risk
     risk: low
-    status: registered
+    status: shadow
     source: 本项目 quant 管线（feeds_snapshot_v6.pkl 官复权 + risk_spectrum_audit_2019_2026.json）
     evidence: |
       2019–2026 同口径（¥13k + 华泰最低 ¥5 + 0.2% 滑点）：CAGR +8.56% / MDD -8.63% /
@@ -145,7 +145,7 @@ strategies:
     name: R5 激进个股对照：主板真高股息 + 9M 动量单票全仓 Top-1
     tier: satellite
     risk: high
-    status: registered
+    status: shadow
     source: 本项目 quant 管线（dividend_pit_snapshot.pkl PIT + risk_spectrum_audit_2019_2026.json）
     evidence: |
       2019–2026 同口径（¥13k + 华泰最低 ¥5 + 印花税 + 差别化红利税 + 0.2% 滑点）：
