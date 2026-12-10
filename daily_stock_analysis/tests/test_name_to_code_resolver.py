@@ -894,3 +894,20 @@ class TestFetchAkshareDfWiring:
         assert captured["call_name"] == "stock_info_a_code_name"
         assert list(df["name"]) == ["浦发银行"]
 
+    def test_worker_prefers_tushare_and_falls_back_to_akshare(self, monkeypatch):
+        """子进程 worker 优先用 Tushare 快速代码表并剥离 .BJ 后缀；Tushare 缺失/失败时回落 AkShare。"""
+        ts_df = pd.DataFrame({"code": ["600000.SH", "920748.BJ"], "name": ["浦发银行", "北交样本"]})
+        monkeypatch.setattr(ntc, "_fetch_tushare_stock_info_df", lambda: ts_df)
+        out = ntc._akshare_stock_info_worker()
+        name_map = ntc._build_name_map_from_df(out)
+        assert name_map["浦发银行"] == "600000"
+        assert name_map["北交样本"] == "920748"
+
+        # Tushare 失败时回落 ak.stock_info_a_code_name
+        monkeypatch.setattr(ntc, "_fetch_tushare_stock_info_df", lambda: (_ for _ in ()).throw(RuntimeError("ts down")))
+        fake_ak = type("Ak", (), {"stock_info_a_code_name": staticmethod(lambda: pd.DataFrame({"code": ["000001"], "name": ["平安银行"]}))})()
+        import sys
+        monkeypatch.setitem(sys.modules, "akshare", fake_ak)
+        out_fb = ntc._akshare_stock_info_worker()
+        assert list(out_fb["name"]) == ["平安银行"]
+

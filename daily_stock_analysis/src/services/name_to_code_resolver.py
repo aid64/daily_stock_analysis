@@ -159,12 +159,39 @@ def _build_local_name_indexes(code_to_name: Dict[str, str]) -> Tuple[Dict[str, s
 _LOCAL_REVERSE_MAP, _LOCAL_AMBIGUOUS_NAMES = _build_local_name_indexes(STOCK_NAME_MAP)
 
 
-def _akshare_stock_info_worker():
-    """子进程内执行：导入 akshare 并拉取全量 A 股代码表。
+def _fetch_tushare_stock_info_df():
+    """有 TUSHARE_TOKEN 时优先拉取全量 A 股上市代码表（~1s），免受 AkShare 25s 挂起超时影响。"""
+    token = os.getenv("TUSHARE_TOKEN", "").strip()
+    if not token:
+        env_p = Path(__file__).resolve().parents[2] / ".env"
+        if env_p.exists():
+            for line in env_p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("TUSHARE_TOKEN="):
+                    token = line.split("=", 1)[1].strip().strip('"').strip("'")
+                    break
+    if not token:
+        return None
+    import tushare as ts
 
-    必须保持模块级函数（spawn 经 pickle 按限定名传递）；akshare 及其
+    pro = ts.pro_api(token)
+    df = pro.stock_basic(list_status="L", fields="ts_code,name")
+    if df is None or df.empty:
+        return None
+    return df.rename(columns={"ts_code": "code"})[["code", "name"]]
+
+
+def _akshare_stock_info_worker():
+    """子进程内执行：有 TUSHARE_TOKEN 时优先 Tushare stock_basic，失败或无 token 时回落 akshare。
+
+    必须保持模块级函数（spawn 经 pickle 按限定名传递）；tushare/akshare 及其
     pandas 等重依赖只进子进程，父进程不加载。
     """
+    try:
+        ts_df = _fetch_tushare_stock_info_df()
+        if ts_df is not None and not ts_df.empty:
+            return ts_df
+    except Exception:  # noqa: BLE001 - Tushare 不可用时静默回落 akshare
+        pass
     import akshare as ak
 
     return ak.stock_info_a_code_name()
@@ -196,10 +223,10 @@ def _build_name_map_from_df(df) -> Dict[str, str]:
         if code is None or name is None:
             continue
         code_str = str(code).strip()
-        # Strip .SH/.SZ suffix
+        # Strip .SH/.SZ/.BJ suffix
         if "." in code_str:
             base, suffix = code_str.rsplit(".", 1)
-            if suffix.upper() in ("SH", "SZ", "SS") and base.isdigit():
+            if suffix.upper() in ("SH", "SZ", "SS", "BJ") and base.isdigit():
                 code_str = base
         code_to_name[code_str] = _normalize_stock_name(str(name))
     return _build_reverse_map_no_duplicates(code_to_name)
