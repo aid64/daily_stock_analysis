@@ -35,6 +35,25 @@ SNAPSHOT_PATH = _QUANT_ROOT / "output" / "dividend_pit_snapshot.pkl"
 SIGNAL_OUT = _QUANT_ROOT / "output" / "satellite_b_v6_latest_signal.json"
 
 
+_CN_NO_PROXY_HOSTS = ("api.waditu.com", ".waditu.com", "qt.gtimg.cn")
+
+
+def _ensure_cn_api_no_proxy() -> None:
+    """为 Tushare 直连域名补充 NO_PROXY，防止本地系统代理停服（WinError 10061）阻断国内接口。"""
+    raw = ",".join(filter(None, (os.environ.get("NO_PROXY", ""), os.environ.get("no_proxy", ""))))
+    cur: List[str] = []
+    seen: set[str] = set()
+    for part in [*raw.split(","), *_CN_NO_PROXY_HOSTS]:
+        p = part.strip()
+        if p and p.lower() not in seen:
+            cur.append(p)
+            seen.add(p.lower())
+    merged = ",".join(cur)
+    os.environ["NO_PROXY"] = merged
+    if os.name != "nt":
+        os.environ["no_proxy"] = merged
+
+
 def _load_tushare_token() -> str:
     tok = os.environ.get("TUSHARE_TOKEN", "").strip()
     if tok:
@@ -69,6 +88,7 @@ def generate_satellite_b_signal_live(
     as_of: date | None = None,
 ) -> Dict[str, Any]:
     """轻量实时增量模式（~3 秒）：仅向 Tushare 拉取当期与 N 月前两个截面 + 近两年年报，无需重跑 8 年全量快照。"""
+    _ensure_cn_api_no_proxy()
     import tushare as ts
 
     pro = ts.pro_api(_load_tushare_token())

@@ -250,3 +250,34 @@ def test_postclose_catchup_boundary_and_missing_premium_card_rendering():
     })
     assert "缺实时 IOPV 跨境标的（fail-closed）" in md
     assert "513100.SH" in md
+
+
+def test_run_v6_daily_1430_no_proxy_and_direct_fallback(monkeypatch):
+    import os
+
+    run_mod = _load_mod("run_v6_daily_1430")
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1")
+    run_mod._ensure_cn_api_no_proxy()
+    np_val = os.environ["NO_PROXY"]
+    assert "localhost" in np_val
+    assert "api.waditu.com" in np_val
+    assert "qt.gtimg.cn" in np_val
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b"direct-ok"
+
+    class _FakeOpener:
+        def open(self, req, timeout=8.0):
+            return _FakeResp()
+
+    monkeypatch.setattr(run_mod.urllib.request, "urlopen", lambda *a, **kw: (_ for _ in ()).throw(OSError("proxy down")))
+    monkeypatch.setattr(run_mod.urllib.request, "getproxies", lambda: {"https": "http://127.0.0.1:7897"})
+    monkeypatch.setattr(run_mod.urllib.request, "build_opener", lambda *a, **kw: _FakeOpener())
+    assert run_mod._urlopen_with_direct_fallback(run_mod.urllib.request.Request("https://qt.gtimg.cn/q=sh510300")) == b"direct-ok"

@@ -663,12 +663,25 @@ def _session_fills_ok() -> bool:
     return _fills_open(session_now)
 
 
+def _urlopen_cn_direct_fallback(req: urlrequest.Request, timeout: float = 8.0) -> bytes:
+    """国内直连行情兜底：默认 urlopen 失败且本机配置了代理（如本地代理停服）时直连重试一次。"""
+    try:
+        with urlrequest.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except Exception:  # noqa: BLE001
+        if not urlrequest.getproxies():
+            raise
+        opener = urlrequest.build_opener(urlrequest.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as resp:
+            return resp.read()
+
+
 def exchange_now() -> datetime | None:
     """用交易所行情时间戳作为真实时间基准（本机时钟不可信时唯一可靠来源）。"""
     try:
-        raw = urlrequest.urlopen(urlrequest.Request(
+        raw = _urlopen_cn_direct_fallback(urlrequest.Request(
             "http://qt.gtimg.cn/q=sh512890", headers={"User-Agent": "Mozilla/5.0"}),
-            timeout=8).read().decode("gbk")
+            timeout=8).decode("gbk")
         ts = raw.split('="')[1].rstrip('";').split("~")[30]
         return datetime.strptime(ts[:14], "%Y%m%d%H%M%S")
     except Exception as exc:
@@ -2083,9 +2096,9 @@ def tencent_quotes(codes6: list[str]) -> dict[str, dict]:
     """转债/指数等六源链覆盖不到的品种：腾讯直连（6位裸码）。返回 price/pct/name/昨收/涨跌停。"""
     out: dict[str, dict] = {}
     try:
-        raw = urlrequest.urlopen(urlrequest.Request(
+        raw = _urlopen_cn_direct_fallback(urlrequest.Request(
             "http://qt.gtimg.cn/q=" + ",".join(codes6), headers={"User-Agent": "Mozilla/5.0"}),
-            timeout=10).read().decode("gbk")
+            timeout=10).decode("gbk")
         for line in raw.strip().split("\n"):
             if "=" not in line:
                 continue

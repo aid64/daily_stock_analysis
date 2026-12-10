@@ -49,6 +49,38 @@ def _to_tencent_code(sym: str) -> str:
     return f"{prefix}{code}"
 
 
+_CN_NO_PROXY_HOSTS = ("api.waditu.com", ".waditu.com", "qt.gtimg.cn")
+
+
+def _ensure_cn_api_no_proxy() -> None:
+    """为国内直连行情/Tushare 域名补充 NO_PROXY，防止本地代理停服阻断自身及子进程。"""
+    raw = ",".join(filter(None, (os.environ.get("NO_PROXY", ""), os.environ.get("no_proxy", ""))))
+    cur: list[str] = []
+    seen: set[str] = set()
+    for part in [*raw.split(","), *_CN_NO_PROXY_HOSTS]:
+        p = part.strip()
+        if p and p.lower() not in seen:
+            cur.append(p)
+            seen.add(p.lower())
+    merged = ",".join(cur)
+    os.environ["NO_PROXY"] = merged
+    if os.name != "nt":
+        os.environ["no_proxy"] = merged
+
+
+def _urlopen_with_direct_fallback(req: urllib.request.Request, timeout: float = 8.0) -> bytes:
+    """优先走默认 urlopen；若系统配置了代理且连接失败，自动直连重试一次。"""
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except Exception:  # noqa: BLE001
+        if not urllib.request.getproxies():
+            raise
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as resp:
+            return resp.read()
+
+
 def fetch_live_etf_quotes_tencent(
     symbols: Sequence[str] = V6_CORE_ETF_SYMBOLS,
     timeout: float = 8.0,
@@ -60,8 +92,7 @@ def fetch_live_etf_quotes_tencent(
     url = "https://qt.gtimg.cn/q=" + ",".join(code_to_sym.keys())
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("gbk", errors="ignore")
+        raw = _urlopen_with_direct_fallback(req, timeout=timeout).decode("gbk", errors="ignore")
     except Exception as exc:  # noqa: BLE001
         logger.warning("腾讯实时行情抓取失败（降级使用日线收盘价）: %r", exc)
         return {}
@@ -151,6 +182,7 @@ def _is_sse_trading_day_tushare(today: date, cache_path: Path | None = None) -> 
         tok = _load_tushare_token_from_env()
         if not tok:
             return None
+        _ensure_cn_api_no_proxy()
         try:
             import tushare as ts
 
@@ -303,6 +335,7 @@ def _run_step(cmd: list[str], label: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _ensure_cn_api_no_proxy()
     for _stream in (sys.stdout, sys.stderr):
         _reconf = getattr(_stream, "reconfigure", None)
         if callable(_reconf):

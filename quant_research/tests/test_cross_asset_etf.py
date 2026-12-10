@@ -383,3 +383,13 @@ class TestQuantBugFixRegressions:
         assert sig_sub["qdii_substitutions"][0]["blocked_reason"] == "missing_live_iopv"
         assert sig_sub["qdii_substitutions"][0]["substitute_symbol"] == "513520.SH"
         assert [b["symbol"] for b in sig_sub["blocked_missing_premium"]] == ["513100.SH"]
+
+    def test_build_snapshot_appends_cn_hosts_to_no_proxy(self, monkeypatch):
+        import os
+
+        mod = _load_script("build_cross_asset_snapshot")
+        monkeypatch.setenv("NO_PROXY", "localhost")
+        mod._ensure_cn_api_no_proxy()
+        assert "localhost" in os.environ["NO_PROXY"]
+        assert "api.waditu.com" in os.environ["NO_PROXY"]
+        assert "qt.gtimg.cn" in os.environ["NO_PROXY"]

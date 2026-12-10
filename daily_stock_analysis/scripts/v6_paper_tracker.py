@@ -23,6 +23,7 @@ import argparse
 import json
 import logging
 import math
+import os
 import shutil
 import sys
 import urllib.request
@@ -85,6 +86,38 @@ def _limit_threshold_pct(symbol: str, name: str = "") -> float:
     return 9.8
 
 
+_CN_NO_PROXY_HOSTS = ("api.waditu.com", ".waditu.com", "qt.gtimg.cn")
+
+
+def _ensure_cn_api_no_proxy() -> None:
+    """为国内直连行情/Tushare 域名补充 NO_PROXY，防止本地系统代理停服（WinError 10061）阻断国内接口。"""
+    raw = ",".join(filter(None, (os.environ.get("NO_PROXY", ""), os.environ.get("no_proxy", ""))))
+    cur: list[str] = []
+    seen: set[str] = set()
+    for part in [*raw.split(","), *_CN_NO_PROXY_HOSTS]:
+        p = part.strip()
+        if p and p.lower() not in seen:
+            cur.append(p)
+            seen.add(p.lower())
+    merged = ",".join(cur)
+    os.environ["NO_PROXY"] = merged
+    if os.name != "nt":
+        os.environ["no_proxy"] = merged
+
+
+def _urlopen_with_direct_fallback(req: urllib.request.Request, timeout: float = 8.0) -> bytes:
+    """优先走默认 urlopen；若本机配置了代理且连接失败（如本地代理端口停服），自动直连重试一次。"""
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except Exception:  # noqa: BLE001
+        if not urllib.request.getproxies():
+            raise
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as resp:
+            return resp.read()
+
+
 def fetch_quote_snapshots_tencent(
     symbols: Sequence[str], timeout: float = 8.0
 ) -> Dict[str, Dict[str, Any]]:
@@ -96,8 +129,7 @@ def fetch_quote_snapshots_tencent(
     url = "https://qt.gtimg.cn/q=" + ",".join(code_map.keys())
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("gbk", errors="ignore")
+        raw = _urlopen_with_direct_fallback(req, timeout=timeout).decode("gbk", errors="ignore")
     except Exception as exc:  # noqa: BLE001
         logger.warning("腾讯行情抓取失败: %r", exc)
         return {}
@@ -555,6 +587,7 @@ def fetch_ex_dividends_tushare(symbols: Sequence[str], trade_date: str) -> Dict[
                 break
     if not tok:
         return {}
+    _ensure_cn_api_no_proxy()
     ymd = trade_date.replace("-", "")
     out: Dict[str, float] = {}
     try:
@@ -839,7 +872,60 @@ def export_b1_paper_portfolio(ledger: Dict[str, Any], out_path: Path) -> Dict[st
     return payload
 
 
+def _held_symbols_with_valid_last_price(ledger: Dict[str, Any]) -> set[str]:
+    """返回账本中已持有且已有有效 last_price 的标的集合（防止断网时被过时月度信号价倒灌覆盖）。"""
+    held: set[str] = set()
+    for sl in (ledger.get("sleeves") or {}).values():
+        buckets = [sl]
+        if sl.get("asset_type") == "hybrid":
+            buckets.extend([sl.get("sub_b1") or {}, sl.get("sub_c") or {}])
+        for bucket in buckets:
+            for sym, pos in (bucket.get("positions") or {}).items():
+                try:
+                    sh = int(pos.get("shares") or 0)
+                    lp = float(pos.get("last_price") or 0.0)
+                except (TypeError, ValueError):
+                    continue
+                if sh > 0 and math.isfinite(lp) and lp > 0:
+                    held.add(str(sym))
+    return held
+
+
+def _apply_signal_fallback_quotes(
+    quotes: Dict[str, float],
+    ledger: Dict[str, Any],
+    b1_sig: Optional[Dict[str, Any]],
+    c_sig: Optional[Dict[str, Any]],
+) -> Dict[str, float]:
+    """仅对尚未持有（无既有 last_price）的新建仓标的用信号参考价兜底；已有持仓断网时保留原 last_price。"""
+    protected_held = _held_symbols_with_valid_last_price(ledger)
+
+    def _put(sym: Any, raw_px: Any) -> None:
+        s = str(sym or "").strip()
+        if not s or s in quotes or s in protected_held or not raw_px:
+            return
+        try:
+            val = float(raw_px)
+        except (TypeError, ValueError):
+            return
+        if math.isfinite(val) and val > 0:
+            quotes[s] = val
+
+    if b1_sig:
+        for o in b1_sig.get("actionable_orders") or []:
+            _put(o.get("symbol"), o.get("ref_price"))
+        r4_sig = b1_sig.get("r4_aggressive_signal")
+        if isinstance(r4_sig, dict):
+            for sym, px in (r4_sig.get("selected_ref_prices") or {}).items():
+                _put(sym, px)
+    if c_sig:
+        for d in list(c_sig.get("selected_details") or []) + list(c_sig.get("top_candidates") or []):
+            _put(d.get("symbol"), d.get("close"))
+    return quotes
+
+
 def main(argv: list[str] | None = None) -> int:
+    _ensure_cn_api_no_proxy()
     for stream in (sys.stdout, sys.stderr):
         reconf = getattr(stream, "reconfigure", None)
         if callable(reconf):
@@ -884,25 +970,8 @@ def main(argv: list[str] | None = None) -> int:
 
     quote_snaps = fetch_quote_snapshots_tencent(sorted(syms_needed))
     quotes = {sym: float(s["price"]) for sym, s in quote_snaps.items()}
-    # 兜底：若腾讯缺某标的，使用信号自带的 ref_price/close（覆盖 B1、R4 与 C/R5）
-    if b1_sig:
-        for o in b1_sig.get("actionable_orders") or []:
-            if o.get("symbol") not in quotes and o.get("ref_price"):
-                quotes[o["symbol"]] = float(o["ref_price"])
-        r4_sig = b1_sig.get("r4_aggressive_signal")
-        if isinstance(r4_sig, dict):
-            for sym, px in (r4_sig.get("selected_ref_prices") or {}).items():
-                if sym not in quotes and px:
-                    try:
-                        val = float(px)
-                        if math.isfinite(val) and val > 0:
-                            quotes[str(sym)] = val
-                    except (TypeError, ValueError):
-                        pass
-    if c_sig:
-        for d in list(c_sig.get("selected_details") or []) + list(c_sig.get("top_candidates") or []):
-            if d.get("symbol") not in quotes and d.get("close"):
-                quotes[d["symbol"]] = float(d["close"])
+    # 兜底：若腾讯缺某标的，仅对尚未持有（无既有 last_price）的新目标使用信号参考价，避免旧月度价倒灌持仓
+    _apply_signal_fallback_quotes(quotes, ledger, b1_sig, c_sig)
 
     held_all = sorted({
         sym for sl in ledger["sleeves"].values()

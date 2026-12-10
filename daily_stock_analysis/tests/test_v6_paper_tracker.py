@@ -701,3 +701,56 @@ def test_step_paper_ledger_mark_only_and_same_bar_lookahead_guard():
     assert r_d3["actions"] == {}
     assert {k: len(v["trades"]) for k, v in ledger["sleeves"].items()} == trades_before
     assert ledger["marks"][-1].get("mark_only") is True
+
+
+def test_apply_signal_fallback_quotes_protects_held_last_price_and_direct_proxy_fallback(monkeypatch):
+    """断网兜底不得用月初旧信号价倒灌覆盖已有持仓 last_price；本地代理拒连时自动直连重试。"""
+    mod = _load_mod()
+    ledger = mod.init_ledger(initial_capital=13000.0, start_date="2026-12-04")
+    ledger["sleeves"]["C_主板真高股息9M_Top2"]["positions"]["601838.SH"] = {
+        "shares": 300,
+        "avg_cost": 20.5,
+        "last_price": 21.6,
+        "entry_date": "2026-12-04",
+        "hold_days": 4,
+    }
+    ledger["sleeves"]["E_真13k双仓_B1+C低价"]["sub_c"]["positions"]["601083.SH"] = {
+        "shares": 300,
+        "avg_cost": 13.5,
+        "last_price": 14.8,
+        "entry_date": "2026-12-04",
+        "hold_days": 4,
+    }
+    c_sig = {
+        "selected_details": [
+            {"symbol": "601838.SH", "close": 20.1},  # 月初旧价，不得覆盖已有持仓 last_price=21.6
+            {"symbol": "601083.SH", "close": 13.2},  # hybrid 子仓已持有，不得覆盖 last_price=14.8
+            {"symbol": "600919.SH", "close": 9.3},   # 尚未持有的新标的，允许兜底
+        ]
+    }
+    quotes: dict[str, float] = {}
+    mod._apply_signal_fallback_quotes(quotes, ledger, b1_sig=None, c_sig=c_sig)
+    assert "601838.SH" not in quotes
+    assert "601083.SH" not in quotes
+    assert quotes["600919.SH"] == 9.3
+
+    # 验证本地代理拒连时 _urlopen_with_direct_fallback 自动用 ProxyHandler({}) 直连成功
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b"ok-direct"
+
+    class _FakeOpener:
+        def open(self, req, timeout=8.0):
+            return _FakeResp()
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda *a, **kw: (_ for _ in ()).throw(OSError("10061 refused")))
+    monkeypatch.setattr(mod.urllib.request, "getproxies", lambda: {"https": "http://127.0.0.1:7897"})
+    monkeypatch.setattr(mod.urllib.request, "build_opener", lambda *a, **kw: _FakeOpener())
+    req = mod.urllib.request.Request("https://qt.gtimg.cn/q=sh512890")
+    assert mod._urlopen_with_direct_fallback(req, timeout=3.0) == b"ok-direct"

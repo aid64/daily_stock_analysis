@@ -55,6 +55,25 @@ CROSS_ASSET_UNIVERSE: Dict[str, Tuple[str, str]] = {
 }
 
 
+_CN_NO_PROXY_HOSTS = ("api.waditu.com", ".waditu.com", "qt.gtimg.cn")
+
+
+def _ensure_cn_api_no_proxy() -> None:
+    """为 Tushare/腾讯直连域名补充 NO_PROXY，防止本地系统代理停服（WinError 10061）阻断国内接口。"""
+    raw = ",".join(filter(None, (os.environ.get("NO_PROXY", ""), os.environ.get("no_proxy", ""))))
+    cur = []
+    seen = set()
+    for part in [*raw.split(","), *_CN_NO_PROXY_HOSTS]:
+        p = part.strip()
+        if p and p.lower() not in seen:
+            cur.append(p)
+            seen.add(p.lower())
+    merged = ",".join(cur)
+    os.environ["NO_PROXY"] = merged
+    if os.name != "nt":
+        os.environ["no_proxy"] = merged
+
+
 def _load_tushare_token() -> Optional[str]:
     tok = os.environ.get("TUSHARE_TOKEN", "").strip()
     if tok:
@@ -129,6 +148,7 @@ def fetch_etf_sina(sina_code: str) -> pd.DataFrame:
 
 
 def main() -> int:
+    _ensure_cn_api_no_proxy()
     tok = _load_tushare_token()
     pro = None
     if tok:
