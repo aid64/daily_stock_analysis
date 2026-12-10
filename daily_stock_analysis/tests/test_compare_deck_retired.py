@@ -54,3 +54,26 @@ def test_north_rebalance_and_e2_gate_skip_when_retired():
     assert mod.north_rebalance(led, {}, dry=True) == []
     assert mod.e2_gate(led, {}, dry=True) == []
     assert mod.e_take_profit_pass(led, {}, dry=True) == []
+
+
+def test_slot_prices_missing_quotes_and_risk_round_skip_retired_slots(monkeypatch):
+    mod = _load_runner()
+    fetched: list[str] = []
+    monkeypatch.setattr(mod, "realtime_quotes", lambda codes: (fetched.extend(codes), {c: {"price": 1.5} for c in codes})[1])
+    monkeypatch.setattr(mod, "_fill_cb_prices", lambda q, codes: q)
+    monkeypatch.setattr(mod, "tencent_quotes", lambda _codes: (_ for _ in ()).throw(AssertionError("retired F/E must not call tencent_quotes")))
+
+    led = {
+        "_control": {"retired_slots": ["F_小市值20", "F2_小市值5只神帖对照", "E_可转债双低"]},
+        "strategies": {
+            "A_动量": {"holds": [{"symbol": "510300.SH", "qty": 100}], "cash": 1000.0},
+            "F_小市值20": {"holds": [{"symbol": "000001.SZ", "qty": 100}], "cash": 1000.0},
+            "F2_小市值5只神帖对照": {"holds": [{"symbol": "000002.SZ", "qty": 100}], "cash": 1000.0},
+            "E_可转债双低": {"holds": [{"symbol": "113062.SH", "qty": 10}], "cash": 1000.0},
+        },
+    }
+    px = mod.slot_prices(led)
+    assert fetched == ["510300.SH"]
+    assert list(px.keys()) == ["510300.SH"]
+    assert mod._missing_hold_quotes(led, {}) == ["510300.SH"]
+    assert mod.risk_round(led, px, dry=True) == []

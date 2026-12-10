@@ -93,6 +93,7 @@ def generate_live_signal(
     qdii_premiums: Dict[str, float] | None = None,
     live_prices: Dict[str, float] | None = None,
     live_iopvs: Dict[str, float] | None = None,
+    fail_closed_qdii_without_premium: bool = True,
 ) -> Dict[str, object]:
     """生成最新交易日可执行信号 + 华泰涨乐财富通智能条件单参数（支持实盘持仓缓冲带、盘中实时价与 IOPV 溢价门控）。"""
     holds_in = {k: int(v) for k, v in (current_holds or {}).items() if int(v) > 0}
@@ -110,12 +111,13 @@ def generate_live_signal(
         if v is not None and np.isfinite(float(v))
     }
 
-    # 若核心跨境标的（如 513100.SH）实时溢价 > 阈值，自动激活同类别低溢价替补（如 513520.SH）
+    # 若核心跨境标的（如 513100.SH）实时溢价 > 阈值（或实盘 fail-closed 缺 IOPV），自动激活同类别低溢价替补
     active_symbols, qdii_substitutions = resolve_active_pool_with_substitutes(
         cfg.symbols,
         qdii_premiums=prem_map,
         max_premium_pct=cfg.max_qdii_premium_pct,
         available_symbols=list(feeds.keys()),
+        fail_closed_qdii_without_premium=fail_closed_qdii_without_premium,
     )
     for sub in qdii_substitutions:
         sub["blocked_name"] = ETF_NAMES.get(str(sub["blocked_symbol"]), str(sub["blocked_symbol"]))
@@ -132,9 +134,15 @@ def generate_live_signal(
     px_raw_ext = pd.concat([px_raw, dummy])
     px_mtm_ext = pd.concat([px_mtm, pd.DataFrame([px_mtm.iloc[-1].values], index=dummy.index, columns=px_mtm.columns)])
 
-    # 先算不带溢价过滤的原始得分，用于披露哪些高分标的被实时 IOPV 溢价门控拦截
-    raw_scores = score_universe(px_mtm_ext, px_raw_ext, len(px_raw_ext) - 1, active_cfg, qdii_premiums=None)
-    scores = score_universe(px_mtm_ext, px_raw_ext, len(px_raw_ext) - 1, active_cfg, qdii_premiums=prem_map)
+    # 先算不带溢价过滤的原始得分，用于披露哪些高分标的被实时 IOPV 溢价门控或 fail-closed 拦截
+    raw_scores = score_universe(
+        px_mtm_ext, px_raw_ext, len(px_raw_ext) - 1, active_cfg,
+        qdii_premiums=None, fail_closed_qdii_without_premium=False,
+    )
+    scores = score_universe(
+        px_mtm_ext, px_raw_ext, len(px_raw_ext) - 1, active_cfg,
+        qdii_premiums=prem_map, fail_closed_qdii_without_premium=fail_closed_qdii_without_premium,
+    )
     blocked_high_premium = [
         {
             "symbol": sym,
@@ -145,6 +153,16 @@ def generate_live_signal(
         }
         for sym in sorted(raw_scores, key=lambda s: raw_scores[s], reverse=True)
         if sym not in scores and sym in prem_map and prem_map[sym] > cfg.max_qdii_premium_pct
+    ]
+    blocked_missing_premium = [
+        {
+            "symbol": sym,
+            "name": ETF_NAMES.get(sym, sym),
+            "raw_score": round(raw_scores[sym], 4),
+            "reason": "missing_live_iopv",
+        }
+        for sym in sorted(raw_scores, key=lambda s: raw_scores[s], reverse=True)
+        if sym not in scores and sym in QDII_SYMBOLS and sym not in prem_map
     ]
 
     # 盘中急跌实时护栏（14:25 实时现价较 T-1 收盘跌幅 <= active_cfg.max_1d_drop 即 -4% 时拒追/离场，
@@ -247,6 +265,7 @@ def generate_live_signal(
         "buy_symbols": buy_symbols,
         "selected": targets,
         "blocked_high_premium": blocked_high_premium,
+        "blocked_missing_premium": blocked_missing_premium,
         "blocked_intraday_crash": blocked_intraday_crash,
         "qdii_substitutions": qdii_substitutions,
         "ranked_scores": [
@@ -354,6 +373,7 @@ def main() -> int:
                 if o.get("symbol") and o.get("ref_price")
             },
             "blocked_high_premium": r4_sig["blocked_high_premium"],
+            "blocked_missing_premium": r4_sig["blocked_missing_premium"],
             "blocked_intraday_crash": r4_sig["blocked_intraday_crash"],
             "qdii_substitutions": r4_sig["qdii_substitutions"],
             "ranked_scores": r4_sig["ranked_scores"][:5],

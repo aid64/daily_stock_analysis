@@ -645,3 +645,59 @@ def test_render_v6_lab_text_omits_zero_shares_and_dedups_satellite_a_events():
     assert "｜ 50%B1+50%C" in txt
     assert txt.count("镇洋发展(603213/主板/吸收合并)") == 1
     assert "样本股(600001/主板/要约收购 +2.4%)" in txt
+
+
+def test_step_paper_ledger_mark_only_and_same_bar_lookahead_guard():
+    """盘后补跑 --mark-only 或信号 data_as_of >= trade_date 时，严禁执行同日收盘前视调仓。"""
+    mod = _load_mod()
+    ledger = mod.init_ledger(initial_capital=13000.0, start_date="2026-12-08")
+    quotes_d1 = {
+        "159985.SZ": 2.20,
+        "512480.SH": 1.60,
+        "159915.SZ": 2.37,
+        "511220.SH": 10.36,
+        "518880.SH": 7.43,
+        "512890.SH": 1.245,
+        "510300.SH": 4.08,
+        "601088.SH": 40.0,
+        "600919.SH": 9.0,
+    }
+    b1_d1 = {
+        "data_as_of": "2026-12-07",
+        "selected": ["159985.SZ"],
+        "r4_aggressive_signal": {"data_as_of": "2026-12-07", "selected": ["159915.SZ"]},
+    }
+    c_sig = {"rebalance_ym": "202612", "selected": ["601088.SH", "600919.SH"]}
+    mod.step_paper_ledger(ledger, b1_d1, c_sig, quotes_d1, trade_date="2026-12-08")
+    assert "159985.SZ" in ledger["sleeves"]["B1_跨资产ETF_VolAdj"]["positions"]
+    assert "159915.SZ" in ledger["sleeves"]["R4_激进进攻ETF(对照)"]["positions"]
+
+    # 场景 A：data_as_of == trade_date（盘后当日收盘已入库）→ 必须拦截 B1 / E.sub_b1 / R4 同日换仓
+    b1_lookahead = {
+        "data_as_of": "2026-12-09",
+        "selected": ["512480.SH"],
+        "r4_aggressive_signal": {"data_as_of": "2026-12-09", "selected": ["512480.SH"]},
+    }
+    quotes_d2 = dict(quotes_d1, **{"159985.SZ": 2.25, "512480.SH": 1.70})
+    r_d2 = mod.step_paper_ledger(ledger, b1_lookahead, c_sig, quotes_d2, trade_date="2026-12-09")
+    assert r_d2["same_bar_deferred"] is True
+    assert "159985.SZ" in ledger["sleeves"]["B1_跨资产ETF_VolAdj"]["positions"]
+    assert "512480.SH" not in ledger["sleeves"]["B1_跨资产ETF_VolAdj"]["positions"]
+    assert "159985.SZ" in ledger["sleeves"]["E_真13k双仓_B1+C低价"]["sub_b1"]["positions"]
+    assert "159915.SZ" in ledger["sleeves"]["R4_激进进攻ETF(对照)"]["positions"]
+    assert ledger["marks"][-1].get("same_bar_deferred") is True
+
+    # 场景 B：显式 mark_only=True → 所有赛道仅估值记账、零新交易（即使信号为前一日 data_as_of）
+    b1_d3 = {
+        "data_as_of": "2026-12-09",
+        "selected": ["512480.SH"],
+        "r4_aggressive_signal": {"data_as_of": "2026-12-09", "selected": ["512480.SH"]},
+    }
+    trades_before = {k: len(v["trades"]) for k, v in ledger["sleeves"].items()}
+    r_d3 = mod.step_paper_ledger(
+        ledger, b1_d3, c_sig, quotes_d2, trade_date="2026-12-10", mark_only=True
+    )
+    assert r_d3["mark_only"] is True
+    assert r_d3["actions"] == {}
+    assert {k: len(v["trades"]) for k, v in ledger["sleeves"].items()} == trades_before
+    assert ledger["marks"][-1].get("mark_only") is True

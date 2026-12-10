@@ -51,8 +51,9 @@ def resolve_active_pool_with_substitutes(
     max_premium_pct: float,
     available_symbols: Optional[Sequence[str]] = None,
     chains: Optional[Dict[str, Tuple[str, ...]]] = None,
+    fail_closed_qdii_without_premium: bool = False,
 ) -> Tuple[Tuple[str, ...], List[Dict[str, object]]]:
-    """当核心池中的跨境标的触发高溢价拦闸时，自动在对应替补链中启用首个未超阈值的可用标的。"""
+    """当核心池中的跨境标的触发高溢价拦闸（或实盘 fail-closed 缺实时 IOPV）时，自动启用首个低溢价替补。"""
     chain_map = chains if chains is not None else QDII_SUBSTITUTE_CHAINS
     avail = set(available_symbols) if available_symbols is not None else None
     prems = qdii_premiums or {}
@@ -62,7 +63,13 @@ def resolve_active_pool_with_substitutes(
 
     for sym in symbols:
         p = prems.get(sym)
-        if p is None or not np.isfinite(p) or p <= max_premium_pct:
+        high_prem = p is not None and np.isfinite(p) and p > max_premium_pct
+        missing_qdii_prem = (
+            fail_closed_qdii_without_premium
+            and (sym in QDII_SYMBOLS)
+            and (p is None or not np.isfinite(p))
+        )
+        if not (high_prem or missing_qdii_prem):
             continue
         candidates = chain_map.get(sym) or ()
         chosen: Optional[str] = None
@@ -76,6 +83,13 @@ def resolve_active_pool_with_substitutes(
             if cp is not None and np.isfinite(cp) and cp > max_premium_pct:
                 skipped.append({"symbol": cand, "premium_pct": round(float(cp), 2)})
                 continue
+            if (
+                fail_closed_qdii_without_premium
+                and (cand in QDII_SYMBOLS)
+                and (cp is None or not np.isfinite(cp))
+            ):
+                skipped.append({"symbol": cand, "premium_pct": None, "reason": "missing_live_iopv"})
+                continue
             chosen = cand
             break
         if chosen is not None:
@@ -84,7 +98,8 @@ def resolve_active_pool_with_substitutes(
             cp_val = prems.get(chosen)
             substitutions.append({
                 "blocked_symbol": sym,
-                "blocked_premium_pct": round(float(p), 2),
+                "blocked_premium_pct": round(float(p), 2) if high_prem else None,
+                "blocked_reason": "missing_live_iopv" if missing_qdii_prem else "high_premium",
                 "substitute_symbol": chosen,
                 "substitute_premium_pct": round(float(cp_val), 2) if (cp_val is not None and np.isfinite(cp_val)) else None,
                 "skipped_high_premium_candidates": skipped,
@@ -249,6 +264,7 @@ def score_universe(
     bar_idx: int,
     cfg: CrossAssetConfig,
     qdii_premiums: Optional[Dict[str, float]] = None,
+    fail_closed_qdii_without_premium: bool = False,
 ) -> Dict[str, float]:
     """严格基于 [bar_idx - lookback : bar_idx]（截至 t-1 收盘）计算当日可用标的得分。"""
     scores: Dict[str, float] = {}
@@ -272,10 +288,13 @@ def score_universe(
             if not np.all(np.isfinite(ma_arr)) or arr[-1] < float(np.mean(ma_arr)):
                 continue
         # 实盘实时 IOPV 溢价率门控（覆盖跨境 QDII 与豆粕/黄金等商品 ETF，防止高溢价接盘双杀）
-        if qdii_premiums and sym in qdii_premiums:
-            prem = qdii_premiums.get(sym)
-            if prem is not None and np.isfinite(prem) and prem > cfg.max_qdii_premium_pct:
+        prem = qdii_premiums.get(sym) if qdii_premiums else None
+        if prem is not None and np.isfinite(prem):
+            if prem > cfg.max_qdii_premium_pct:
                 continue
+        elif fail_closed_qdii_without_premium and sym in QDII_SYMBOLS:
+            # 实盘/信号侧 fail-closed：跨境 QDII 缺失实时 IOPV/溢价率时禁止盲买，防行情源抖动放行高溢价标的
+            continue
         sc = weighted_r2_log_slope(arr)
         if np.isfinite(sc) and sc <= cfg.max_score:
             if cfg.vol_adjust and len(arr) >= 3:

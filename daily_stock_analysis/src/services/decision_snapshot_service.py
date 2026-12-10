@@ -162,6 +162,36 @@ def _is_portfolio_regression(
     return bool(prev_db and new_db and prev_db != new_db)
 
 
+def extract_portfolio_section(snapshot: Dict[str, Any]) -> Dict[str, Any]:
+    """从账户快照提取决策快照 portfolio 节（逐行容错 + 过滤非有限数量与现金）。"""
+    positions = []
+    for account in (snapshot or {}).get("accounts") or []:
+        for position in account.get("positions") or []:
+            try:
+                quantity = float(position.get("quantity") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(quantity) or quantity <= 0:
+                continue
+            positions.append({
+                "symbol": position.get("symbol"),
+                "quantity": position.get("quantity"),
+                "avg_cost": position.get("avg_cost"),
+                "last_price": position.get("last_price"),
+                "price_date": position.get("price_date"),
+            })
+    try:
+        total_cash = float((snapshot or {}).get("total_cash") or 0)
+    except (TypeError, ValueError):
+        total_cash = 0.0
+    if not math.isfinite(total_cash):
+        total_cash = 0.0
+    return {
+        "total_cash": round(total_cash, 2),
+        "positions": sorted(positions, key=lambda p: str(p["symbol"])),
+    }
+
+
 def build_snapshot(
     *,
     decision: Any = None,
@@ -201,39 +231,7 @@ def build_snapshot(
             from src.services.portfolio_service import PortfolioService
             portfolio_snapshot = PortfolioService().get_portfolio_snapshot(
                 cost_method="fifo", include_realtime=False)
-        snapshot = portfolio_snapshot
-        positions = []
-        for account in snapshot.get("accounts") or []:
-            for position in account.get("positions") or []:
-                # 2026-12-01 修两处：
-                # 1) 单个持仓 quantity 不可解析时，原先抛 ValueError 被外层
-                #    broad except 捕获，整个 portfolio 变成 {}——持仓和现金
-                #    全部丢失，只留一条 warning。改为逐行容错。
-                # 2) quantity=inf 通过 `> 0`，被当成有效持仓写进快照。
-                try:
-                    quantity = float(position.get("quantity") or 0)
-                except (TypeError, ValueError):
-                    continue
-                if not math.isfinite(quantity) or quantity <= 0:
-                    continue
-                positions.append({
-                    "symbol": position.get("symbol"),
-                    "quantity": position.get("quantity"),
-                    "avg_cost": position.get("avg_cost"),
-                    "last_price": position.get("last_price"),
-                    "price_date": position.get("price_date"),
-                })
-        # 2026-12-01 修：total_cash=inf 时 round(inf, 2) 返回 inf，直接进快照。
-        try:
-            total_cash = float(snapshot.get("total_cash") or 0)
-        except (TypeError, ValueError):
-            total_cash = 0.0
-        if not math.isfinite(total_cash):
-            total_cash = 0.0
-        portfolio = {
-            "total_cash": round(total_cash, 2),
-            "positions": sorted(positions, key=lambda p: str(p["symbol"])),
-        }
+        portfolio = extract_portfolio_section(portfolio_snapshot)
     except Exception as exc:  # noqa: BLE001
         warnings.append(f"持仓快照读取失败: {exc}")
 

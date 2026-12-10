@@ -289,6 +289,12 @@ def export_live_portfolio(
     return payload
 
 
+def _is_postclose_catchup(now: datetime | None = None) -> bool:
+    """判断当前是否处于 15:00 收盘后的休眠补跑时段（禁止当日收盘前视成交，自动降级 --mark-only）。"""
+    cur = now if now is not None else datetime.now()
+    return (cur.hour * 100 + cur.minute) >= 1500
+
+
 def _run_step(cmd: list[str], label: str) -> None:
     logger.info("执行 %s: %s", label, " ".join(cmd))
     res = subprocess.run(cmd, cwd=str(_REPO_ROOT), check=False)
@@ -311,6 +317,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--send", action="store_true", help="将行动卡推送到飞书")
     ap.add_argument("--always-send", action="store_true", help="即便今日无换仓动作也推送飞书（默认仅在有操作时推）")
     ap.add_argument("--force", action="store_true", help="忽略非交易日守卫强制运行")
+    ap.add_argument("--allow-postclose-fill", action="store_true", help="显式允许 15:00 后补跑写入纸面成交（默认降级 --mark-only 防前视）")
     ap.add_argument("--capital", type=float, default=13000.0, help="无活跃账户时的兜底资金")
     args = ap.parse_args(argv)
 
@@ -360,17 +367,20 @@ def main(argv: list[str] | None = None) -> int:
             if c_holds:
                 sat_cmd.extend(["--holds", ",".join(c_holds)])
             _run_step(sat_cmd, "export_satellite_b_signal")
-        _run_step(
-            [
-                py_exe,
-                str(_PROJECT_ROOT / "scripts" / "v6_paper_tracker.py"),
-                "--capital",
-                str(args.capital),
-                "--trade-date",
-                today.isoformat(),
-            ],
-            "update_v6_paper_ledger",
-        )
+        tracker_cmd = [
+            py_exe,
+            str(_PROJECT_ROOT / "scripts" / "v6_paper_tracker.py"),
+            "--capital",
+            str(args.capital),
+            "--trade-date",
+            today.isoformat(),
+        ]
+        if _is_postclose_catchup() and not args.allow_postclose_fill:
+            logger.warning(
+                "当前时间已过 15:00 收盘（休眠补跑时段），自动以 --mark-only 仅估值记账，跳过今日调仓成交以防前视偏差。"
+            )
+            tracker_cmd.append("--mark-only")
+        _run_step(tracker_cmd, "update_v6_paper_ledger")
         # 前向晋级与风控熔断门禁：日常 OBSERVING 保持绝对静默；仅触发 -20% 回撤熔断或
         # 首次达成 60 交易日可评审里程碑时发送单次去重飞书提醒（失败不影响主任务）。
         try:

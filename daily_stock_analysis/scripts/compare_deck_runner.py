@@ -620,9 +620,12 @@ def _core_missing_quotes(led: dict, px: dict) -> list[str]:
 
 
 def _missing_hold_quotes(led: dict, px: dict) -> list[str]:
-    """所有普通持仓中缺现价的标的（固定价值/逆回购除外）。"""
+    """所有活跃普通持仓中缺现价的标的（固定价值/逆回购与已退役槽位除外）。"""
+    retired = _retired_slots(led)
     missing = []
-    for slot in led.get("strategies", {}).values():
+    for name, slot in led.get("strategies", {}).items():
+        if name in retired:
+            continue
         for h in slot.get("holds", []):
             if h.get("fixed_value"):
                 continue
@@ -673,9 +676,12 @@ def exchange_now() -> datetime | None:
         return None
 
 
-def slot_prices(led: dict, extra: list[str] | None = None) -> dict[str, dict]:
+def slot_prices(led: dict, extra: list[str] | None = None, *, include_retired: bool = False) -> dict[str, dict]:
+    retired = set() if include_retired else _retired_slots(led)
     codes: list[str] = []
-    for s in led["strategies"].values():
+    for name, s in led["strategies"].items():
+        if name in retired:
+            continue
         for h in s.get("holds", []):
             codes.append(h["symbol"])
     codes += list(extra or [])
@@ -2113,110 +2119,117 @@ def risk_round(led: dict, px: dict, dry: bool) -> list[dict]:
     (16次里13次反弹)——清仓清在反弹前, 连续触发才是系统性危机特征。"""
     msgs = []
     ctrl = led.setdefault("_control", {})
-    crash = ctrl.get("crash_state", "normal")
-    micro = sorted(px[h["symbol"]].get("pct", 0) for s in ("F_小市值20", "F2_小市值5只神帖对照")
-                   for h in led["strategies"][s].get("holds", [])
-                   if px.get(h["symbol"], {}).get("pct") is not None)
-    med = micro[len(micro)//2] if micro else 0.0
-    idx = tencent_quotes(["sz399303"]).get("399303", {})
-    idx_pct = idx.get("pct", 0.0)
-    limit_dn = 0
-    try:
-        lld = ts_client().call("limit_list_d", trade_date=EX_DATE.strftime("%Y%m%d"), limit_type="D")
-        limit_dn = len(lld) if lld is not None else 0
-    except Exception as exc:
-        log.warning("跌停家数获取失败: %r", exc)
-    triggered = (micro and med <= -4.0) or idx_pct <= -3.0 or limit_dn >= 50
-    # 熔断动作/状态迁移只在可交易时段生效（仿 e2_gate）：15:10 后 catch-up 窗口 _TRADING_OK=False，
-    # 卖单会被内核拒绝；若状态照迁移将出现"已减仓/已清仓"假记录与失实消息。非交易时段只记录。
-    # 2026-11-24 修：原用 exchange_now()+_fills_open()，但收盘后行情戳停在 15:00:00，
-    # _fills_open(15:00:00) 返回 True 而 _TRADING_OK 已是 False（15:10 后 catch-up 窗），
-    # 两者不一致 → 熔断走「执行」分支、apply_orders 全拒，却仍记「已减仓」假记录。
-    # 统一走 _session_fills_ok()：它同时看 _TRADING_OK 与启动时捕获的会话时间。
-    now = exchange_now()
+    retired = _retired_slots(led)
     tradable = _session_fills_ok()
-    if triggered:
-        cause = ("跌停家数 " + str(limit_dn)) if limit_dn >= 50 else (f"微盘中位数 {med}%" if med <= -4.0 else f"国证2000 {idx_pct}%")
-        trigger_key = EX_DATE.isoformat()  # 观察期"再触"按日判定: 同日行情微变（med/idx 抖动）不构成新事件
-        if crash == "normal":
-            if not dry and not tradable:
-                log.warning("非交易时段, 熔断一级迁移抑制为只记录: %s", cause)
-            else:
-                reduced_any = True          # dry 模拟: 假定动作执行, 保持原语义
-                pending: list[str] = []
-                if not dry:
-                    reduced_any = False
-                    for s in ("F_小市值20", "F2_小市值5只神帖对照"):
-                        slot = led["strategies"][s]
-                        before = sum(h["qty"] for h in slot.get("holds", []))
-                        sells = [{"symbol": h["symbol"], "qty": h["qty"] // 3,
-                                  "price": px.get(h["symbol"], {}).get("price") or h.get("price", 0),
-                                  "is_stock": True}
-                                 for h in slot.get("holds", []) if h["qty"] // 3 > 0]
-                        apply_orders(slot, sells, [], px)
-                        after = sum(h["qty"] for h in slot.get("holds", []))
-                        if after < before:
-                            reduced_any = True
-                            slot["note"] = (f"{EX_DATE} 熔断一级减1/3: {before}→{after}"
-                                            f"（{cause[:40]}）")
-                        elif before > 0:
-                            pending.append(s)   # 有仓但卖单全被拒(如T+1) → 不得声称已减仓
-                            slot["note"] = (f"{EX_DATE} 熔断一级减1/3 未成交, 持仓{before}不变"
-                                            f"（{cause[:40]}）")
-                if reduced_any:
-                    crash = "watch"
-                    ctrl["crash_state"] = "watch"
-                    ctrl["crash_watch_until"] = (EX_DATE + timedelta(days=30)).isoformat()
-                    ctrl["crash_cause"] = cause
-                    ctrl["crash_trigger_key"] = trigger_key
-                    msgs.append(f"【熔断一级】{cause} → F/F2 减1/3"
-                                + (f"(未成交: {','.join(pending)})" if pending else "")
-                                + ", 进入观察期(30日历日内再触即清仓)")
-                else:
-                    msgs.append(f"【熔断一级】{cause} → F/F2 减1/3 卖单未成交, 保持原状态待下轮重试")
-        elif crash == "watch":
-            until = ctrl.get("crash_watch_until", "")
-            new_event = trigger_key != ctrl.get("crash_trigger_key")
-            if until and EX_DATE.isoformat() <= until and new_event:
+    active_f_slots = tuple(
+        s for s in ("F_小市值20", "F2_小市值5只神帖对照")
+        if s not in retired and s in led.get("strategies", {})
+    )
+    if active_f_slots:
+        crash = ctrl.get("crash_state", "normal")
+        micro = sorted(px[h["symbol"]].get("pct", 0) for s in active_f_slots
+                       for h in led["strategies"][s].get("holds", [])
+                       if px.get(h["symbol"], {}).get("pct") is not None)
+        med = micro[len(micro)//2] if micro else 0.0
+        idx = tencent_quotes(["sz399303"]).get("399303", {})
+        idx_pct = idx.get("pct", 0.0)
+        limit_dn = 0
+        try:
+            lld = ts_client().call("limit_list_d", trade_date=EX_DATE.strftime("%Y%m%d"), limit_type="D")
+            limit_dn = len(lld) if lld is not None else 0
+        except Exception as exc:
+            log.warning("跌停家数获取失败: %r", exc)
+        triggered = (micro and med <= -4.0) or idx_pct <= -3.0 or limit_dn >= 50
+        # 熔断动作/状态迁移只在可交易时段生效（仿 e2_gate）：15:10 后 catch-up 窗口 _TRADING_OK=False，
+        # 卖单会被内核拒绝；若状态照迁移将出现"已减仓/已清仓"假记录与失实消息。非交易时段只记录。
+        # 2026-11-24 修：原用 exchange_now()+_fills_open()，但收盘后行情戳停在 15:00:00，
+        # _fills_open(15:00:00) 返回 True 而 _TRADING_OK 已是 False（15:10 后 catch-up 窗），
+        # 两者不一致 → 熔断走「执行」分支、apply_orders 全拒，却仍记「已减仓」假记录。
+        # 统一走 _session_fills_ok()：它同时看 _TRADING_OK 与启动时捕获的会话时间。
+        if triggered:
+            cause = ("跌停家数 " + str(limit_dn)) if limit_dn >= 50 else (f"微盘中位数 {med}%" if med <= -4.0 else f"国证2000 {idx_pct}%")
+            trigger_key = EX_DATE.isoformat()  # 观察期"再触"按日判定: 同日行情微变（med/idx 抖动）不构成新事件
+            if crash == "normal":
                 if not dry and not tradable:
-                    log.warning("非交易时段, 熔断二级迁移抑制为只记录: %s", cause)
+                    log.warning("非交易时段, 熔断一级迁移抑制为只记录: %s", cause)
                 else:
-                    cleared = True          # dry 模拟: 假定动作执行
-                    pending_clear: list[str] = []
+                    reduced_any = True          # dry 模拟: 假定动作执行, 保持原语义
+                    pending: list[str] = []
                     if not dry:
-                        for s in ("F_小市值20", "F2_小市值5只神帖对照"):
+                        reduced_any = False
+                        for s in active_f_slots:
                             slot = led["strategies"][s]
                             before = sum(h["qty"] for h in slot.get("holds", []))
-                            sells = [{"symbol": h["symbol"], "qty": h["qty"],
+                            sells = [{"symbol": h["symbol"], "qty": h["qty"] // 3,
                                       "price": px.get(h["symbol"], {}).get("price") or h.get("price", 0),
                                       "is_stock": True}
-                                     for h in slot.get("holds", [])]
+                                     for h in slot.get("holds", []) if h["qty"] // 3 > 0]
                             apply_orders(slot, sells, [], px)
                             after = sum(h["qty"] for h in slot.get("holds", []))
-                            if before > 0 and after >= before:
-                                cleared = False
-                                pending_clear.append(s)   # 清仓卖单全被拒 → 不得声称已清仓
-                                slot["note"] = (f"{EX_DATE} 熔断二级清仓未成交, 持仓{before}不变"
+                            if after < before:
+                                reduced_any = True
+                                slot["note"] = (f"{EX_DATE} 熔断一级减1/3: {before}→{after}"
                                                 f"（{cause[:40]}）")
-                            else:
-                                slot["note"] = (f"{EX_DATE} 熔断二级清仓: {before}→{after}"
+                            elif before > 0:
+                                pending.append(s)   # 有仓但卖单全被拒(如T+1) → 不得声称已减仓
+                                slot["note"] = (f"{EX_DATE} 熔断一级减1/3 未成交, 持仓{before}不变"
                                                 f"（{cause[:40]}）")
-                    if cleared:
-                        crash = "defensive"
-                        ctrl["crash_state"] = "defensive"
-                        msgs.append(f"【熔断二级】观察期内再次触发({cause}) → F/F2 全部清仓")
+                    if reduced_any:
+                        crash = "watch"
+                        ctrl["crash_state"] = "watch"
+                        ctrl["crash_watch_until"] = (EX_DATE + timedelta(days=30)).isoformat()
+                        ctrl["crash_cause"] = cause
+                        ctrl["crash_trigger_key"] = trigger_key
+                        msgs.append(f"【熔断一级】{cause} → F/F2 减1/3"
+                                    + (f"(未成交: {','.join(pending)})" if pending else "")
+                                    + ", 进入观察期(30日历日内再触即清仓)")
                     else:
-                        msgs.append(f"【熔断二级】观察期内再次触发({cause}) → F/F2 清仓未成交"
-                                    f"({','.join(pending_clear)}), 保持观察待下轮重试")
-            elif new_event:
-                if not dry and not tradable:
-                    log.warning("非交易时段, 熔断观察窗重设抑制为只记录: %s", cause)
-                else:
-                    ctrl["crash_watch_until"] = (EX_DATE + timedelta(days=30)).isoformat()
-                    ctrl["crash_trigger_key"] = trigger_key
-                    ctrl["crash_cause"] = cause
-        # defensive 状态: 持仓已空, 无需动作
+                        msgs.append(f"【熔断一级】{cause} → F/F2 减1/3 卖单未成交, 保持原状态待下轮重试")
+            elif crash == "watch":
+                until = ctrl.get("crash_watch_until", "")
+                new_event = trigger_key != ctrl.get("crash_trigger_key")
+                if until and EX_DATE.isoformat() <= until and new_event:
+                    if not dry and not tradable:
+                        log.warning("非交易时段, 熔断二级迁移抑制为只记录: %s", cause)
+                    else:
+                        cleared = True          # dry 模拟: 假定动作执行
+                        pending_clear: list[str] = []
+                        if not dry:
+                            for s in active_f_slots:
+                                slot = led["strategies"][s]
+                                before = sum(h["qty"] for h in slot.get("holds", []))
+                                sells = [{"symbol": h["symbol"], "qty": h["qty"],
+                                          "price": px.get(h["symbol"], {}).get("price") or h.get("price", 0),
+                                          "is_stock": True}
+                                         for h in slot.get("holds", [])]
+                                apply_orders(slot, sells, [], px)
+                                after = sum(h["qty"] for h in slot.get("holds", []))
+                                if before > 0 and after >= before:
+                                    cleared = False
+                                    pending_clear.append(s)   # 清仓卖单全被拒 → 不得声称已清仓
+                                    slot["note"] = (f"{EX_DATE} 熔断二级清仓未成交, 持仓{before}不变"
+                                                    f"（{cause[:40]}）")
+                                else:
+                                    slot["note"] = (f"{EX_DATE} 熔断二级清仓: {before}→{after}"
+                                                    f"（{cause[:40]}）")
+                        if cleared:
+                            crash = "defensive"
+                            ctrl["crash_state"] = "defensive"
+                            msgs.append(f"【熔断二级】观察期内再次触发({cause}) → F/F2 全部清仓")
+                        else:
+                            msgs.append(f"【熔断二级】观察期内再次触发({cause}) → F/F2 清仓未成交"
+                                        f"({','.join(pending_clear)}), 保持观察待下轮重试")
+                elif new_event:
+                    if not dry and not tradable:
+                        log.warning("非交易时段, 熔断观察窗重设抑制为只记录: %s", cause)
+                    else:
+                        ctrl["crash_watch_until"] = (EX_DATE + timedelta(days=30)).isoformat()
+                        ctrl["crash_trigger_key"] = trigger_key
+                        ctrl["crash_cause"] = cause
+            # defensive 状态: 持仓已空, 无需动作
     # E 信用监测
+    if "E_可转债双低" in retired or "E_可转债双低" not in led.get("strategies", {}):
+        return msgs
     prices = tencent_quotes(["sh113062", "sh113631", "sh113691", "sh118031"])
     lowest = min((v["price"] for v in prices.values() if v), default=0)
     ew = led["strategies"]["E_可转债双低"].setdefault("credit_watch", {})

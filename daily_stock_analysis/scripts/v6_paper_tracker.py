@@ -609,8 +609,15 @@ def step_paper_ledger(
     trade_date: str,
     dividends: Optional[Dict[str, float]] = None,
     quote_meta: Optional[Dict[str, Dict[str, Any]]] = None,
+    mark_only: bool = False,
 ) -> Dict[str, Any]:
-    """幂等推进一个交易日：按今日信号更新全部赛道（含真实 ¥13k 双仓分仓与涨跌停/停牌拦截）并写入当日净值 mark。"""
+    """幂等推进一个交易日：按今日信号更新全部赛道（含真实 ¥13k 双仓分仓与涨跌停/停牌拦截）并写入当日净值 mark。
+
+    反前视双保险：
+    - `mark_only=True`（15:00 后休眠补跑）仅按当日行情估值与计息/分红，不执行任何赛道调仓；
+    - 即使 `mark_only=False`，若 B1/R4 信号 `data_as_of >= trade_date`（当日收盘 bar 已入库），
+      自动跳过对应日频动量赛道调仓，避免同日收盘价既产信号又撮合的前视偏差。
+    """
     _ensure_all_sleeves(ledger)
     existing_dates = {m["date"] for m in ledger.get("marks") or []}
     already_marked = trade_date in existing_dates
@@ -625,8 +632,15 @@ def step_paper_ledger(
             is_stock = sleeve.get("asset_type") == "stock"
             _refresh_positions_and_dividends(sleeve, quotes, trade_date, already_marked, dividends, is_stock=is_stock)
 
+    b1_as_of = str((b1_signal or {}).get("data_as_of") or "")[:10]
+    r4_sig_raw = (b1_signal or {}).get("r4_aggressive_signal")
+    r4_as_of = str((r4_sig_raw.get("data_as_of") if isinstance(r4_sig_raw, dict) else None) or b1_as_of)[:10]
+    b1_same_bar = bool(b1_as_of and b1_as_of >= trade_date)
+    r4_same_bar = bool(r4_as_of and r4_as_of >= trade_date)
+    same_bar_deferred = False
+
     actions_summary: Dict[str, List[Dict[str, Any]]] = {}
-    if not already_marked:
+    if not already_marked and not mark_only:
         # 1. 被动基准一次性建仓
         for s_name, bench_sym in (
             ("BENCH_红利低波512890", "512890.SH"),
@@ -638,15 +652,22 @@ def step_paper_ledger(
                     sl, [bench_sym], quotes, trade_date, is_stock=False, quote_meta=quote_meta
                 )
 
-        # 2. B1 跨资产 ETF 轮动（每日按信号更新）
+        # 2. B1 跨资产 ETF 轮动（每日按信号更新；data_as_of >= trade_date 时禁同日收盘前视成交）
         if b1_signal is not None:
-            sl_b1 = ledger["sleeves"]["B1_跨资产ETF_VolAdj"]
-            targets_b1 = list(b1_signal.get("selected") or [])
-            fills_b1 = _rebalance_sleeve(
-                sl_b1, targets_b1, quotes, trade_date, is_stock=False, quote_meta=quote_meta
-            )
-            if fills_b1:
-                actions_summary["B1_跨资产ETF_VolAdj"] = fills_b1
+            if b1_same_bar:
+                same_bar_deferred = True
+                logger.warning(
+                    "B1 信号 data_as_of=%s >= trade_date=%s（当日收盘已入库），跳过今日 B1 调仓以防同日收盘前视",
+                    b1_as_of, trade_date,
+                )
+            else:
+                sl_b1 = ledger["sleeves"]["B1_跨资产ETF_VolAdj"]
+                targets_b1 = list(b1_signal.get("selected") or [])
+                fills_b1 = _rebalance_sleeve(
+                    sl_b1, targets_b1, quotes, trade_date, is_stock=False, quote_meta=quote_meta
+                )
+                if fills_b1:
+                    actions_summary["B1_跨资产ETF_VolAdj"] = fills_b1
 
         # 3. C 主板真高股息 + 9M 动量（每月仅调仓一次，首次空仓即建仓；若行情缺失/涨跌停导致未完成调仓则保留次日重试）
         if c_signal is not None:
@@ -668,7 +689,7 @@ def step_paper_ledger(
         sl_e = ledger["sleeves"].get("E_真13k双仓_B1+C低价")
         if sl_e is not None and sl_e.get("asset_type") == "hybrid":
             e_fills: List[Dict[str, Any]] = []
-            if b1_signal is not None:
+            if b1_signal is not None and not b1_same_bar:
                 e_fills.extend(
                     _rebalance_sleeve(
                         sl_e["sub_b1"], list(b1_signal.get("selected") or []),
@@ -701,12 +722,19 @@ def step_paper_ledger(
         sl_r4 = ledger["sleeves"].get("R4_激进进攻ETF(对照)")
         r4_sig = (b1_signal or {}).get("r4_aggressive_signal")
         if sl_r4 is not None and isinstance(r4_sig, dict):
-            targets_r4 = list(r4_sig.get("selected") or [])
-            fills_r4 = _rebalance_sleeve(
-                sl_r4, targets_r4, quotes, trade_date, is_stock=False, quote_meta=quote_meta
-            )
-            if fills_r4:
-                actions_summary["R4_激进进攻ETF(对照)"] = fills_r4
+            if r4_same_bar:
+                same_bar_deferred = True
+                logger.warning(
+                    "R4 信号 data_as_of=%s >= trade_date=%s（当日收盘已入库），跳过今日 R4 调仓以防同日收盘前视",
+                    r4_as_of, trade_date,
+                )
+            else:
+                targets_r4 = list(r4_sig.get("selected") or [])
+                fills_r4 = _rebalance_sleeve(
+                    sl_r4, targets_r4, quotes, trade_date, is_stock=False, quote_meta=quote_meta
+                )
+                if fills_r4:
+                    actions_summary["R4_激进进攻ETF(对照)"] = fills_r4
 
         # 7. R5 激进高息单吊 Top-1（月频复用 Satellite B 信号首位 selected[0]）
         sl_r5 = ledger["sleeves"].get("R5_激进高息单吊_Top1")
@@ -730,17 +758,29 @@ def step_paper_ledger(
         if nav > float(sleeve.get("equity_peak") or 0.0):
             sleeve["equity_peak"] = nav
 
-    mark_entry = {
+    mark_entry: Dict[str, Any] = {
         "date": trade_date,
         "nav": nav_row,
         "blocked_high_premium": (b1_signal or {}).get("blocked_high_premium") or [],
     }
+    if (b1_signal or {}).get("blocked_missing_premium"):
+        mark_entry["blocked_missing_premium"] = (b1_signal or {}).get("blocked_missing_premium") or []
+    if mark_only:
+        mark_entry["mark_only"] = True
+    if same_bar_deferred:
+        mark_entry["same_bar_deferred"] = True
     if already_marked:
         ledger["marks"] = [mark_entry if m["date"] == trade_date else m for m in ledger["marks"]]
     else:
         ledger["marks"].append(mark_entry)
 
-    return {"trade_date": trade_date, "nav": nav_row, "actions": actions_summary}
+    return {
+        "trade_date": trade_date,
+        "nav": nav_row,
+        "actions": actions_summary,
+        "mark_only": bool(mark_only),
+        "same_bar_deferred": bool(same_bar_deferred),
+    }
 
 
 def render_scorecard_markdown(ledger: Dict[str, Any]) -> str:
@@ -815,6 +855,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--capital", type=float, default=13000.0)
     ap.add_argument("--trade-date", default=date.today().isoformat())
     ap.add_argument("--report-only", action="store_true", help="仅打印当前成绩单，不拉行情也不写台账")
+    ap.add_argument("--mark-only", action="store_true", help="仅按当日行情估值写净值 mark，不执行任何调仓成交（防盘后补跑前视）")
     args = ap.parse_args(argv)
 
     ledger_path = Path(args.ledger)
@@ -871,6 +912,7 @@ def main(argv: list[str] | None = None) -> int:
     step_paper_ledger(
         ledger, b1_sig, c_sig, quotes,
         trade_date=args.trade_date, dividends=ex_divs, quote_meta=quote_snaps,
+        mark_only=args.mark_only,
     )
     save_ledger(ledger_path, ledger)
     print(render_scorecard_markdown(ledger))

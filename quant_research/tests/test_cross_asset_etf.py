@@ -339,3 +339,47 @@ class TestQuantBugFixRegressions:
         assert len(sig["blocked_intraday_crash"]) == 1
         assert sig["blocked_intraday_crash"][0]["symbol"] == "518880.SH"
         assert sig["blocked_intraday_crash"][0]["intraday_pct"] <= -4.0
+
+    def test_qdii_missing_premium_fails_closed_in_live_signal_and_keeps_backtest_unchanged(self):
+        mod = _load_script("run_cross_asset_v6")
+        nasdaq = _make_trend_df("2024-01-02", 40, 0.005, base=2.0)
+        nikkei = _make_trend_df("2024-01-02", 40, 0.003, base=1.5)
+        hs300 = _make_trend_df("2024-01-02", 40, 0.002, base=3.5)
+        feeds = {"513100.SH": nasdaq, "513520.SH": nikkei, "510300.SH": hs300}
+        cfg = CrossAssetConfig(
+            symbols=("513100.SH", "510300.SH"),
+            lookback=25,
+            top_k=1,
+            max_qdii_premium_pct=5.0,
+            vol_adjust=True,
+        )
+        px_raw, px_mtm = build_price_panel(feeds, cfg.symbols)
+
+        # 1) 默认 fail_closed_qdii_without_premium=False：保持历史回测行为完全不变
+        scores_bt = score_universe(px_mtm, px_raw, 30, cfg, qdii_premiums=None)
+        assert "513100.SH" in scores_bt
+
+        # 2) fail_closed_qdii_without_premium=True 且实时溢价全缺：禁止盲买 513100.SH，且不启用同样缺溢价的 QDII 替补
+        pool_none, subs_none = resolve_active_pool_with_substitutes(
+            cfg.symbols,
+            qdii_premiums={},
+            max_premium_pct=5.0,
+            available_symbols=list(feeds.keys()),
+            fail_closed_qdii_without_premium=True,
+        )
+        assert pool_none == cfg.symbols
+        assert subs_none == []
+
+        sig_none = mod.generate_live_signal(feeds, cfg, capital=13000.0, qdii_premiums={})
+        assert sig_none["selected"] == ["510300.SH"]
+        assert [b["symbol"] for b in sig_none["blocked_missing_premium"]] == ["513100.SH"]
+
+        # 3) 513100 缺溢价、513520 有正常实时溢价（+2.1% <= 5%）：自动安全替补启用 513520.SH
+        sig_sub = mod.generate_live_signal(
+            feeds, cfg, capital=13000.0, qdii_premiums={"513520.SH": 2.1}
+        )
+        assert sig_sub["selected"] == ["513520.SH"]
+        assert len(sig_sub["qdii_substitutions"]) == 1
+        assert sig_sub["qdii_substitutions"][0]["blocked_reason"] == "missing_live_iopv"
+        assert sig_sub["qdii_substitutions"][0]["substitute_symbol"] == "513520.SH"
+        assert [b["symbol"] for b in sig_sub["blocked_missing_premium"]] == ["513100.SH"]

@@ -27,29 +27,11 @@ import math
 
 import pytest
 
+from src.services.decision_snapshot_service import extract_portfolio_section
+
 
 def _build(snapshot):
-    """Mirror of the portfolio block in decision_snapshot_service."""
-    positions = []
-    for account in snapshot.get("accounts") or []:
-        for position in account.get("positions") or []:
-            try:
-                quantity = float(position.get("quantity") or 0)
-            except (TypeError, ValueError):
-                continue
-            if not math.isfinite(quantity) or quantity <= 0:
-                continue
-            positions.append({"symbol": position.get("symbol")})
-    try:
-        total_cash = float(snapshot.get("total_cash") or 0)
-    except (TypeError, ValueError):
-        total_cash = 0.0
-    if not math.isfinite(total_cash):
-        total_cash = 0.0
-    return {
-        "total_cash": round(total_cash, 2),
-        "positions": sorted(positions, key=lambda p: str(p["symbol"])),
-    }
+    return extract_portfolio_section(snapshot)
 
 
 def _snap(cash=50000, positions=None):

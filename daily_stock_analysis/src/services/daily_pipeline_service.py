@@ -36,6 +36,22 @@ DAILY_PIPELINE_TIME = "09:00"
 MAX_NOTIFY_RETRIES = 5
 
 
+def extract_held_symbols_from_snapshot(snapshot: Dict[str, Any]) -> list[str]:
+    """从账户快照提取有效持仓纯数字代码列表（逐行容错 + 过滤非有限/非正数量）。"""
+    held: list[str] = []
+    for account in (snapshot or {}).get("accounts") or []:
+        for position in account.get("positions") or []:
+            try:
+                quantity = float(position.get("quantity") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(quantity) or quantity <= 0:
+                continue
+            digits = "".join(ch for ch in str(position.get("symbol")) if ch.isdigit())
+            held.append(digits)
+    return held
+
+
 def _run_step(name: str, cmd: list, timeout: int = 600) -> bool:
     """跑一步子进程命令。返回成功与否。"""
     try:
@@ -303,22 +319,7 @@ def _run_daily_pipeline_locked(force: bool = False) -> bool:
             from src.services.portfolio_service import PortfolioService
             snapshot = PortfolioService().get_portfolio_snapshot(
                 cost_method="fifo", include_realtime=False)
-            for account in snapshot.get("accounts") or []:
-                for position in account.get("positions") or []:
-                    # 2026-12-01 修两处：
-                    # 1) 单个持仓的 quantity 不可解析时，原先会让外层 broad
-                    #    except 触发，整个 held_symbols 变成空列表——一行坏数据
-                    #    毁掉全部持仓符号集。改为逐行容错。
-                    # 2) quantity=inf 通过 `> 0`，被当成有效持仓。
-                    try:
-                        quantity = float(position.get("quantity") or 0)
-                    except (TypeError, ValueError):
-                        continue
-                    if not math.isfinite(quantity) or quantity <= 0:
-                        continue
-                    digits = "".join(
-                        ch for ch in str(position.get("symbol")) if ch.isdigit())
-                    held_symbols.append(digits)
+            held_symbols = extract_held_symbols_from_snapshot(snapshot)
         except Exception as exc:  # noqa: BLE001 - 符号集缺失不阻塞推送
             logger.warning("[pipeline] 持仓符号集读取失败: %r", exc)
 

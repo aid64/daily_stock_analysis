@@ -225,3 +225,28 @@ def test_is_cn_trading_day_uses_real_calendar_and_2027_cache(tmp_path, monkeypat
     assert mod._is_cn_trading_day(date(2027, 1, 1)) is False
     assert mod._is_cn_trading_day(date(2027, 1, 4)) is True
     assert mod._is_cn_trading_day(date(2027, 1, 5)) is False
+
+
+def test_postclose_catchup_boundary_and_missing_premium_card_rendering():
+    from datetime import datetime
+
+    run_mod = _load_mod("run_v6_daily_1430")
+    assert run_mod._is_postclose_catchup(datetime(2026, 12, 10, 14, 25)) is False
+    assert run_mod._is_postclose_catchup(datetime(2026, 12, 10, 14, 59)) is False
+    assert run_mod._is_postclose_catchup(datetime(2026, 12, 10, 15, 0)) is True
+    assert run_mod._is_postclose_catchup(datetime(2026, 12, 10, 20, 19)) is True
+
+    card_mod = _load_mod("render_v6_action_card")
+    md = card_mod.render_action_card_markdown({
+        "data_as_of": "2026-12-09",
+        "capital": 13000.0,
+        "mode": "DEFENSIVE_CASH_OR_REVERSE_REPO",
+        "action_type": "STAY_DEFENSIVE",
+        "blocked_missing_premium": [
+            {"symbol": "513100.SH", "name": "纳指ETF国泰", "raw_score": 0.91, "reason": "missing_live_iopv"}
+        ],
+        "actionable_orders": [],
+        "ranked_scores": [],
+    })
+    assert "缺实时 IOPV 跨境标的（fail-closed）" in md
+    assert "513100.SH" in md

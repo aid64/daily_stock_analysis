@@ -3,7 +3,7 @@
 > 定位：版本变更日志，逐条记录新功能 / 改进 / 修复 / 文档 / 测试 / chore，`[Unreleased]` 保持扁平条目
 > 状态：真源（变更日志）
 > 关联：[文档索引](INDEX.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-08
+> 最近修订：2026-12-10
 
 All notable changes to this project will be documented in this file.
 
@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [修复] 完成 v6.0 预冻结收口两项 P0 安全加固、对比盘退役槽位行情减负与三阶段代码冻结计划落盘：① `scripts/v6_paper_tracker.py` 新增 `--mark-only` 模式及 `data_as_of >= trade_date` 同日收盘前视硬拦截，`scripts/run_v6_daily_1430.py` 在 `15:00` 后休眠补跑时段默认自动降级 `--mark-only`（新增 `--allow-postclose-fill` 显式覆盖），彻底杜绝休眠唤醒后用当日收盘价既产信号又同日撮合的前视偏差；② `quant_research/quant_research/backtest/cross_asset_etf.py` 与 `quant_research/scripts/run_cross_asset_v6.py` 在实盘信号模式下默认启用 `fail_closed_qdii_without_premium=True`，当跨境 QDII 缺失实时 IOPV/溢价率时 fail-closed 拦截（在 `cross_asset_v6_latest_signal.json` 登记并透出 `blocked_missing_premium`，仅在替补标的具备有效低溢价时启用替补，同时保持历史回测口径 100% 不变），`scripts/render_v6_action_card.py` 同步渲染拦截提示；③ `scripts/compare_deck_runner.py` 的 `slot_prices()`、`_missing_hold_quotes()` 与 `risk_round()` 自动跳过 `_control.retired_slots` 退役槽位以减少盘中 TickFlow 行情配额消耗，并从 `src/services/daily_pipeline_service.py` 与 `src/services/decision_snapshot_service.py` 提取生产纯函数替换最后 2 个零生产导入镜像测试；④ 在 [REFACTOR-PLAN-STRATEGY-CENTRIC.md](REFACTOR-PLAN-STRATEGY-CENTRIC.md) 与 [docs/agents/domain.md](../../docs/agents/domain.md) 正式落盘「预冻结收口 → 60 交易日代码冻结 → 分步真金上线」三阶段路线图与契约字段。
 - [改进] 为股票名称解析引擎（`src/services/name_to_code_resolver.py`）补齐 Tushare `stock_basic` 快速代码表通道并支持 `.BJ` 后缀归一：`_akshare_stock_info_worker()` 在配置 `TUSHARE_TOKEN` 时优先走 `pro.stock_basic`（~1 秒获取全市场 5,400+ A 股并原子落盘 `data/cache/akshare_name_map.json`，无 token 或失败时静默回落 AkShare），消除每次服务冷启动必现的 `stock_info_a_code_name 调用超过 25s` 超时告警，同步补齐离线单测。
 - [修复] 修复每日管线（`src/services/daily_pipeline_service.py`）两项生产可靠性缺陷：① 操作单通知因瞬时断网未送达（`ok=True, notify_ok=False`）时持久化 `output/pipeline_pending_notify.json`，调度器下轮免重跑 PIT/装配直接轻量补发（上限 5 次，送达后置 `notify_ok=True` 并清理），同时将 `pipeline_status.json` 升级为原子落盘；② 修复 `_acquire_pipeline_lock()` 陈旧锁判活反转漏洞（新增 `_is_pid_alive()` 正确捕获 `psutil.NoSuchProcess` 并有界抢占已死 PID，缺失 `psutil` 时保守视为存活不再误删活锁），补齐离线回归单测。
 - [改进] 为卫星 A 事件套利监控（`src/services/event_arbitrage_monitor.py`）补齐公告正文要约/行权价提取与腾讯优先现价查询：① 新增 `extract_eastmoney_art_code()`、`extract_offer_price_from_body()` 与可注入 `notice_body_fetcher`（默认按需拉取东财公告第 1 页正文 `np-cnotice-stock.eastmoney.com`，精准提取「要约收购/现金选择权行权价格为 X 元/股」并严格排除收盘价、保证金与转债 `元/张` 面值），解决真实 A 股公告标题不含价格导致 `offer_price`/`spread_pct` 长期全 `None` 的盲区；② `_default_price_fetcher()` 改为优先查询低延迟腾讯行情 `qt.gtimg.cn` 并保留 `ak.stock_bid_ask_em` 回落，新增离线回归单测 `tests/test_event_arbitrage_enrichment.py`。

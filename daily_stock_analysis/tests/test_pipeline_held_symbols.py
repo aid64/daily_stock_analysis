@@ -23,26 +23,13 @@ outer handler stays for genuinely unexpected failures.
 
 from __future__ import annotations
 
-import math
-
 import pytest
+
+from src.services.daily_pipeline_service import extract_held_symbols_from_snapshot
 
 
 def _collect(positions):
-    """Mirror of the loop body in _run_daily_pipeline_locked."""
-    held = []
-    for position in positions:
-        try:
-            quantity = float(position.get("quantity") or 0)
-        except (TypeError, ValueError):
-            continue
-        if not math.isfinite(quantity) or quantity <= 0:
-            continue
-        digits = "".join(
-            ch for ch in str(position.get("symbol")) if ch.isdigit()
-        )
-        held.append(digits)
-    return held
+    return extract_held_symbols_from_snapshot({"accounts": [{"positions": positions}]})
 
 
 def test_healthy_positions_are_collected() -> None:

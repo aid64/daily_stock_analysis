@@ -64,6 +64,14 @@ def render_action_card_markdown(signal: Dict[str, Any]) -> str:
         )
         lines.append(f"- **🛡 已自动拦截高溢价标的**：{blk_str}")
 
+    blocked_missing = list(signal.get("blocked_missing_premium") or [])
+    if blocked_missing:
+        miss_str = "、".join(
+            f"{b.get('name', b.get('symbol'))}(`{b.get('symbol', '')}`)"
+            for b in blocked_missing
+        )
+        lines.append(f"- **🔒 已自动拦截缺实时 IOPV 跨境标的（fail-closed）**：{miss_str}")
+
     blocked_crashes = list(signal.get("blocked_intraday_crash") or [])
     if blocked_crashes:
         crash_str = "、".join(
