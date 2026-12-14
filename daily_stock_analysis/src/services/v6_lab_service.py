@@ -24,6 +24,9 @@ DIRECTION_CMP_PATH = _REPO_ROOT / "quant_research" / "output" / "direction_compa
 WF_AUDIT_PATH = _REPO_ROOT / "quant_research" / "output" / "v6_walk_forward_bootstrap_audit.json"
 STRESS_AUDIT_PATH = _REPO_ROOT / "quant_research" / "output" / "v6_stress_audit.json"
 RISK_SPECTRUM_AUDIT_PATH = _REPO_ROOT / "quant_research" / "output" / "risk_spectrum_audit_2019_2026.json"
+EXPERIMENTAL_LEDGER_PATH = _PROJECT_ROOT / "output" / "v6_experimental_ledger.json"
+EXPERIMENTAL_SIGNAL_PATH = _REPO_ROOT / "quant_research" / "output" / "experimental_stock_latest_signal.json"
+EXPERIMENTAL_AUDIT_PATH = _REPO_ROOT / "quant_research" / "output" / "experimental_stock_audit_2019_2026.json"
 
 SLEEVE_RISK_TIERS: Dict[str, str] = {
     "R1_保守固收+_债红金": "R1 保守",
@@ -246,6 +249,9 @@ def load_v6_lab_snapshot(
     stress_audit_path: Path = STRESS_AUDIT_PATH,
     risk_spectrum_audit_path: Path = RISK_SPECTRUM_AUDIT_PATH,
     event_arbitrage_state_path: Path = EVENT_ARBITRAGE_STATE_PATH,
+    experimental_ledger_path: Path = EXPERIMENTAL_LEDGER_PATH,
+    experimental_signal_path: Path = EXPERIMENTAL_SIGNAL_PATH,
+    experimental_audit_path: Path = EXPERIMENTAL_AUDIT_PATH,
 ) -> Dict[str, Any]:
     """聚合 v6.0 纸面成绩单、最新双引擎信号、卫星 A 硬事件雷达、多风险档位与 DSR/WF/压测审计摘要。"""
     ledger = _read_json(paper_ledger_path)
@@ -256,6 +262,9 @@ def load_v6_lab_snapshot(
     stress_audit = _read_json(stress_audit_path)
     risk_spectrum_audit = _read_json(risk_spectrum_audit_path)
     event_state = _read_json(event_arbitrage_state_path)
+    exp_ledger = _read_json(experimental_ledger_path)
+    exp_signal = _read_json(experimental_signal_path)
+    exp_audit = _read_json(experimental_audit_path)
 
     paper_summary: Optional[Dict[str, Any]] = None
     if ledger:
@@ -384,6 +393,40 @@ def load_v6_lab_snapshot(
             "events": cleaned_events[:10],
         }
 
+    exp_lab_summary: Optional[Dict[str, Any]] = None
+    if exp_ledger or exp_signal:
+        exp_sleeves_out = []
+        exp_cap = float((exp_ledger or {}).get("initial_capital") or 13000.0)
+        exp_marks = (exp_ledger or {}).get("marks") or []
+        exp_latest = exp_marks[-1] if exp_marks else {}
+        exp_navs = exp_latest.get("nav") or {}
+        for sl_name, sl in ((exp_ledger or {}).get("sleeves") or {}).items():
+            nav = float(exp_navs.get(sl_name, sl.get("cash", exp_cap)))
+            ret = (nav / exp_cap - 1.0) * 100.0 if exp_cap > 0 else 0.0
+            peak = max(float(sl.get("equity_peak") or exp_cap), exp_cap)
+            dd = (nav / peak - 1.0) * 100.0 if peak > 0 else 0.0
+            exp_sleeves_out.append({
+                "name": str(sl_name),
+                "role": str(sl.get("role") or "experimental"),
+                "nav": round(nav, 2),
+                "return_pct": round(ret, 2),
+                "drawdown_pct": round(dd, 2),
+                "trades": len(sl.get("trades") or []),
+                "total_fees": round(float(sl.get("total_fees") or 0.0), 2),
+                "positions": sl.get("positions") or {},
+                "attribution_counts": sl.get("attribution_counts") or {},
+            })
+        exp_lab_summary = {
+            "isolated_from_core_gate": True,
+            "start_date": (exp_ledger or {}).get("start_date"),
+            "latest_date": exp_latest.get("date"),
+            "trading_days": len(exp_marks),
+            "initial_capital": exp_cap,
+            "sleeves": exp_sleeves_out,
+            "signal": exp_signal,
+            "audit_available": bool(exp_audit),
+        }
+
     return {
         "paper_tracking": paper_summary,
         "forward_gate": evaluate_v6_forward_gate(paper_summary),
@@ -392,6 +435,7 @@ def load_v6_lab_snapshot(
         "b1_signal": b1,
         "c_signal": c_sig,
         "satellite_a_events": satellite_a_summary,
+        "experimental_lab": exp_lab_summary,
         "direction_comparison": cmp_doc,
         "walk_forward_audit": wf_audit,
         "stress_audit": stress_audit,
@@ -488,6 +532,26 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
         else:
             lines.append(
                 f"卫星 A 硬事件雷达：近 14 日暂未捕获新公告（去重池 {sat_a.get('seen_count', 0)} 条，后台静默扫描中）"
+            )
+
+    exp_lab = snapshot.get("experimental_lab")
+    if isinstance(exp_lab, dict) and exp_lab.get("sleeves"):
+        lines.append(
+            f"\n实验观察轨（纯个股独立对照，不入核心门禁 ｜ 共 {exp_lab.get('trading_days', 0)} 日）："
+        )
+        for sl in exp_lab.get("sleeves") or []:
+            holds = ", ".join(
+                f"{s}×{int(p.get('shares') or 0)}"
+                for s, p in (sl.get("positions") or {}).items()
+                if int(p.get("shares") or 0) > 0
+            ) or "空仓"
+            attr = sl.get("attribution_counts") or {}
+            attr_s = (
+                " ｜ 归因:" + ",".join(f"{k}={v}" for k, v in sorted(attr.items()))
+                if attr else ""
+            )
+            lines.append(
+                f"- [{sl.get('role')}] {sl['name']}：¥{sl['nav']:,.2f}（{sl['return_pct']:+.2f}% / 回撤 {sl['drawdown_pct']:.2f}%）｜ {holds}{attr_s}"
             )
 
     cmp_doc = snapshot.get("direction_comparison")

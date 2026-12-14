@@ -1,0 +1,190 @@
+# -*- coding: utf-8 -*-
+"""实验观察轨纯个股引擎（V1 价值 / T1 趋势突破+ATR止损 / S1 事件催化短波段）离线单元测试"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from quant_research.backtest.experimental_stock_strategies import (
+    EventSwingConfig,
+    TrendBreakoutConfig,
+    ValueConfig,
+    build_daily_indicator_store,
+    build_event_signal_calendar,
+    prepare_pit_value_records,
+    run_event_swing_backtest,
+    run_trend_breakout_backtest,
+    select_value_candidates_pit,
+)
+
+
+def _make_daily_series(
+    ts_code: str,
+    dates: list[str],
+    closes: list[float],
+    *,
+    opens: list[float] | None = None,
+    vols: list[float] | None = None,
+    amount_qian: float = 200000.0,
+) -> pd.DataFrame:
+    n = len(dates)
+    c = np.asarray(closes, dtype=np.float64)
+    o = np.asarray(opens, dtype=np.float64) if opens is not None else c.copy()
+    pre = np.concatenate([[c[0]], c[:-1]])
+    v = np.asarray(vols, dtype=np.float64) if vols is not None else np.full(n, 100000.0)
+    return pd.DataFrame({
+        "ts_code": [ts_code] * n,
+        "trade_date": dates,
+        "open": o.astype(np.float32),
+        "high": (np.maximum(o, c) * 1.01).astype(np.float32),
+        "low": (np.minimum(o, c) * 0.99).astype(np.float32),
+        "close": c.astype(np.float32),
+        "pre_close": pre.astype(np.float32),
+        "pct_chg": ((c / pre - 1.0) * 100.0).astype(np.float32),
+        "vol": v.astype(np.float32),
+        "amount": np.full(n, amount_qian, dtype=np.float32),
+        "adj_factor": np.ones(n, dtype=np.float32),
+    })
+
+
+def test_v1_pit_value_blocks_cyclical_negative_fcf_goodwill_and_future_ann_date():
+    # 600001: 连续 3 年正 FCF + 低商誉 + 低负债 → 必须入选
+    # 600002: 仅最近 1 年正 FCF（前两年负 FCF，典型周期顶峰）→ 必须淘汰
+    # 600003: 商誉/净资产 30% > 15% → 必须淘汰
+    # 600004: 2023 年报公告日为 20240430 > signal_date 20240331 → 严格 PIT 不得提前可见
+    inc_rows, cf_rows, bs_rows, fq_rows = [], [], [], []
+    for yr, ann in (("20211231", "20220420"), ("20221231", "20230420"), ("20231231", "20240320")):
+        for sym, fcf_capex, gw, custom_ann in (
+            ("600001.SH", 2e7, 1e7, ann),
+            ("600002.SH", 2e8 if yr != "20231231" else 2e7, 1e7, ann),
+            ("600003.SH", 2e7, 4e8, ann),
+            ("600004.SH", 2e7, 1e7, "20240430" if yr == "20231231" else ann),
+        ):
+            inc_rows.append({"ts_code": sym, "ann_date": custom_ann, "f_ann_date": custom_ann, "end_date": yr, "n_income_attr_p": 1e8})
+            cf_rows.append({"ts_code": sym, "ann_date": custom_ann, "f_ann_date": custom_ann, "end_date": yr, "n_cashflow_act": 1.2e8, "c_pay_acq_const_fiolta": fcf_capex})
+            bs_rows.append({
+                "ts_code": sym, "ann_date": custom_ann, "f_ann_date": custom_ann, "end_date": yr,
+                "total_assets": 2e9, "total_liab": 8e8, "goodwill": gw,
+                "money_cap": 5e8, "st_borr": 1e8, "lt_borr": 1e8, "bond_payable": 0.0,
+                "non_cur_liab_due_1y": 0.0, "total_hldr_eqy_exc_min_int": 1e9,
+            })
+            fq_rows.append({"ts_code": sym, "ann_date": custom_ann, "end_date": yr, "roe": 14.0, "roe_dt": 13.0, "roic": 12.0, "grossprofit_margin": 35.0, "debt_to_assets": 40.0})
+
+    pit = prepare_pit_value_records(
+        pd.DataFrame(inc_rows), pd.DataFrame(bs_rows), pd.DataFrame(cf_rows), pd.DataFrame(fq_rows)
+    )
+    db = pd.DataFrame([
+        {"ts_code": s, "pe_ttm": 12.0, "pb": 1.4, "total_mv": 1e6, "close": 10.0}
+        for s in ("600001.SH", "600002.SH", "600003.SH", "600004.SH")
+    ])
+    cands = select_value_candidates_pit(
+        "20240331",
+        db,
+        adj_price_now={},
+        adj_price_prev={},
+        pit_value=pit,
+        st_lookup={},
+        name_map={},
+        ind_map={s: f"行业{i}" for i, s in enumerate(("600001.SH", "600002.SH", "600003.SH", "600004.SH"))},
+        list_date_map={s: "20150101" for s in ("600001.SH", "600002.SH", "600003.SH", "600004.SH")},
+        cfg=ValueConfig(mode="fcf_3y", min_years_listed=3),
+    )
+    assert [c["ts_code"] for c in cands] == ["600001.SH"]
+
+
+def test_t1_trend_breakout_enforces_open_gap_skip_limit_down_lock_and_stop():
+    dates = [d.strftime("%Y%m%d") for d in pd.bdate_range("2024-01-02", periods=80)]
+    # 600100: 平盘 10.0 至第 65 天放量突破至 10.6，次日正常开盘 10.65 买入；第 70 天暴跌至 9.2 触发硬止损；
+    #         第 71 天开盘一字跌停（-10%）卖不出顺延至第 72 天正常开盘卖出
+    closes_a = [10.0] * 65 + [10.6, 10.7, 10.8, 10.5, 9.2, 8.28, 8.30] + [8.30] * 8
+    opens_a = list(closes_a)
+    opens_a[66] = 10.65          # 突破次日正常开盘（+0.47% < 5%）
+    opens_a[70] = 8.28           # 9.2 * 0.90 = 8.28 一字跌停（-10%），当日应禁止卖出
+    opens_a[71] = 8.20           # 次日解封正常开盘卖出
+    vols_a = [100000.0] * 65 + [220000.0] + [100000.0] * 14
+
+    # 600200: 同期突破但次日一字涨停（+10%），必须被跳过不追
+    closes_b = [10.0] * 65 + [10.8, 11.88] + [11.88] * 13
+    opens_b = list(closes_b)
+    opens_b[66] = 11.88          # +10% 一字涨停，必须跳过
+    vols_b = [100000.0] * 65 + [250000.0] + [100000.0] * 14
+
+    daily_df = pd.concat([
+        _make_daily_series("600100.SH", dates, closes_a, opens=opens_a, vols=vols_a),
+        _make_daily_series("600200.SH", dates, closes_b, opens=opens_b, vols=vols_b),
+    ], ignore_index=True)
+    csi_df = pd.DataFrame({
+        "ts_code": ["000300.SH"] * len(dates),
+        "trade_date": dates,
+        "close": np.linspace(3500.0, 3900.0, len(dates)),
+    })
+    store = build_daily_indicator_store(daily_df, csi_df, breakout_windows=(20,))
+    div_snap = {
+        "namechange": pd.DataFrame(columns=["ts_code", "name", "start_date", "end_date"]),
+        "stock_basic": pd.DataFrame([
+            {"ts_code": "600100.SH", "name": "示例甲", "industry": "机械"},
+            {"ts_code": "600200.SH", "name": "示例乙", "industry": "电子"},
+        ]),
+    }
+    q_lookup = {
+        "600100.SH": [("20230420", 12.0, 1e8)],
+        "600200.SH": [("20230420", 12.0, 1e8)],
+    }
+    res = run_trend_breakout_backtest(
+        store,
+        div_snap,
+        q_lookup,
+        TrendBreakoutConfig(top_k=2, breakout_window=20, regime_ma="ma20", hard_stop_pct=0.08),
+        start_date=dates[60],
+    )
+    buys = [t for t in res.trade_log if t["side"] == "BUY"]
+    sells = [t for t in res.trade_log if t["side"] == "SELL"]
+    # 600200 开盘涨停必须被跳过，仅买入 600100
+    assert [b["symbol"] for b in buys] == ["600100.SH"]
+    assert res.exit_attribution.get("limit_up_or_gap_skipped", 0) >= 1
+    # 600100 触发硬止损且遇到跌停锁死顺延卖出
+    assert len(sells) == 1
+    assert sells[0]["reason"] == "hard_stop"
+    assert sells[0]["date"] == dates[71]
+    assert res.exit_attribution.get("limit_down_blocked", 0) >= 1
+    assert all(b["shares"] % 100 == 0 and b["fee"] >= 5.0 for b in buys)
+
+
+def test_s1_event_calendar_zero_lookahead_and_repurchase_preplan_execution():
+    dates = [d.strftime("%Y%m%d") for d in pd.bdate_range("2024-01-02", periods=50)]
+    closes = [10.0] * 30 + [10.2, 10.5, 10.8] + [11.0] * 17
+    daily_df = _make_daily_series("600300.SH", dates, closes)
+    csi_df = pd.DataFrame({
+        "ts_code": ["000300.SH"] * len(dates),
+        "trade_date": dates,
+        "close": np.full(len(dates), 3600.0),
+    })
+    store = build_daily_indicator_store(daily_df, csi_df, breakout_windows=(20,))
+    ann_day = dates[29]
+    rp_df = pd.DataFrame([
+        {"ts_code": "600300.SH", "ann_date": ann_day, "proc": "预案", "amount": 0.0, "high_limit": 12.5},
+        {"ts_code": "600301.SH", "ann_date": ann_day, "proc": "实施", "amount": 5e8, "high_limit": 12.5},
+    ])
+    cfg = EventSwingConfig(event_mode="repurchase", max_hold_days=5)
+    cal = build_event_signal_calendar(dates, pd.DataFrame(), pd.DataFrame(), rp_df, cfg)
+    # 严禁使用事后回填 amount 或历史被改写为完成的实施行，只命中带 high_limit 的预案 600300.SH
+    assert ann_day in cal and [x[0] for x in cal[ann_day]] == ["600300.SH"]
+
+    div_snap = {
+        "namechange": pd.DataFrame(columns=["ts_code", "name", "start_date", "end_date"]),
+        "stock_basic": pd.DataFrame([{"ts_code": "600300.SH", "name": "示例丙", "industry": "化工"}]),
+    }
+    res = run_event_swing_backtest(
+        store,
+        div_snap,
+        {"forecast_all": pd.DataFrame()},
+        {"holdertrade_in": pd.DataFrame(), "repurchase": rp_df},
+        {"600300.SH": [("20230420", 10.0, 1e8)]},
+        cfg,
+        start_date=dates[25],
+    )
+    buys = [t for t in res.trade_log if t["side"] == "BUY"]
+    sells = [t for t in res.trade_log if t["side"] == "SELL"]
+    # 必须严格在 ann_date 之后的下一个交易日（dates[30]）开盘买入，杜绝当日偷看
+    assert len(buys) == 1 and buys[0]["date"] == dates[30]
+    assert len(sells) == 1 and sells[0]["reason"] == "holding_period_expired"
