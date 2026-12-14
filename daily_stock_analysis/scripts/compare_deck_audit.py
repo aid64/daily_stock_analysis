@@ -1362,6 +1362,20 @@ def main() -> int:
                 check("v6 前向门禁", "WARN", f"评估异常: {_gate_exc!r}")
         except Exception as _v6_exc:  # noqa: BLE001
             check("v6 前向台账", "WARN", f"解析失败: {_v6_exc!r}")
+    _exp_p = PROJECT_DIR / "output" / "v6_experimental_ledger.json"
+    if _exp_p.exists():
+        try:
+            _exp_d = json.loads(_exp_p.read_text(encoding="utf-8"))
+            _exp_marks = _exp_d.get("marks") or []
+            _exp_last = _exp_marks[-1].get("date") if _exp_marks else "空"
+            _exp_sleeves = len(_exp_d.get("sleeves") or {})
+            check(
+                "v6 实验观察轨",
+                "PASS",
+                f"latest={_exp_last} 共 {len(_exp_marks)} 交易日 · {_exp_sleeves} 赛道（物理隔离）",
+            )
+        except Exception as _exp_exc:  # noqa: BLE001
+            check("v6 实验观察轨", "WARN", f"解析失败: {_exp_exc!r}")
     _emit()
     n_fail = sum(1 for r in results if r["status"] == "FAIL")
     return 1 if n_fail else 0

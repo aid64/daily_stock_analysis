@@ -1188,7 +1188,13 @@ def _run_analysis_with_runtime_scheduler_lock(
     return bool(lock_acquired and task_result["ok"])
 
 
-def start_api_server(host: str, port: int, config: Config) -> None:
+def start_api_server(
+    host: str,
+    port: int,
+    config: Config,
+    *,
+    startup_timeout: float = 20.0,
+) -> None:
     """
     在后台线程启动 FastAPI 服务
 
@@ -1258,9 +1264,12 @@ def start_api_server(host: str, port: int, config: Config) -> None:
     thread = threading.Thread(target=run_server, daemon=True)
     thread.start()
 
-    timeout_seconds = 3.0
-    wait_deadline = time.time() + timeout_seconds
-    while time.time() < wait_deadline:
+    # Windows cold-start FastAPI lifespan (SQLite init + scheduler + background
+    # tasks) routinely takes 3.5-8s; a 3.0s cap tripped false timeouts and caused
+    # main() to skip start_bot_stream_clients() even while uvicorn came up 0.5s later.
+    timeout_seconds = max(0.05, float(startup_timeout))
+    wait_deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < wait_deadline:
         if startup_error:
             raise RuntimeError(
                 f"FastAPI server failed to start: {host}:{port}; {startup_error[0]}"

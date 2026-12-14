@@ -400,6 +400,65 @@ class MainScheduleModeTestCase(unittest.TestCase):
         self.assertTrue(callable(_CompatServer.instance.install_signal_handlers))
         self.assertTrue(_CompatServer.instance.started)
 
+    def test_start_api_server_default_timeout_and_slow_lifespan_recovery(self) -> None:
+        import inspect
+        import time as _time
+
+        sig = inspect.signature(main.start_api_server)
+        self.assertGreaterEqual(sig.parameters["startup_timeout"].default, 15.0)
+
+        config = self._make_config(log_level="INFO")
+
+        class _SlowStartServer:
+            def __init__(self, config):
+                self.config = config
+                self.started = False
+
+            def run(self) -> None:
+                _time.sleep(0.12)
+                self.started = True
+
+        class _HungServer:
+            def __init__(self, config):
+                self.config = config
+                self.started = False
+
+            def run(self) -> None:
+                _time.sleep(0.5)
+
+        class _FakeConfig:
+            def __init__(self, *args, **kwargs):
+                pass
+
+        class _UnusedSocket:
+            def bind(self, address):
+                pass
+
+            def close(self):
+                pass
+
+        with patch("socket.socket", return_value=_UnusedSocket()), \
+             patch.dict(
+                 "sys.modules",
+                 {
+                     "uvicorn": SimpleNamespace(Config=_FakeConfig, Server=_SlowStartServer),
+                     **_api_app_stub_modules(),
+                 },
+             ):
+            main.start_api_server("127.0.0.1", 8000, config, startup_timeout=1.0)
+
+        with patch("socket.socket", return_value=_UnusedSocket()), \
+             patch.dict(
+                 "sys.modules",
+                 {
+                     "uvicorn": SimpleNamespace(Config=_FakeConfig, Server=_HungServer),
+                     **_api_app_stub_modules(),
+                 },
+             ):
+            with self.assertRaises(RuntimeError) as caught:
+                main.start_api_server("127.0.0.1", 8000, config, startup_timeout=0.05)
+        self.assertIn("未完成启动", str(caught.exception))
+
     def test_schedule_mode_ignores_cli_stock_snapshot(self) -> None:
         args = self._make_args(schedule=True, stocks="600519,000001")
         config = self._make_config(schedule_enabled=False)
