@@ -65,6 +65,8 @@ def test_backup_includes_optional_v6_snapshots_and_audits(tmp_path):
     (quant / "output" / "dividend_pit_snapshot.pkl").write_bytes(b"divpit")
     (quant / "output" / "cross_asset_v6_latest_signal.json").write_text('{"selected": []}', encoding="utf-8")
     (quant / "output" / "v6_stress_audit.json").write_text('{"ok": true}', encoding="utf-8")
+    (quant / "output" / "experimental_stock_latest_signal.json").write_text('{"v1_e": {}}', encoding="utf-8")
+    (quant / "output" / "experimental_stock_audit_2019_2026.json").write_text('{"ok": true}', encoding="utf-8")
     assert _run(quant, deck, dest) == 0
     target = dest / "quant" / "2026-10-28"
     for name in (
@@ -72,11 +74,15 @@ def test_backup_includes_optional_v6_snapshots_and_audits(tmp_path):
         "dividend_pit_snapshot.pkl",
         "cross_asset_v6_latest_signal.json",
         "v6_stress_audit.json",
+        "experimental_stock_latest_signal.json",
+        "experimental_stock_audit_2019_2026.json",
     ):
         assert (target / name).is_file()
     manifest = (target / "QUANT_MANIFEST.txt").read_text(encoding="utf-8")
     assert mod._sha256(quant / "output" / "feeds_snapshot_v6_meta.json") in manifest
     assert mod._sha256(quant / "output" / "dividend_pit_snapshot.pkl") in manifest
+    assert mod._sha256(quant / "output" / "experimental_stock_latest_signal.json") in manifest
+    assert mod._sha256(quant / "output" / "experimental_stock_audit_2019_2026.json") in manifest
 
 
 def test_backup_retention_prunes_oldest_date_dirs_only(tmp_path):

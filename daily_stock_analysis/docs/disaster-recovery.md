@@ -3,14 +3,14 @@
 > 定位：账本与配置的单机备份对象、计划任务注册命令与三类崩溃场景的还原步骤
 > 状态：真源
 > 关联：[文档索引](INDEX.md)、[多策略对比盘](strategy-compare-deck.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-08
+> 最近修订：2026-12-14
 
 账户真源为单机单 SQLite（`data/stock_analysis.db`，含 `portfolio_*` 表与 append-only 审计），本文定义备份集合、计划任务与崩溃还原路径。
 
 ### 2026-12-08 灾备现状与量化快照闭环
 
-1. **备份集合与校验**：`scripts/backup_ledger.py` 已覆盖账户库、`.env`、`strategies.yaml`、`mandate.yaml`、`output/v6_paper_ledger.json`（含 `--verify` 结构校验与 `MANIFEST.txt` SHA-256）、`output/sse_trade_cal_cache.json`、`data/cache/event_arbitrage_state.json`、`data/feishu_dispatch.jsonl`、`output/decision_snapshot/`、`output/order_sheets/`、`output/simulation_ledger/` 与对比盘台账；`DSA_Ledger_Backup` 与 `DSA_ETF_Signal` 均走同步透传退出码包装。
-2. **保留期收紧与量化快照纳入收盘备份**：`backup_ledger.ps1`（08:30 晨间）保留最新 **1 份**（~177 MB），`backup_close.ps1`（17:25 收盘）保留最近 **3 份**账本全备（~637 MB），并在账本备份成功后自动追加调用 `scripts/backup_quant_snapshot.py` 向 `data/backups_close/quant/<日期>/` 保留最近 **2 份** SHA-256 校验量化快照（含 `convertible_pit.parquet`、`feeds_snapshot.pkl`、`feeds_snapshot_v6_meta.json`、`dividend_pit_snapshot.pkl`、v6.0 实时信号与四份审计 JSON，约 333 MB），本机总占用约 **1.15 GB**；同块物理硬盘的重复任务 `DSA_Offsite_Copy` 保持停用。
+1. **备份集合与校验**：`scripts/backup_ledger.py` 已覆盖账户库、`.env`、`strategies.yaml`、`mandate.yaml`、`output/v6_paper_ledger.json` 与 `output/v6_experimental_ledger.json`（均含 `--verify` 结构校验与 `MANIFEST.txt` SHA-256）、`output/sse_trade_cal_cache.json`、`data/cache/event_arbitrage_state.json`、`data/feishu_dispatch.jsonl`、`output/decision_snapshot/`、`output/order_sheets/`、`output/simulation_ledger/` 与对比盘台账；`DSA_Ledger_Backup` 与 `DSA_ETF_Signal` 均走同步透传退出码包装。
+2. **保留期收紧与量化快照纳入收盘备份**：`backup_ledger.ps1`（08:30 晨间）保留最新 **1 份**（~177 MB），`backup_close.ps1`（17:25 收盘）保留最近 **3 份**账本全备（~637 MB），并在账本备份成功后自动追加调用 `scripts/backup_quant_snapshot.py` 向 `data/backups_close/quant/<日期>/` 保留最近 **2 份** SHA-256 校验量化快照（含 `convertible_pit.parquet`、`feeds_snapshot.pkl`、`feeds_snapshot_v6_meta.json`、`dividend_pit_snapshot.pkl`、v6.0 与纯个股实验轨实时信号与审计 JSON，约 333 MB），本机总占用约 **1.15 GB**；同块物理硬盘的重复任务 `DSA_Offsite_Copy` 保持停用。
 3. **远端与离机状态**：代码与配置变更已推送至个人远端分支 `mirror/chore/tidy-structure`；运行态账本尚无真正物理隔离的外置盘/网盘目标，接入后修改 `scripts/backup_offsite_task.ps1` 的 `$Destination` 并重新启用 `DSA_Offsite_Copy` 即可。
 
 ## 一、备份什么、备在哪
@@ -24,7 +24,7 @@
 | 账户真源 | `data/stock_analysis.db` | 持仓/现金/交易/审计的唯一真源 |
 | 配置与凭据 | `.env` | 价格规则、飞书、LLM、数据源 key |
 | 策略注册表与账户约束 | `strategies.yaml`、`mandate.yaml`（仓库根） | 策略状态机与账户风控硬约束真源 |
-| v6.0 前向验证与运行缓存 | `output/v6_paper_ledger.json`、`output/sse_trade_cal_cache.json`、`data/cache/event_arbitrage_state.json` | 6 赛道前向纸面台账（含 `--verify` 校验与 SHA-256）、2026–2027 上交所休市缓存、卫星 A 14 日事件雷达 |
+| v6.0 前向验证与运行缓存 | `output/v6_paper_ledger.json`、`output/v6_experimental_ledger.json`、`output/sse_trade_cal_cache.json`、`data/cache/event_arbitrage_state.json` | 核心前向纸面台账与物理隔离纯个股实验台账（均含 `--verify` 校验与 SHA-256）、2026–2027 上交所休市缓存、卫星 A 14 日事件雷达 |
 | 决策快照归档 | `output/decision_snapshot/` | `/操作单 历史` 的审计留痕 |
 | 历史操作单与模拟账本 | `output/order_sheets/`、`output/simulation_ledger/` | 回填/对比与模拟账本依据 |
 | 对比盘台账 | `.scratch/dsa-strategy-validation/compare_strategies.json` | cohort 真源（prereg/marks/`_control`/活槽持仓）；`archive/cohort-manifest.jsonl`（如存在）一并备份。`ledger-seal-manifest.json` 属一次性封存证据，不在每日备份内 |

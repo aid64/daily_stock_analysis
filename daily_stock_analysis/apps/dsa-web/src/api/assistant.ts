@@ -187,6 +187,72 @@ export interface V6ForwardGate {
   summary: string;
 }
 
+export interface V6ExperimentalSleeve {
+  name: string;
+  role: string;
+  nav: number;
+  return_pct: number;
+  drawdown_pct: number;
+  trades: number;
+  total_fees: number;
+  positions: Record<string, { shares: number; avg_cost?: number; last_price?: number }>;
+  attribution_counts: Record<string, number>;
+}
+
+export interface V6ExperimentalValueCandidate {
+  symbol: string;
+  name?: string;
+  industry?: string;
+  close?: number;
+  pe_ttm?: number;
+  pb?: number;
+  net_cash_ratio_pct?: number;
+  fcf_yield_pct?: number;
+}
+
+export interface V6ExperimentalSignal {
+  schema_version?: string;
+  generated_at?: string;
+  source?: string;
+  data_as_of?: string;
+  v1_e?: {
+    rebalance_quarter?: string;
+    selected?: string[];
+    selected_details?: V6ExperimentalValueCandidate[];
+    top_candidates?: V6ExperimentalValueCandidate[];
+  } | null;
+  v1_d?: {
+    rebalance_quarter?: string;
+    selected?: string[];
+    selected_details?: V6ExperimentalValueCandidate[];
+    top_candidates?: V6ExperimentalValueCandidate[];
+  } | null;
+  t1_a?: {
+    role?: string;
+    regime_open?: boolean;
+    csi300_close?: number | null;
+    csi300_ma60?: number | null;
+    breakout_candidates?: Array<{
+      symbol: string;
+      name?: string;
+      close?: number;
+      vol_ratio?: number;
+      atr14?: number;
+    }>;
+  } | null;
+}
+
+export interface V6ExperimentalLab {
+  isolated_from_core_gate: boolean;
+  start_date: string | null;
+  latest_date: string | null;
+  trading_days: number;
+  initial_capital: number;
+  sleeves: V6ExperimentalSleeve[];
+  signal: V6ExperimentalSignal | null;
+  audit_available: boolean;
+}
+
 export interface V6LabSnapshot {
   paper_tracking: {
     start_date: string | null;
@@ -252,6 +318,7 @@ export interface V6LabSnapshot {
     }>;
   } | null;
   satellite_a_events?: V6SatelliteAEvents | null;
+  experimental_lab?: V6ExperimentalLab | null;
   direction_comparison: {
     dsr_n_trials?: number;
     strategies?: Record<string, V6DirectionRow>;

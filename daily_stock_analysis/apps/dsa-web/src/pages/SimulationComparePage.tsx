@@ -62,6 +62,20 @@ const CAPITAL_TIER_LABELS: Record<string, string> = {
   cap_200000: '¥20 万',
 };
 
+const EXP_ROLE_LABELS: Record<string, string> = {
+  value_candidate: '价值主选',
+  value_ab_control: '左侧对照',
+  aggressive_control: '激进对照',
+};
+
+const EXP_ATTR_LABELS: Record<string, string> = {
+  quarterly_rebalance: '季频换仓',
+  hard_stop: '硬止损',
+  atr_trailing_stop: 'ATR追踪止损',
+  limit_up_or_gap_skipped: '高开/涨停跳过',
+  limit_down_blocked: '跌停锁死',
+};
+
 const SLEEVE_CHART_SERIES: Array<{ key: string; label: string; color: string; dashed?: boolean }> = [
   { key: 'R1_保守固收+_债红金', label: 'R1保守固收+', color: '#14b8a6' },
   { key: 'E_真13k双仓_B1+C低价', label: 'R2真13k双仓', color: '#0ea5e9' },
@@ -116,6 +130,7 @@ export default function SimulationComparePage() {
   const b1Sig = v6Lab?.b1_signal ?? null;
   const cSig = v6Lab?.c_signal ?? null;
   const satA = v6Lab?.satellite_a_events ?? null;
+  const expLab = v6Lab?.experimental_lab ?? null;
   const dirRows = Object.entries(v6Lab?.direction_comparison?.strategies ?? {});
   const wfOos = v6Lab?.walk_forward_audit?.walk_forward_oos_2020_2026 ?? null;
   const bootCi = v6Lab?.walk_forward_audit?.block_bootstrap_95ci_2019_2026 ?? null;
@@ -528,6 +543,179 @@ export default function SimulationComparePage() {
                   近 14 日暂无新入库硬事件公告（东财全市场公告流已启用后台扫描，命中要约收购 / 现金选择权 / 吸收合并 / 主动退市后自动入库并标注主板权限；当前去重池 {satA.seen_count} 条）。
                 </p>
               )}
+            </Card>
+          ) : null}
+
+          {expLab ? (
+            <Card className="overflow-x-auto p-4 text-sm">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-semibold">
+                    纯个股实验观察轨（V1-E / V1-D / T1-A）
+                  </h2>
+                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                    独立台账 · 不入核心门禁
+                  </span>
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  {expLab.start_date ?? '待建账'} → {expLab.latest_date ?? '待建账'} · {expLab.trading_days} 交易日 · 每赛道 ¥{expLab.initial_capital.toLocaleString()}
+                </span>
+              </div>
+
+              {expLab.sleeves.length > 0 ? (
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b text-left text-muted-foreground">
+                      <th className="py-1.5 pr-3">实验赛道</th>
+                      <th className="py-1.5 pr-2 text-right whitespace-nowrap">最新净值</th>
+                      <th className="py-1.5 pr-2 text-right whitespace-nowrap">累计收益</th>
+                      <th className="py-1.5 pr-2 text-right whitespace-nowrap">当前回撤</th>
+                      <th className="py-1.5 pr-2 text-right whitespace-nowrap">交易 / 税费</th>
+                      <th className="py-1.5">持仓与归因统计</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {expLab.sleeves.map((sl) => {
+                      const holds = Object.entries(sl.positions || {})
+                        .filter(([, p]) => (p?.shares ?? 0) > 0)
+                        .map(([sym, p]) => `${sym}×${p.shares}`)
+                        .join(', ');
+                      const attrEntries = Object.entries(sl.attribution_counts || {}).filter(
+                        ([, count]) => typeof count === 'number' && count > 0,
+                      );
+                      const roleLabel = EXP_ROLE_LABELS[sl.role] ?? sl.role;
+                      const roleBadgeCls =
+                        sl.role === 'value_candidate'
+                          ? 'mr-1.5 inline-block rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300'
+                          : sl.role === 'aggressive_control'
+                            ? 'mr-1.5 inline-block rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400'
+                            : 'mr-1.5 inline-block rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-600 dark:text-sky-400';
+                      return (
+                        <tr key={sl.name} className="border-b last:border-0">
+                          <td className="py-1.5 pr-3 font-medium whitespace-nowrap">
+                            <span className={roleBadgeCls}>{roleLabel}</span>
+                            {sl.name}
+                          </td>
+                          <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                            ¥{sl.nav.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </td>
+                          <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                            {fmtSignedPct(sl.return_pct)}
+                          </td>
+                          <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                            {sl.drawdown_pct.toFixed(2)}%
+                          </td>
+                          <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                            {sl.trades}笔 / ¥{sl.total_fees.toFixed(1)}
+                          </td>
+                          <td className="py-1.5 text-muted-foreground">
+                            <span>{holds || '空仓现金'}</span>
+                            {attrEntries.length > 0 ? (
+                              <span className="ml-2 inline-flex flex-wrap gap-1">
+                                {attrEntries.map(([k, v]) => (
+                                  <span
+                                    key={k}
+                                    className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-foreground"
+                                  >
+                                    {EXP_ATTR_LABELS[k] ?? k}×{v}
+                                  </span>
+                                ))}
+                              </span>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  独立实验台账待建账（工作日 14:25 自动静默更新，记录纯个股净值与止损/涨跌停归因，不干扰核心 60 日晋级与熔断门禁）。
+                </p>
+              )}
+
+              {expLab.signal ? (
+                <div className="mt-3 grid gap-3 border-t pt-3 md:grid-cols-2">
+                  <div className="space-y-1 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold">
+                        深度净现金价值候选（{expLab.signal.v1_e?.rebalance_quarter ?? expLab.signal.v1_d?.rebalance_quarter ?? '-'}）
+                      </span>
+                      <span className="text-muted-foreground">
+                        截至 {expLab.signal.data_as_of ?? '-'}
+                      </span>
+                    </div>
+                    {(expLab.signal.v1_e?.selected_details ?? []).length > 0 ? (
+                      <div className="space-y-0.5">
+                        <span className="text-[11px] text-muted-foreground">V1-E（净现金 + 6M 正动量）：</span>
+                        {(expLab.signal.v1_e?.selected_details ?? []).map((item) => (
+                          <div key={`v1e-${item.symbol}`} className="flex items-center justify-between gap-2">
+                            <span className="font-medium">
+                              {item.name ?? item.symbol} ({item.symbol}{item.industry ? ` · ${item.industry}` : ''})
+                            </span>
+                            <span className="text-muted-foreground whitespace-nowrap">
+                              净现金 {typeof item.net_cash_ratio_pct === 'number' ? `${item.net_cash_ratio_pct.toFixed(1)}%` : '-'}
+                              {' · '}PB {typeof item.pb === 'number' ? item.pb.toFixed(2) : '-'}
+                              {' · '}FCF {typeof item.fcf_yield_pct === 'number' ? `${item.fcf_yield_pct.toFixed(1)}%` : '-'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                    {(expLab.signal.v1_d?.selected_details ?? []).length > 0 ? (
+                      <div className="pt-1 space-y-0.5">
+                        <span className="text-[11px] text-muted-foreground">V1-D（纯左侧 A/B 对照）：</span>
+                        {(expLab.signal.v1_d?.selected_details ?? []).map((item) => (
+                          <div key={`v1d-${item.symbol}`} className="flex items-center justify-between gap-2">
+                            <span className="font-medium">
+                              {item.name ?? item.symbol} ({item.symbol}{item.industry ? ` · ${item.industry}` : ''})
+                            </span>
+                            <span className="text-muted-foreground whitespace-nowrap">
+                              净现金 {typeof item.net_cash_ratio_pct === 'number' ? `${item.net_cash_ratio_pct.toFixed(1)}%` : '-'}
+                              {' · '}PB {typeof item.pb === 'number' ? item.pb.toFixed(2) : '-'}
+                              {' · '}FCF {typeof item.fcf_yield_pct === 'number' ? `${item.fcf_yield_pct.toFixed(1)}%` : '-'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {expLab.signal.t1_a ? (
+                    <div className="space-y-1 text-xs md:border-l md:pl-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold">T1-A 激进突破对照（沪深300 MA60 闸）</span>
+                        <span
+                          className={
+                            expLab.signal.t1_a.regime_open
+                              ? 'rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300'
+                              : 'rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground'
+                          }
+                        >
+                          {expLab.signal.t1_a.regime_open ? '开闸可建仓' : '关闸空仓防守'}
+                        </span>
+                      </div>
+                      <p className="text-muted-foreground">
+                        沪深300 收盘 {typeof expLab.signal.t1_a.csi300_close === 'number' ? expLab.signal.t1_a.csi300_close.toFixed(2) : '-'}
+                        {' / '}MA60 {typeof expLab.signal.t1_a.csi300_ma60 === 'number' ? expLab.signal.t1_a.csi300_ma60.toFixed(2) : '-'}
+                      </p>
+                      <p className="text-muted-foreground">
+                        今日突破候选：
+                        {(expLab.signal.t1_a.breakout_candidates ?? []).length > 0 ? (
+                          <span className="font-medium text-foreground">
+                            {(expLab.signal.t1_a.breakout_candidates ?? [])
+                              .slice(0, 4)
+                              .map((c) => `${c.name ?? c.symbol}(${c.symbol})`)
+                              .join('、')}
+                          </span>
+                        ) : (
+                          <span>无（当前维持空仓或等待止损触发归因）</span>
+                        )}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </Card>
           ) : null}
 

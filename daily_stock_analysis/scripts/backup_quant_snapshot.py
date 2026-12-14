@@ -71,6 +71,11 @@ def _sources(quant_root: Path, deck_root: Path, day: str) -> list[tuple[str, Pat
          quant_root / "output" / "v6_stress_audit.json", False),
         ("risk_spectrum_audit_2019_2026.json",
          quant_root / "output" / "risk_spectrum_audit_2019_2026.json", False),
+        # 纯个股实验观察轨信号与 8 年 PIT 审计摘要（可选轻量 JSON，存在即纳入 SHA-256 副本）
+        ("experimental_stock_latest_signal.json",
+         quant_root / "output" / "experimental_stock_latest_signal.json", False),
+        ("experimental_stock_audit_2019_2026.json",
+         quant_root / "output" / "experimental_stock_audit_2019_2026.json", False),
     ]
     return items
 

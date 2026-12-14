@@ -98,6 +98,11 @@ def test_backup_includes_v6_ledger_and_runtime_caches_with_verify(tmp_path, monk
         json.dumps({"start_date": "2026-12-04", "sleeves": {"B1": {}}, "marks": []}),
         encoding="utf-8",
     )
+    exp_ledger = project / "output" / "v6_experimental_ledger.json"
+    exp_ledger.write_text(
+        json.dumps({"start_date": "2026-12-14", "sleeves": {"V1-E": {}}, "marks": []}),
+        encoding="utf-8",
+    )
     (project / "output" / "sse_trade_cal_cache.json").write_text('{"2027": []}', encoding="utf-8")
     (project / "data" / "cache").mkdir(parents=True, exist_ok=True)
     (project / "data" / "cache" / "event_arbitrage_state.json").write_text(
@@ -106,19 +111,32 @@ def test_backup_includes_v6_ledger_and_runtime_caches_with_verify(tmp_path, monk
 
     day = mod.run_backup(verify=True)
     copied_v6 = day / "v6_paper_ledger.json"
+    copied_exp = day / "v6_experimental_ledger.json"
     assert copied_v6.is_file()
+    assert copied_exp.is_file()
     assert mod._verify_v6_ledger(copied_v6) is True
+    assert mod._verify_v6_ledger(copied_exp) is True
     assert (day / "sse_trade_cal_cache.json").is_file()
     assert (day / "event_arbitrage_state.json").is_file()
 
     manifest = (day / "MANIFEST.txt").read_text(encoding="utf-8")
     assert f"v6_paper_ledger_sha256={mod._sha256(copied_v6)}" in manifest
     assert f"v6_paper_ledger_bytes={copied_v6.stat().st_size}" in manifest
+    assert f"v6_experimental_ledger_sha256={mod._sha256(copied_exp)}" in manifest
+    assert f"v6_experimental_ledger_bytes={copied_exp.stat().st_size}" in manifest
 
 
 def test_backup_verify_rejects_broken_v6_ledger(tmp_path, monkeypatch):
     project, _ = _env(tmp_path, monkeypatch)
     (project / "output" / "v6_paper_ledger.json").write_text("{broken json", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        mod.run_backup(verify=True)
+    assert exc.value.code == 3
+
+
+def test_backup_verify_rejects_broken_experimental_ledger(tmp_path, monkeypatch):
+    project, _ = _env(tmp_path, monkeypatch)
+    (project / "output" / "v6_experimental_ledger.json").write_text("{broken json", encoding="utf-8")
     with pytest.raises(SystemExit) as exc:
         mod.run_backup(verify=True)
     assert exc.value.code == 3

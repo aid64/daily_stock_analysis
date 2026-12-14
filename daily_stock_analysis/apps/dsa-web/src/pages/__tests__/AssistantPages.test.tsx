@@ -227,6 +227,80 @@ describe('SimulationComparePage', () => {
           },
         ],
       },
+      experimental_lab: {
+        isolated_from_core_gate: true,
+        start_date: '2026-12-14',
+        latest_date: '2026-12-14',
+        trading_days: 1,
+        initial_capital: 13000,
+        sleeves: [
+          {
+            name: 'V1-E_深度净现金_6M动量',
+            role: 'value_candidate',
+            nav: 12980.5,
+            return_pct: -0.15,
+            drawdown_pct: -0.15,
+            trades: 2,
+            total_fees: 10.0,
+            positions: { '600694.SH': { shares: 400 }, '600987.SH': { shares: 900 } },
+            attribution_counts: { quarterly_rebalance: 1 },
+          },
+          {
+            name: 'T1-A_20日放量突破_ATR止损',
+            role: 'aggressive_control',
+            nav: 13000.0,
+            return_pct: 0.0,
+            drawdown_pct: 0.0,
+            trades: 0,
+            total_fees: 0.0,
+            positions: {},
+            attribution_counts: { hard_stop: 1 },
+          },
+        ],
+        signal: {
+          data_as_of: '2026-12-11',
+          v1_e: {
+            rebalance_quarter: '2026Q4',
+            selected: ['600694.SH', '600987.SH'],
+            selected_details: [
+              {
+                symbol: '600694.SH',
+                name: '大商股份',
+                industry: '百货',
+                close: 15.36,
+                pe_ttm: 12.9,
+                pb: 0.65,
+                net_cash_ratio_pct: 53.22,
+                fcf_yield_pct: 6.38,
+              },
+            ],
+          },
+          v1_d: {
+            rebalance_quarter: '2026Q4',
+            selected: ['600894.SH'],
+            selected_details: [
+              {
+                symbol: '600894.SH',
+                name: '广日股份',
+                industry: '运输设备',
+                close: 7.66,
+                pe_ttm: 11.23,
+                pb: 0.74,
+                net_cash_ratio_pct: 61.24,
+                fcf_yield_pct: 2.36,
+              },
+            ],
+          },
+          t1_a: {
+            role: 'experimental_control',
+            regime_open: false,
+            csi300_close: 3989.75,
+            csi300_ma60: 4152.01,
+            breakout_candidates: [],
+          },
+        },
+        audit_available: true,
+      },
       direction_comparison: {
         dsr_n_trials: 17,
         strategies: {
@@ -393,6 +467,15 @@ describe('SimulationComparePage', () => {
     expect(screen.getByText(/R1 \/ R4 \/ R5-E 机构级深度体检/)).toBeInTheDocument();
     expect(screen.getByText(/跨档位风险收益前沿/)).toBeInTheDocument();
     expect(screen.getByText('50% R1 + 50% D双引擎(25%B1+25%C3)')).toBeInTheDocument();
+
+    // 物理隔离纯个股实验观察轨（V1-E / V1-D / T1-A）与归因徽标均正常渲染
+    expect(screen.getByText(/纯个股实验观察轨（V1-E \/ V1-D \/ T1-A）/)).toBeInTheDocument();
+    expect(screen.getByText('独立台账 · 不入核心门禁')).toBeInTheDocument();
+    expect(screen.getByText('V1-E_深度净现金_6M动量')).toBeInTheDocument();
+    expect(screen.getByText('硬止损×1')).toBeInTheDocument();
+    expect(screen.getByText(/大商股份 \(600694\.SH · 百货\)/)).toBeInTheDocument();
+    expect(screen.getByText(/广日股份 \(600894\.SH · 运输设备\)/)).toBeInTheDocument();
+    expect(screen.getByText('关闸空仓防守')).toBeInTheDocument();
 
     // 可展开虚拟成交流水
     fireEvent.click(screen.getByText(/展开最近 1 笔虚拟成交/));

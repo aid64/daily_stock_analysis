@@ -195,6 +195,8 @@ def run_backup(retention: int = RETENTION_DEFAULT, verify: bool = False) -> Path
     _copy_if_exists(_OUTPUT / "simulation_ledger", day_dir / "simulation_ledger")
     v6_dst = day_dir / "v6_paper_ledger.json"
     v6_copied = _copy_if_exists(_OUTPUT / "v6_paper_ledger.json", v6_dst)
+    exp_dst = day_dir / "v6_experimental_ledger.json"
+    exp_copied = _copy_if_exists(_OUTPUT / "v6_experimental_ledger.json", exp_dst)
     _copy_if_exists(_OUTPUT / "sse_trade_cal_cache.json", day_dir / "sse_trade_cal_cache.json")
     _copy_if_exists(
         _PROJECT_ROOT / "data" / "cache" / "event_arbitrage_state.json",
@@ -216,6 +218,11 @@ def run_backup(retention: int = RETENTION_DEFAULT, verify: bool = False) -> Path
             f"v6_paper_ledger_bytes={v6_dst.stat().st_size}",
             f"v6_paper_ledger_sha256={_sha256(v6_dst)}",
         ]
+    if exp_copied:
+        manifest += [
+            f"v6_experimental_ledger_bytes={exp_dst.stat().st_size}",
+            f"v6_experimental_ledger_sha256={_sha256(exp_dst)}",
+        ]
     if deck_copied:
         manifest += [
             f"deck_ledger_bytes={deck_dst.stat().st_size}",
@@ -225,6 +232,8 @@ def run_backup(retention: int = RETENTION_DEFAULT, verify: bool = False) -> Path
 
     ok = _verify(db_dst) if verify else True
     if verify and v6_copied and not _verify_v6_ledger(v6_dst):
+        ok = False
+    if verify and exp_copied and not _verify_v6_ledger(exp_dst):
         ok = False
     if verify and deck_copied and not _verify_deck(deck_dst):
         ok = False
