@@ -35,6 +35,50 @@ from src.config import setup_env
 _INITIAL_PROCESS_ENV = dict(os.environ)
 setup_env()
 
+_CN_DIRECT_NO_PROXY_HOSTS = (
+    "localhost",
+    "127.0.0.1",
+    "::1",
+    "open.feishu.cn",
+    ".feishu.cn",
+    "feishu.cn",
+    "qt.gtimg.cn",
+    "api.waditu.com",
+    ".waditu.com",
+    ".eastmoney.com",
+    "hq.sinajs.cn",
+)
+
+
+def _ensure_cn_direct_no_proxy() -> str:
+    """Bypass dead/overseas local proxies for domestic CN & Feishu endpoints.
+
+    Also strips bracketed IPv6 tokens (e.g. ``[::1]``) that cause httpx/LiteLLM
+    to misparse port ``:1]`` while preserving ``::1`` and existing entries.
+    """
+    raw = ",".join(filter(None, (os.environ.get("NO_PROXY", ""), os.environ.get("no_proxy", ""))))
+    entries: List[str] = []
+    seen: set[str] = set()
+    for token in [*raw.split(","), *_CN_DIRECT_NO_PROXY_HOSTS]:
+        cleaned = token.strip()
+        if not cleaned:
+            continue
+        if cleaned.startswith("[") and cleaned.endswith("]"):
+            continue
+        lowered = cleaned.lower()
+        if lowered not in seen:
+            entries.append(cleaned)
+            seen.add(lowered)
+    merged = ",".join(entries)
+    os.environ["NO_PROXY"] = merged
+    if os.name != "nt":
+        os.environ["no_proxy"] = merged
+    return merged
+
+
+if os.getenv("GITHUB_ACTIONS") != "true":
+    _ensure_cn_direct_no_proxy()
+
 # 代理配置 - 通过 USE_PROXY 环境变量控制，默认关闭
 # GitHub Actions 环境自动跳过代理配置
 if os.getenv("GITHUB_ACTIONS") != "true" and os.getenv("USE_PROXY", "false").lower() == "true":

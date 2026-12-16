@@ -19,14 +19,26 @@ $ErrorActionPreference = "Stop"
 # sufficient for runtime pricing; set False explicitly if fresh costs matter.
 $env:LITELLM_LOCAL_MODEL_COST_MAP = "True"
 # Agent shells (Qoder/other) may inject [::1] into NO_PROXY; httpx/LiteLLM
-# parses it as an invalid port ':1]' and every LLM call fails. Keep the
-# bracketed IPv6 form out of the server environment (::1 remains covered).
-if ($env:NO_PROXY) {
-    $cleanNoProxy = @($env:NO_PROXY -split ',' | Where-Object {
-        $_.Trim() -and $_.Trim() -notmatch '^\[.*\]$'
-    })
-    $env:NO_PROXY = ($cleanNoProxy -join ',')
+# parses it as an invalid port ':1]' and every LLM call fails. Also bypass
+# dead/overseas local proxies for domestic CN & Feishu endpoints so Feishu
+# push/stream and domestic feeds stay online when a local proxy is stopped.
+$cnDirectNoProxy = @(
+    'localhost', '127.0.0.1', '::1',
+    'open.feishu.cn', '.feishu.cn', 'feishu.cn',
+    'qt.gtimg.cn', 'api.waditu.com', '.waditu.com',
+    '.eastmoney.com', 'hq.sinajs.cn'
+)
+$noProxyList = New-Object System.Collections.Generic.List[string]
+$noProxySeen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($item in @($env:NO_PROXY -split ',') + $cnDirectNoProxy) {
+    $trimmed = $item.Trim()
+    if (-not $trimmed) { continue }
+    if ($trimmed -match '^\[.*\]$') { continue }
+    if ($noProxySeen.Add($trimmed)) {
+        $noProxyList.Add($trimmed)
+    }
 }
+$env:NO_PROXY = ($noProxyList -join ',')
 $Port = 8000
 $ProjectRoot = Split-Path -Parent $PSScriptRoot   # scripts/ parent = daily_stock_analysis/
 $LogFile = Join-Path $ProjectRoot "logs\keepalive.log"

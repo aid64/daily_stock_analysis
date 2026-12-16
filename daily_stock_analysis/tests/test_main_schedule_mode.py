@@ -459,6 +459,51 @@ class MainScheduleModeTestCase(unittest.TestCase):
                 main.start_api_server("127.0.0.1", 8000, config, startup_timeout=0.05)
         self.assertIn("未完成启动", str(caught.exception))
 
+    def test_ensure_cn_direct_no_proxy_bypasses_feishu_and_cn_feeds_only(self) -> None:
+        import requests.utils
+
+        saved_upper = os.environ.get("NO_PROXY")
+        saved_lower = os.environ.get("no_proxy")
+        try:
+            os.environ["NO_PROXY"] = "[::1],custom.internal,open.feishu.cn"
+            if os.name != "nt":
+                os.environ.pop("no_proxy", None)
+            merged = main._ensure_cn_direct_no_proxy()
+            tokens = [t.strip().lower() for t in merged.split(",") if t.strip()]
+            self.assertNotIn("[::1]", tokens)
+            self.assertIn("::1", tokens)
+            self.assertIn("custom.internal", tokens)
+            self.assertEqual(tokens.count("open.feishu.cn"), 1)
+            self.assertTrue(
+                requests.utils.should_bypass_proxies(
+                    "https://open.feishu.cn/callback/ws/endpoint", no_proxy=None
+                )
+            )
+            self.assertTrue(
+                requests.utils.should_bypass_proxies(
+                    "https://np-anotice-stock.eastmoney.com/api/security/ann", no_proxy=None
+                )
+            )
+            self.assertTrue(
+                requests.utils.should_bypass_proxies("https://qt.gtimg.cn/q=sh510300", no_proxy=None)
+            )
+            self.assertTrue(
+                requests.utils.should_bypass_proxies("https://api.waditu.com", no_proxy=None)
+            )
+            self.assertFalse(
+                requests.utils.should_bypass_proxies("https://api.openai.com/v1/models", no_proxy=None)
+            )
+        finally:
+            if saved_upper is None:
+                os.environ.pop("NO_PROXY", None)
+            else:
+                os.environ["NO_PROXY"] = saved_upper
+            if os.name != "nt":
+                if saved_lower is None:
+                    os.environ.pop("no_proxy", None)
+                else:
+                    os.environ["no_proxy"] = saved_lower
+
     def test_schedule_mode_ignores_cli_stock_snapshot(self) -> None:
         args = self._make_args(schedule=True, stocks="600519,000001")
         config = self._make_config(schedule_enabled=False)
