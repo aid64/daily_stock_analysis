@@ -3064,17 +3064,38 @@ def north_rebalance(led: dict, px: dict, dry: bool) -> list[str]:
         return ["【异常】L_北向 信号计算失败, 持仓不变"]
 
 
-def _holder_period_frame(pro, period: str) -> pd.DataFrame:
-    """单报告期股东户数(ts_code, holder_num): 同股多次披露按 ann_date 取最新版本。
+_STK_HOLDER_PAGE_LIMIT = 5500
 
-    官方 doc_id=166: ann_date=公告日(可能晚于报告期), end_date=截止日, 同一报告期
-    可因更正/补充披露出现多行 → 不去重会产生同股重复候选(笛卡尔积)。"""
-    df = pro.call("stk_holdernumber", enddate=period,
-                  fields="ts_code,ann_date,end_date,holder_num", cache_ttl_days=30)
-    if df is None or df.empty:
+
+def _holder_period_frame(pro, period: str, *, as_of: str | None = None) -> pd.DataFrame:
+    """单报告期股东户数(ts_code, holder_num): 自动翻页防 5500 行截断，同股多次披露按 ann_date<=as_of 取最新。
+
+    官方 doc_id=166: 单次最多返回 5500 行（全市场单季约 6400+ 行，不翻页会静默截丢约 14% 标的）；
+    ann_date=公告日(可能晚于报告期), end_date=截止日, 同一报告期可因更正/补充披露出现多行。"""
+    pages: list[pd.DataFrame] = []
+    offset = 0
+    for _ in range(6):
+        call_kwargs: dict = {
+            "enddate": period,
+            "fields": "ts_code,ann_date,end_date,holder_num",
+            "cache_ttl_days": 30,
+        }
+        if offset > 0:
+            call_kwargs["offset"] = offset
+        chunk = pro.call("stk_holdernumber", **call_kwargs)
+        if chunk is None or chunk.empty:
+            break
+        pages.append(chunk)
+        if len(chunk) < _STK_HOLDER_PAGE_LIMIT:
+            break
+        offset += _STK_HOLDER_PAGE_LIMIT
+    if not pages:
         return pd.DataFrame(columns=["ts_code", "holder_num"])
-    df = df.copy()
+    df = pd.concat(pages, ignore_index=True)
     if "ann_date" in df.columns:
+        if as_of:
+            ann_s = df["ann_date"].fillna("").astype(str)
+            df = df[(ann_s == "") | (ann_s <= str(as_of))]
         # NaN 公告日按"最旧"处理(na_position=first), keep=last 确保取到最大真实 ann_date
         df = df.sort_values("ann_date", kind="stable", na_position="first")
     return df.drop_duplicates(subset=["ts_code"], keep="last")[["ts_code", "holder_num"]]
@@ -3083,15 +3104,16 @@ def _holder_period_frame(pro, period: str) -> pd.DataFrame:
 def holder_concentration_universe(top: int = 8) -> list[dict]:
     """M_筹码集中度候选: 最新报告期股东户数降幅≥10% 排序(筹码向主力集中)。
 
-    数据: tushare stk_holdernumber 按报告期全市场单次查询(季度频率, doc_id=166)。
+    数据: tushare stk_holdernumber 按报告期全市场分页查询(季度频率, doc_id=166)。
     过滤: ST/北交所/科创板; 流动性与市值约束在 px 层做。
     口径降级声明: 户数下降不必然等于"主力建仓"(可能只是散户离场), 低获利比例
     亦不等于安全区——cyq 仅作剔除"筹码已高位"的辅助筛, 不构成正向依据。"""
     pro = ts_client()
+    as_of = EX_DATE.strftime("%Y%m%d")
     cur_q = _latest_report_period(EX_DATE)
     prev_q = _prev_report_period(cur_q)
-    df = _holder_period_frame(pro, cur_q)
-    prev = _holder_period_frame(pro, prev_q)
+    df = _holder_period_frame(pro, cur_q, as_of=as_of)
+    prev = _holder_period_frame(pro, prev_q, as_of=as_of)
     if df.empty or prev.empty:
         # 报告期数据缺失多为数据源不可用；空列表会被注册表当成"成功无候选"，
         # 月度槽当月不再重试。显式抛出，由注册表按失败顺延。
@@ -3130,16 +3152,14 @@ def holder_concentration_universe(top: int = 8) -> list[dict]:
 
 
 def _latest_report_period(d: date) -> str:
-    """最近已披露完毕的报告期(披露截止≈季末后45天): 11/12月用Q3, 8/9/10月用Q2。"""
+    """最近已法定披露完毕的报告期: 11/12月用Q3(10-31截止), 9/10月用Q2(08-31截止), 5-8月用Q1(04-30截止)。"""
     y, mth = d.year, d.month
-    if mth >= 11:            # 三季报(0930)披露截止10-31 → 11月起可用
+    if mth >= 11:            # 三季报(0930)法定披露截止10-31 → 11月起全市场可用
         return f"{y}0930"
-    if mth >= 8:             # 中报(0630)披露截止08-31 → 8-10月用Q2
+    if mth >= 9:             # 中报(0630)法定披露截止08-31 → 9-10月全市场可用（8月初绝大部分中报尚未披露）
         return f"{y}0630"
-    if mth >= 5:             # 一季报(0331)披露截止04-30 → 5-7月用Q1
+    if mth >= 5:             # 一季报(0331)与上年年报(1231)法定披露截止04-30 → 5-8月用Q1 vs 上年年报
         return f"{y}0331"
-    if mth >= 2:             # 年报(1231)披露截止04-30前多数在3月, 保守2月起用上年Q3? — 年报预告多在1月
-        return f"{y-1}0930"
     return f"{y-1}0930"
 
 

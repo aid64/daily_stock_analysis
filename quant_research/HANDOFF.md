@@ -3,7 +3,7 @@
 > 定位：quant 子项目当前状态、实验可信度登记、已作废结论清单与 v6.0 研究主线的唯一真源
 > 状态：真源
 > 关联：[quant 文档索引](docs/INDEX.md)、[转债研究计划](docs/CB-RESEARCH-PLAN.md)、[DSA 文档中心](../daily_stock_analysis/docs/INDEX.md)、[v6.0 策略重构计划](../daily_stock_analysis/docs/REFACTOR-PLAN-STRATEGY-CENTRIC.md)、[文档编写规范](../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-08
+> 最近修订：2026-12-19
 
 配套文档：[CB-RESEARCH-PLAN.md](docs/CB-RESEARCH-PLAN.md)（转债研究计划）、[ROADMAP-V2.md](docs/ROADMAP-V2.md)（历史交付记录）、[ROADMAP.md](docs/ROADMAP.md)（深度审视参考）、[PRIMARY_SOURCE_RESEARCH.md](PRIMARY_SOURCE_RESEARCH.md)。
 
@@ -34,7 +34,8 @@
 | **R1（保守防御）** | **固收+迷你全天候（50% 城投债 `511220` + 25% `512890` + 25% `518880`）** | CAGR `+8.56%` / MDD `-8.63%` / Sharpe `1.43` / DSR `0.972`（`N=28`），8 年 11 笔费 ¥55 | 已签发 `intake` 晋级 `shadow` 并接入每日纸面台账 |
 | **R5-E（激进对照）** | **主板真高股息 9M 单票全仓 Top-1 (`high_dividend_momentum_9m_top1`)** | CAGR `+17.35%` / MDD `-35.24%` / Sharpe `0.65` / Leave-Top-3 `+6.09%`（唯一过关 R5） | 已签发 `intake` 晋级 `shadow`（高风险对照线） |
 | **R4（高波观察）** | **6 只纯进攻高波 ETF（创/科/芯/券/恒科/纳，不降波 + MA20）** | CAGR `+21.62%` / MDD `-41.02%` / Sh `0.91`（踩穿 `-40%` 门禁判 **FAIL**） | 仅作纸面高波动对照线，不签发晋级裁决 |
-| **已淘汰** | 纯 A 股 7 池 ETF（`+2.64%` / MDD `-59.7%`）、防雷转债高 YTM（`+3.02%` / DSR `0.197`）、旧 17 池慢动量、MWU+转债双低、**R5-A~D 无股息锚激进个股 Top-2（8 组全 FAIL）** | 跑输红利低波、样本外崩塌或 Leave-Top-3 变负（`-3.8% ~ -17.0%`） | 归档不推进实盘 |
+| **实验轨（价值储备）** | **V1-E 主板深度净现金 + 6M 正动量（季频 Top-2，物理隔离于核心 60 日门禁）** | CAGR `+24.39%` / MDD `-22.42%` / Leave-Top-3 `+21.20%` / `P(>512890)=94.5%` / 与 B1(`0.09`)/C3(`0.04`) 近零相关 | 独立台账 `v6_experimental_ledger.json` 静默观察（含 `V1-D` 纯左侧与 `T1-A` 突破对照） |
+| **已淘汰** | 纯 A 股 7 池 ETF（`+2.64%` / MDD `-59.7%`）、防雷转债高 YTM（`+3.02%` / DSR `0.197`）、旧 17 池慢动量、MWU+转债双低、**R5-A~D 无股息锚激进个股 Top-2（8 组全 FAIL）**、**T1 右侧趋势突破 / S1 事件短波段**、**`stk_holdernumber` 股东户数筹码集中度（28.87 万行 PIT 实证 4 组全 FAIL：旧对比盘 M 复刻版 CAGR 仅 `+2.88%` / MDD `-41.14%` / DSR `0.071` / Leave-Top-3 `-0.45%`，2023–26 下半场 4 组全负 `-2.15% ~ -25.58%`）** | 跑输红利低波、样本外/下半场崩塌或 Leave-Top-3 跌破门槛 | 归档不推进实盘（禁止因短期数十日纸面正收益破格晋级） |
 
 ### 0.3 跨项目契约现状
 

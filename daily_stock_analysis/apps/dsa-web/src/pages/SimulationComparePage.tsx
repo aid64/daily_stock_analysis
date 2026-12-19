@@ -249,8 +249,12 @@ export default function SimulationComparePage() {
                 <tbody>
                   {paper.sleeves.map((sl) => {
                     const holds = Object.entries(sl.positions || {})
-                      .map(([sym, p]) => `${sym}×${p.shares}`)
+                      .map(([sym, p]) => (p.shares > 0 ? `${sym}×${p.shares}` : sym))
                       .join(', ');
+                    const lateStartTag =
+                      sl.since_date && paper.start_date && sl.since_date !== paper.start_date
+                        ? `${sl.since_date.slice(5)} 起`
+                        : null;
                     return (
                       <tr key={sl.name} className="border-b last:border-0">
                         <td className="py-2 pr-3 font-medium">
@@ -270,6 +274,11 @@ export default function SimulationComparePage() {
                             </span>
                           ) : null}
                           {sl.name}
+                          {lateStartTag ? (
+                            <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] font-normal text-muted-foreground">
+                              {lateStartTag}
+                            </span>
+                          ) : null}
                         </td>
                         <td className="py-2 pr-3 text-right">¥{sl.nav.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
                         <td className="py-2 pr-3 text-right">{fmtSignedPct(sl.return_pct)}</td>
@@ -282,6 +291,30 @@ export default function SimulationComparePage() {
                   })}
                 </tbody>
               </table>
+              {paper.clean_window && paper.clean_window.returns_pct ? (
+                <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-muted/40 px-2.5 py-1.5 text-xs">
+                  <span className="font-medium text-foreground">
+                    同起跑线零前视窗口（{paper.clean_window.base_date} → {paper.clean_window.latest_date}，剔除护栏前{' '}
+                    {(paper.clean_window.legacy_postclose_fill_dates || []).length} 次盘后补单）：
+                  </span>
+                  {(
+                    [
+                      ['E真13k', 'E_真13k双仓_B1+C低价'],
+                      ['D双引擎', 'D_50_50_双引擎(合成)'],
+                      ['B1跨资产', 'B1_跨资产ETF_VolAdj'],
+                      ['C真高股息', 'C_主板真高股息9M_Top2'],
+                      ['R1固收+', 'R1_保守固收+_债红金'],
+                      ['红利512890', 'BENCH_红利低波512890'],
+                    ] as const
+                  )
+                    .filter(([, fullKey]) => typeof paper.clean_window?.returns_pct[fullKey] === 'number')
+                    .map(([shortLabel, fullKey]) => (
+                      <span key={fullKey} className="rounded bg-background/90 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                        {shortLabel} {fmtSignedPct(paper.clean_window!.returns_pct[fullKey])}
+                      </span>
+                    ))}
+                </div>
+              ) : null}
               {chartData.length >= 2 ? (
                 <div className="mt-4 border-t pt-3">
                   <div className="mb-2 flex items-baseline justify-between">

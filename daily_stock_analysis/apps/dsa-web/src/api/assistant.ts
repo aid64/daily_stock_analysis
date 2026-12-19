@@ -71,6 +71,7 @@ export interface OrderSheetSummary {
 export interface V6PaperSleeve {
   name: string;
   risk_tier?: string;
+  since_date?: string;
   nav: number;
   return_pct: number;
   excess_vs_div_pct: number;
@@ -78,6 +79,14 @@ export interface V6PaperSleeve {
   trades: number;
   total_fees: number;
   positions: Record<string, { shares: number; avg_cost?: number; last_price?: number }>;
+}
+
+export interface V6CleanWindow {
+  base_date: string;
+  latest_date: string;
+  trading_days: number;
+  legacy_postclose_fill_dates?: string[];
+  returns_pct: Record<string, number>;
 }
 
 export interface V6RiskSpectrumRow {
@@ -259,6 +268,8 @@ export interface V6LabSnapshot {
     latest_date: string | null;
     trading_days: number;
     initial_capital: number;
+    legacy_postclose_fill_dates?: string[];
+    clean_window?: V6CleanWindow | null;
     sleeves: V6PaperSleeve[];
     marks_series?: Array<{
       date: string;

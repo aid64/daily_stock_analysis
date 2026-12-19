@@ -3,7 +3,7 @@
 > 定位：2026-12-05 项目交接与架构总览，记录双项目契约、已完成重构与验证基线、运行态及后续纪律
 > 状态：参考（阶段交接快照，不替代运维真源）
 > 关联：[文档索引](INDEX.md)、[更新日志](CHANGELOG.md)、[策略中心重构计划 v6.0](REFACTOR-PLAN-STRATEGY-CENTRIC.md)、[多策略对比盘](strategy-compare-deck.md)、[策略目录](strategy-catalog.md)、[quant 交接](../../quant_research/HANDOFF.md)、[AGENTS.md](../../AGENTS.md)
-> 最近修订：2026-12-05
+> 最近修订：2026-12-19
 
 ## 1. 一句话定位
 
@@ -24,6 +24,7 @@
 | v6.0 C3 月度信号 | `quant_research/output/satellite_b_v6_latest_signal.json` | 由 `export_satellite_b_signal.py --live` 增量生成（含 `industry` 与 `max_per_industry=1`） |
 | 统计与对抗审计 | `quant_research/output/direction_comparison_2019_2026.json` / `v6_walk_forward_bootstrap_audit.json` / `v6_stress_audit.json` | `v6_lab_service.py` 只读聚合，供 Web `/assistant/compare` 与飞书 `/v6验证` 展示 |
 | 正式准入裁决 | `quant_research/output/strategy_intake/*.json` | schema `strategy_intake_verdict_v1`，`build_v6_intake_verdicts.py` 产出（`promotion_cap=shadow`），`strategy_intake.py` 幂等消费 |
+| 纯个股实验观察轨 | `quant_research/output/experimental_stock_latest_signal.json` / `experimental_stock_audit_2019_2026.json` | schema `experimental_stock_signal_v1`，独立台账 `v6_experimental_ledger.json`（不触碰核心 60 日门禁） |
 | 转债目标计划 | `quant_research/output/paper_tracking/current_plan.json` | schema `cb_current_plan_v2` |
 
 ## 3. 2026-12-05 运行态与已完成事项（Wave 1 / 2 / 3 全部闭环）
@@ -31,10 +32,10 @@
 ### 3.1 账户、服务与计划任务实况
 
 1. **真实账本与零实仓纪律**：活跃主账户 `id=3`（`A股主账户-v6`，`华泰证券(不免五)`）保持 **¥13,000.00 全现金空仓**；根 `strategies.yaml` 已将 B1（`etf_cross_asset_r2_momentum`）与 C3（`high_dividend_momentum_9m`）机器锁死于 `shadow`（`promotion_cap=shadow`），将旧 `etf_momentum` 与 `cb_ytm_floor` 落为 `rejected`。
-2. **静默六赛道前向纸面验证与熔断门禁**：`DSA_V6_CrossAsset_1430`（工作日 `14:25`，`LastTaskResult=0`，`.ps1` 纯 ASCII + 动态路径）默认 `--paper-ledger` 静默运行，逐日记录 `B1_跨资产ETF_VolAdj`、`C_主板真高股息9M_Top2`、`BENCH_红利低波512890`、`BENCH_沪深300_510300` 与 `E_真13k双仓_B1+C低价`（含 Tushare 股票 `dividend` + ETF `fund_div` 免税分红与自然日差别化红利税），由 `v6_lab_service.py` 实时合成第 6 条赛道 `D_50_50_双引擎(合成)` 并评估 `forward_gate`（观察期静默，仅触及 `-20%` 回撤熔断或满 `60` 日里程碑推送单次提醒）。
-3. **Web 实验室与飞书命令**：常驻服务健康运行于 `http://127.0.0.1:8000`；修复 `api/app.py` 嵌套 SPA 相对资源 MIME 白屏与 `apps/dsa-web/src/api/index.ts` `camelcaseKeys` 误转空表缺陷，左侧「交易 → 模拟对比」（`/assistant/compare`）集成六赛道净值曲线/成交流水、晋级门禁、卫星 A 硬事件雷达、牛熊互补/跨周期/资金规模表与飞书 `/v6验证` 共源，全链路实测通过。
-4. **对比盘减负与灾备**：对比盘已由 18 槽精简至 6 个活槽（退役 12 槽并停用 `DSA_Deck_Precompute`），`compare_deck_audit.py` 跳过退役槽误报且结论为 **`正常`**；`backup_ledger.py` 已覆盖 `v6_paper_ledger.json` 等全部关键账本；已替换 10 个假镜像测试、清理 9 张孤儿图片。
-5. **交易日历关注项**：`exchange-calendars`（`4.13.4`）覆盖至 `2026-12-31`，12 月下旬官方发布 2027 休市安排后需例行升级。
+2. **静默九曲线核心纸面验证 + 独立实验观察轨**：`DSA_V6_CrossAsset_1430`（工作日 `14:25`，`15:00` 后补跑自动降级 `--mark-only` 防前视）默认 `--paper-ledger` 静默运行，核心台账记录 `R1`/`E`/`B1`/`C`/`R4`/`R5` 与双基准共 8 条实测赛道并实时合成 `D_50_50_双引擎(合成)`（同步输出 `2026-12-10` 护栏后同起跑线净窗口 `clean_window`）；独立实验台账 `v6_experimental_ledger.json` 隔离追踪 `V1-E`/`V1-D`/`T1-A`。
+3. **Web 实验室、飞书命令与电源加固**：常驻服务健康运行于 `http://127.0.0.1:8000`（已配飞书与国内行情 `NO_PROXY` 直连白名单）；`scripts/power_daytime.ps1` 已覆盖全部电源方案的 AC/DC 唤醒定时器（`RTCWAKE=1`）与日间防二次休眠（`UNATTENDSLEEP=0`）；Web `/assistant/compare` 与飞书 `/v6验证` 共源展示核心九曲线、实验观察轨与已过滤期满噪声的卫星 A 硬事件雷达。
+4. **对比盘减负与灾备**：对比盘已由 18 槽精简至 6 个活槽（`M_筹码集中度` 已修复 `stk_holdernumber` 5,500 行分页截断并经 28.87 万行 8 年 PIT 审计证伪 `+2.88% CAGR / DSR 0.071`，仅留作数据管道对照，不晋级实盘），`compare_deck_audit.py` 34 项全绿（`正常`）。
+5. **2027 交易日历已核验**：`2026-12-19` 实测比对 Tushare 上交所 2027 全年 243 个开市日，`output/sse_trade_cal_cache.json` 100% 逐日吻合（跨年首交易日 `2027-01-04`）。
 
 ### 3.2 `quant_research/` 实证定论（统一 ¥13,000 + 华泰 ¥5 + 印花税 + 差别化红利税 + 0.2% 滑点，DSR `N=17`）
 

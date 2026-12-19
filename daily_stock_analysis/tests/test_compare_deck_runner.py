@@ -3111,3 +3111,39 @@ def test_classify_tender_offer_types():
     assert mod.classify_tender_offer(None) == "unknown"
     # 两者同时出现时 partial 优先（更保守：转人工）
     assert mod.classify_tender_offer("部分要约，非全面要约") == "partial"
+
+
+def test_holder_period_frame_paginates_5500_limit_and_enforces_ann_date_as_of():
+    """stk_holdernumber 单页满 5500 行时必须自动翻页，且严格过滤 ann_date > as_of 的事后修订行。"""
+    import pandas as pd
+
+    calls = []
+
+    class _FakePro:
+        def call(self, api_name, **kwargs):
+            calls.append((api_name, dict(kwargs)))
+            offset = kwargs.get("offset", 0)
+            if offset == 0:
+                rows = [
+                    {"ts_code": f"{i:06d}.SZ", "ann_date": "20261025", "end_date": "20260930", "holder_num": 10000 + i}
+                    for i in range(1, 5501)
+                ]
+                return pd.DataFrame(rows)
+            if offset == 5500:
+                return pd.DataFrame([
+                    {"ts_code": "601881.SH", "ann_date": "20261030", "end_date": "20260930", "holder_num": 130000},
+                    # 未来更正公告（20261205 > as_of 20261103）必须被过滤，保留 20261030 值
+                    {"ts_code": "601881.SH", "ann_date": "20261205", "end_date": "20260930", "holder_num": 99999},
+                ])
+            return pd.DataFrame()
+
+    df = mod._holder_period_frame(_FakePro(), "20260930", as_of="20261103")
+    assert len(calls) == 2 and calls[1][1].get("offset") == 5500
+    assert len(df) == 5501
+    row_601881 = df.loc[df["ts_code"] == "601881.SH", "holder_num"].iloc[0]
+    assert int(row_601881) == 130000
+
+    # 中报法定披露截止日为 8 月 31 日：8 月初仍应用 Q1 (0331)，9 月起才切 Q2 (0630)
+    assert mod._latest_report_period(date(2026, 8, 3)) == "20260331"
+    assert mod._latest_report_period(date(2026, 9, 1)) == "20260630"
+    assert mod._latest_report_period(date(2026, 11, 2)) == "20260930"

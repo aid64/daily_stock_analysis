@@ -98,9 +98,34 @@ describe('SimulationComparePage', () => {
         latest_date: '2026-12-04',
         trading_days: 1,
         initial_capital: 13000,
+        legacy_postclose_fill_dates: ['2026-12-04', '2026-12-09'],
+        clean_window: {
+          base_date: '2026-12-10',
+          latest_date: '2026-12-18',
+          trading_days: 7,
+          legacy_postclose_fill_dates: ['2026-12-04', '2026-12-09'],
+          returns_pct: {
+            'E_真13k双仓_B1+C低价': -1.81,
+            'C_主板真高股息9M_Top2': -0.57,
+            'BENCH_红利低波512890': -0.88,
+          },
+        },
         sleeves: [
           {
+            name: 'R1_保守固收+_债红金',
+            risk_tier: 'R1 保守',
+            since_date: '2026-12-08',
+            nav: 12804.62,
+            return_pct: -1.5,
+            excess_vs_div_pct: -0.46,
+            drawdown_pct: -1.5,
+            trades: 3,
+            total_fees: 15.0,
+            positions: { '511220.SH': { shares: 600 } },
+          },
+          {
             name: 'E_真13k双仓_B1+C低价',
+            since_date: '2026-12-04',
             nav: 12972.3,
             return_pct: -0.21,
             excess_vs_div_pct: -0.08,
@@ -108,6 +133,18 @@ describe('SimulationComparePage', () => {
             trades: 3,
             total_fees: 15.0,
             positions: { '159985.SZ': { shares: 2900 }, '601838.SH': { shares: 100 } },
+          },
+          {
+            name: 'D_50_50_双引擎(合成)',
+            risk_tier: 'R2 稳健',
+            since_date: '2026-12-04',
+            nav: 12999.23,
+            return_pct: -0.01,
+            excess_vs_div_pct: 1.01,
+            drawdown_pct: -1.2,
+            trades: 0,
+            total_fees: 0.0,
+            positions: { '50%B1+50%C': { shares: 0 } },
           },
         ],
         marks_series: [
@@ -476,6 +513,13 @@ describe('SimulationComparePage', () => {
     expect(screen.getByText(/大商股份 \(600694\.SH · 百货\)/)).toBeInTheDocument();
     expect(screen.getByText(/广日股份 \(600894\.SH · 运输设备\)/)).toBeInTheDocument();
     expect(screen.getByText('关闸空仓防守')).toBeInTheDocument();
+
+    // 晚建仓赛道起算徽标、合成赛道零份数去 ×0 与同起跑线零前视窗口均正常渲染
+    expect(screen.getByText('12-08 起')).toBeInTheDocument();
+    expect(screen.getByText('50%B1+50%C')).toBeInTheDocument();
+    expect(screen.queryByText('50%B1+50%C×0')).not.toBeInTheDocument();
+    expect(screen.getByText(/同起跑线零前视窗口（2026-12-10 → 2026-12-18/)).toBeInTheDocument();
+    expect(screen.getByText('C真高股息 -0.57%')).toBeInTheDocument();
 
     // 可展开虚拟成交流水
     fireEvent.click(screen.getByText(/展开最近 1 笔虚拟成交/));
