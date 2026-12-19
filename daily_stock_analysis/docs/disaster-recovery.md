@@ -3,15 +3,15 @@
 > 定位：账本与配置的单机备份对象、计划任务注册命令与三类崩溃场景的还原步骤
 > 状态：真源
 > 关联：[文档索引](INDEX.md)、[多策略对比盘](strategy-compare-deck.md)、[文档编写规范](DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-16
+> 最近修订：2026-12-19
 
 账户真源为单机单 SQLite（`data/stock_analysis.db`，含 `portfolio_*` 表与 append-only 审计），本文定义备份集合、计划任务与崩溃还原路径。
 
-### 2026-12-08 灾备现状与量化快照闭环
+### 2026-12-19 灾备现状与量化快照闭环
 
 1. **备份集合与校验**：`scripts/backup_ledger.py` 已覆盖账户库、`.env`、`strategies.yaml`、`mandate.yaml`、`output/v6_paper_ledger.json` 与 `output/v6_experimental_ledger.json`（均含 `--verify` 结构校验与 `MANIFEST.txt` SHA-256）、`output/sse_trade_cal_cache.json`、`data/cache/event_arbitrage_state.json`、`data/feishu_dispatch.jsonl`、`output/decision_snapshot/`、`output/order_sheets/`、`output/simulation_ledger/` 与对比盘台账；`DSA_Ledger_Backup` 与 `DSA_ETF_Signal` 均走同步透传退出码包装。
-2. **保留期收紧与量化快照纳入收盘备份**：`backup_ledger.ps1`（08:30 晨间）保留最新 **1 份**（~177 MB），`backup_close.ps1`（17:25 收盘）保留最近 **3 份**账本全备（~637 MB），并在账本备份成功后自动追加调用 `scripts/backup_quant_snapshot.py` 向 `data/backups_close/quant/<日期>/` 保留最近 **2 份** SHA-256 校验量化快照（含 `convertible_pit.parquet`、`feeds_snapshot.pkl`、`feeds_snapshot_v6_meta.json`、`dividend_pit_snapshot.pkl`、v6.0 与纯个股实验轨实时信号与审计 JSON，约 333 MB），本机总占用约 **1.15 GB**；同块物理硬盘的重复任务 `DSA_Offsite_Copy` 保持停用。
-3. **远端与离机状态**：代码与配置变更已推送至个人远端分支 `mirror/chore/tidy-structure`；运行态账本尚无真正物理隔离的外置盘/网盘目标，接入后修改 `scripts/backup_offsite_task.ps1` 的 `$Destination` 并重新启用 `DSA_Offsite_Copy` 即可。
+2. **保留期收紧与量化快照纳入收盘备份**：`backup_ledger.ps1`（08:30 晨间）保留最新 **1 份**（~185 MB），`backup_close.ps1`（17:25 收盘）保留最近 **3 份**账本全备，并在账本备份成功后自动追加调用 `scripts/backup_quant_snapshot.py` 向 `data/backups_close/quant/<日期>/` 保留最近 **2 份** SHA-256 校验量化快照（含 `convertible_pit.parquet`、`feeds_snapshot.pkl`、`feeds_snapshot_v6_meta.json`、全量分页无截断 `dividend_pit_snapshot.pkl`、v6.0 / 纯个股实验轨实时信号与全部 6 份审计 JSON，含 `chip_concentration_audit_2019_2026.json`，共 16 个文件）；同块物理硬盘的重复任务 `DSA_Offsite_Copy` 保持停用。`quant_research/data/pit/sse_trade_cal_cache.json` 与 `quant_research/output/experimental_daily_tail_cache.parquet` 均支持按需自动重建。
+3. **远端与调度状态**：代码与配置变更已推送至个人远端分支 `mirror/chore/tidy-structure`；`DSA_Deck_Intraday` 已收拢为周一至周五 `09:20–15:20` 且 `WakeToRun=False`（消除周末每 20 分钟无意义唤醒）；运行态账本尚无真正物理隔离的外置盘/网盘目标，接入后修改 `scripts/backup_offsite_task.ps1` 的 `$Destination` 并重新启用 `DSA_Offsite_Copy` 即可。
 
 ## 一、备份什么、备在哪
 

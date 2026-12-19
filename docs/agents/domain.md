@@ -3,7 +3,7 @@
 > 定位：定义仓库双项目边界、跨项目文件/子进程契约、已知耦合例外与本地任务命名约定
 > 状态：真源
 > 关联：[AGENTS.md](../../AGENTS.md)、[文档索引](../../daily_stock_analysis/docs/INDEX.md)、[quant 交接](../../quant_research/HANDOFF.md)、[文档编写规范](../../daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)
-> 最近修订：2026-12-14
+> 最近修订：2026-12-19
 
 ## 1. Repository Structure
 
@@ -12,6 +12,18 @@
 - `daily_stock_analysis/`：半自动交易助手与股票分析产品（API、Web、Desktop、报告、飞书通知与 Bot、模拟账本、对比盘）。
 - `quant_research/`：量化研究、历史数据、回测和策略验证（通过文件契约向 DSA 输出信号与裁决）。
 - **硬边界**：禁止跨项目 Python `import`；所有跨项目交互必须在下节登记。
+
+### 1.1 标准目录规范（Repository Directory Layout Standard）
+
+为保持仓库根与双子项目目录整洁、可追溯且不混入临时文件，所有新增或本机产物必须落入对应分层：
+
+| 位置 | 允许存放 | 禁止存放 |
+| --- | --- | --- |
+| 仓库根 `/` | 仅限仓库级元数据、治理与共享策略真源（`AGENTS.md`、`CLAUDE.md`、`README.md`、`LICENSE`、`SECURITY.md`、`CITATION.cff`、`.gitignore`、`.gitattributes`、`strategies.yaml`、`mandate.yaml`）与顶层目录（`daily_stock_analysis/`、`quant_research/`、`docs/`、`.github/`、`.claude/`） | 禁止散落一次性抓取 JSON、临时脚本、日志或环境备份文件（本机临时产物统一归入 `.scratch/`） |
+| `daily_stock_analysis/` 顶层 | 仅限主入口脚本与项目配置文件（`main.py`、`server.py`、`webui.py`、`pyproject.toml`、`requirements.txt`、`setup.cfg`、`.env.example`、`.dockerignore`、`SKILL.md`、`THIRD_PARTY_NOTICES.md`；本机 `.env` / `litellm_config.yaml` 不入库） | 禁止在顶层堆积历史 `.env.bak.*`（历史配置备份统一收口至 `data/backups/`）或临时验证脚本 |
+| `daily_stock_analysis/data/` & `output/` & `logs/` | 运行态数据库、热备（`data/backups/`、`data/backups_close/`）、前向纸面台账与滚动日志（均不入库） | 禁止提交至 Git |
+| `quant_research/output/` & `data/pit/` | 研究快照（`.pkl`/`.parquet`）、实时信号契约、审计 JSON/MD、85 日滚动尾部缓存（`experimental_daily_tail_cache.parquet`）与独立 SSE 交易日历缓存（`data/pit/sse_trade_cal_cache.json`）（均不入库） | 禁止将大文件快照或 `vendor/` 纳入 Git 跟踪 |
+| `.scratch/` | 本机一次性过程记录、临时排查归档（不入库） | 禁止长期当作代码或真源文档目录 |
 
 ## 2. Cross-Project Contracts
 
@@ -25,7 +37,7 @@
 | `quant_research/output/cross_asset_v6_latest_signal.json` | quant → dsa | 文件 | v6.0 跨资产集中动量 ETF 轮动（波动率风险调整 `Score/Vol`）最新 14:30 信号、华泰涨乐智能条件单参数、QDII 溢价拦截明细（`blocked_high_premium` 与缺实时 IOPV 时的 fail-closed `blocked_missing_premium`）及增量附加 `r4_aggressive_signal`（R4 纯进攻 6 池高波 ETF 对照信号，含 `qdii_substitutions`、`blocked_missing_premium` 与 `selected_ref_prices` 兜底参考价）；由 `daily_stock_analysis/scripts/run_v6_daily_1430.py` 导出账户+腾讯盘中现价/IOPV 溢价率至 `daily_stock_analysis/output/v6_live_portfolio.json`，再子进程触发 `quant_research/scripts/build_cross_asset_snapshot.py` 与 `run_cross_asset_v6.py --signal-only --portfolio-json ...` 生成，`render_v6_action_card.py` 与 `v6_paper_tracker.py` 只读消费 |
 | `quant_research/output/satellite_b_v6_latest_signal.json` | quant → dsa | 文件 | v6.0 Satellite B（A 股主板真高股息 `OCF>=NI & 分红<=NI` + 日成交额 `≥5000万` + 9M 正动量 Top-2，亦供 R5 激进单吊 Top-1 复用 `selected[0]`）最新月度前向信号；由 `quant_research/scripts/export_satellite_b_signal.py` 生成，`daily_stock_analysis/scripts/v6_paper_tracker.py` 与 `src/services/v6_lab_service.py` 只读消费 |
 | `quant_research/output/experimental_stock_latest_signal.json` & `experimental_stock_audit_2019_2026.json` | quant → dsa | 文件 | schema `experimental_stock_signal_v1`；独立纯个股实验观察轨信号（`V1-E` 深度净现金+6M动量季频、`V1-D` 深度净现金纯左侧季频、`T1-A` 20日放量突破+MA60+ATR2.5 负期望对照，含 `data_as_of` 与 ATR14 追踪止损参考）及 8 年归因审计 JSON；由 `quant_research/scripts/export_experimental_stock_signal.py` 与 `run_experimental_stock_audit.py` 生成，`daily_stock_analysis/scripts/v6_experimental_tracker.py`（独立台账 `output/v6_experimental_ledger.json`，绝不触碰核心 60 日台账/门禁）与 `src/services/v6_lab_service.py` 只读消费 |
-| `quant_research/output/direction_comparison_2019_2026.json`、`v6_walk_forward_bootstrap_audit.json`、`v6_stress_audit.json` & `risk_spectrum_audit_2019_2026.json` | quant → dsa | 文件 | 六大方向同口径 DSR 对比、Walk-Forward OOS / Block Bootstrap 95% CI、对抗式证伪压测与 R0–R5 多风险档位预注册回测/证伪审计结果（含 `tier_deep_audit`：R1/R4/R5-E 自助法 95% CI、牛熊月拆解、3×滑点/扩容压测与 R1→D→R5-E 跨档组合前沿）；由 `compare_all_directions.py` / `run_v6_walk_forward_audit.py` / `run_v6_stress_audit.py` / `run_risk_spectrum_audit.py` 生成，`src/services/v6_lab_service.py`（`/api/v1/assistant/v6-lab`、`/v6验证`、Web 实验室）只读消费 |
+| `quant_research/output/direction_comparison_2019_2026.json`、`v6_walk_forward_bootstrap_audit.json`、`v6_stress_audit.json`、`risk_spectrum_audit_2019_2026.json` & `chip_concentration_audit_2019_2026.json` | quant → dsa | 文件 | 六大方向同口径 DSR 对比、Walk-Forward OOS / Block Bootstrap 95% CI、对抗式证伪压测、R0–R5 多风险档位预注册审计（含 `tier_deep_audit`）与 28.87 万行股东户数筹码集中度 8 年 PIT 证伪审计；由对应审计脚本生成，`src/services/v6_lab_service.py` 与 `scripts/backup_quant_snapshot.py` 只读消费/归档 |
 | `quant_research/output/feeds_snapshot_v*.pkl` & `dividend_pit_snapshot.pkl` | 双向（见下） | 文件 | `scripts/compare_deck_runner.py` 读取并可触发 `quant_research/scripts/build_feeds_snapshot.py` 刷新；`scripts/backup_quant_snapshot.py` 打包备份全部 v6.0 量化快照、信号与审计 JSON（含 SHA-256 校验） |
 | runner / pipeline → quant 子进程 | dsa → quant | 子进程 | `compare_deck_runner.py` / `precompute_deck_signals.py` 调 `extract_mwu_targets.py`（stdout JSON，容忍非 JSON 前置日志）及 `run_paper_tracking.py --export-plan`；`daily_pipeline_service.py` / `scripts/refresh_pit.ps1` 调 `update_pit_tail.py`、`build_pit_snapshot.py`、`run_paper_tracking.py` |
 | `daily_stock_analysis/output/simulation_ledger/` | dsa 内部 | 文件 | 模拟账本（不跨项目） |

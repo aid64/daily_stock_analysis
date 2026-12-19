@@ -3,7 +3,7 @@
 > 定位：本仓库 AI 协作规则、双项目架构边界、v6.0 研究纪律与验证矩阵的唯一真源
 > 状态：真源
 > 关联：[文档索引](daily_stock_analysis/docs/INDEX.md)、[文档编写规范](daily_stock_analysis/docs/DOCUMENTATION-STANDARD.md)、[双项目边界](docs/agents/domain.md)、[v6.0 策略重构计划](daily_stock_analysis/docs/REFACTOR-PLAN-STRATEGY-CENTRIC.md)、[quant 交接](quant_research/HANDOFF.md)
-> 最近修订：2026-12-05
+> 最近修订：2026-12-19
 
 如果本文件与仓库中的脚本、工作流、代码现状不一致，以实际可执行内容为准，并在相关改动中顺手修正文档，避免规则继续漂移。
 
@@ -24,7 +24,7 @@
 - 默认稳定性优先于“顺手优化”；非当前任务直接需要的重构、抽象和基础设施迁移一律克制。
 - **v6.0 研究与实盘纪律（¥13,000 + 华泰不免五最低 ¥5 约束）**：
   - 所有策略回测必须计入真实华泰不免五最低 ¥5 佣金、100 股/份整手、印花税、A 股差别化红利税、往返滑点与零前视撮合（例如 09:30 开盘涨跌停闸不得读取 15:00 收盘 `pct_chg`）；
-  - ETF 日线快照必须优先使用官方复权因子（`tushare_qfq` + 原子落盘 + `cached_qfq` 防降级），严禁未复权拆分伪跳变污染动量信号；
+  - ETF 日线快照必须优先使用官方复权因子（`tushare_qfq` + 动态 4 年分片防 2028+ 截断 + 原子落盘 + `cached_qfq` 防降级），严禁未复权拆分伪跳变污染动量信号；所有 Tushare Pro 全市场批量/财务接口（`cashflow_vip` / `balancesheet_vip` / `income_vip` / `fina_indicator_vip` / `namechange` / `stk_holdernumber` 等）必须使用 `quant_research/core/tushare_pagination.py`（`limit=5000 + offset`）全量分页防静默行数截断；
   - 策略从研究推进到运行态必须走 `quant_research/output/strategy_intake/`（`strategy_intake_verdict_v1`）→ `src/services/strategy_intake.py` → `strategies.yaml`；在未满 3–6 个月独立前向纸面验证前保持 `promotion_cap=shadow`、默认静默纸面记账（不发实盘催单轰炸）。
 - **Web / Desktop 同源兼容硬约束**：
   - `apps/dsa-web/vite.config.ts` 为兼容 Electron `file://` 使用 `base: './'`，`api/app.py` 必须保障嵌套 SPA 路由（如 `/assistant/compare`）的 `./assets/*` 请求返回正确 JS/CSS MIME 与路径穿越防护；
@@ -83,8 +83,9 @@ python daily_stock_analysis/scripts/check_ai_assets.py
   - `quant_research/`（独立量化研究与审计子项目）：
     - `quant_research/backtest/cross_asset_etf.py`：B1 跨资产 9 池 `Score/Vol` 动量引擎 + 实时 IOPV 门控 + `QDII_SUBSTITUTE_CHAINS` 自动替补链
     - `quant_research/backtest/high_dividend_momentum.py`：C3 主板真高股息（`OCF>=NI & 分红<=NI` + 流动性 + 9M 动量 + `max_per_industry=1` + 09:30 零前视开盘闸 + 差别化红利税）PIT 引擎
+    - `quant_research/core/tushare_pagination.py`：Tushare Pro 统一 `limit=5000 + offset` 自动分页与退避重试器，根治全市场财务/更名/行情接口静默行数截断
     - `quant_research/core/experiments.py` & `core/holdout.py`：实验注册表（`status="operational"` 解耦运营心跳，真实试验数 `N` 用于 DSR 校正）与 Holdout 闸
-    - `scripts/`：快照构建（`build_cross_asset_snapshot.py`、`build_dividend_pit_snapshot.py`）、实盘信号导出（`run_cross_asset_v6.py`、`export_satellite_b_signal.py --live`）、统计与对抗审计（`compare_all_directions.py`、`run_v6_walk_forward_audit.py`、`run_v6_stress_audit.py`、`build_v6_intake_verdicts.py`）
+    - `scripts/`：快照构建（`build_cross_asset_snapshot.py`、`build_dividend_pit_snapshot.py`、`build_value_event_pit_snapshot.py`、`build_r5_pit_supplement.py`、`build_holder_pit_snapshot.py`）、实盘信号导出（`run_cross_asset_v6.py`、`export_satellite_b_signal.py --live`、`export_experimental_stock_signal.py --live`）、统计与对抗审计（`compare_all_directions.py`、`run_v6_walk_forward_audit.py`、`run_v6_stress_audit.py`、`run_risk_spectrum_audit.py`、`run_experimental_stock_audit.py`、`run_chip_concentration_audit.py`、`build_v6_intake_verdicts.py`）
     - `tests/`：离线量化单测集（`py -m pytest -q -m "not network"`）
 
 ## 4. 常用命令
