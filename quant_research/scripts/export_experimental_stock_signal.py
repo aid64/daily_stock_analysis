@@ -135,6 +135,7 @@ def _pick_top_with_buffer_and_industry(
 def build_experimental_signal_payload(
     *,
     signal_date: str,
+    rebalance_date: Optional[str] = None,
     db_df: pd.DataFrame,
     adj_now: Dict[str, float],
     adj_prev_6m: Dict[str, float],
@@ -190,8 +191,9 @@ def build_experimental_signal_payload(
             }
 
         by_sym = {str(c["ts_code"]): _fmt(c) for c in cands}
+        eff_rebalance_date = str(rebalance_date or signal_date).replace("-", "")
         return {
-            "rebalance_quarter": _quarter_key(signal_date),
+            "rebalance_quarter": _quarter_key(eff_rebalance_date),
             "selected": selected,
             "selected_details": [by_sym[s] for s in selected if s in by_sym],
             "top_candidates": [by_sym[str(c["ts_code"])] for c in cands[:10]],
@@ -299,7 +301,7 @@ def _refresh_live_data(
     div_snap: Dict[str, Any],
     daily_df: pd.DataFrame,
     csi300_df: pd.DataFrame,
-) -> tuple[str, pd.DataFrame, Dict[str, float], Dict[str, float], Dict[str, float], pd.DataFrame, pd.DataFrame]:
+) -> tuple[str, str, pd.DataFrame, Dict[str, float], Dict[str, float], Dict[str, float], pd.DataFrame, pd.DataFrame]:
     """轻量增量拉取至最近已完成交易日（严格 <= 昨日若盘中早于 15:30，杜绝同日收盘前视）。"""
     _ensure_cn_api_no_proxy()
     tok = _load_tushare_token()
@@ -312,8 +314,13 @@ def _refresh_live_data(
     start_cal = (today - timedelta(days=260)).strftime("%Y%m%d")
     end_cal = today.strftime("%Y%m%d")
     cal = _ts_call(pro.trade_cal, exchange="SSE", start_date=start_cal, end_date=end_cal, is_open="1")
-    tds = sorted(cal["cal_date"].astype(str).tolist())
-    # 15:30 之前剔除当日，严格取上一已完成交易日（t-1）
+    all_open_tds = sorted(cal["cal_date"].astype(str).tolist())
+    if not all_open_tds:
+        raise RuntimeError("交易日历为空")
+    # exec_td 表示当前执行归属交易日（例如 2027-01-04 14:25 归属 2027Q1），
+    # 而 last_td（signal_date）在 15:30 前严格锁定上一已完成交易日（20261231），兼顾零前视与跨季首日准点换仓。
+    exec_td = all_open_tds[-1]
+    tds = all_open_tds
     if time.localtime().tm_hour * 100 + time.localtime().tm_min < 1530:
         tds = [d for d in tds if d < end_cal]
     if len(tds) < 65:
@@ -367,7 +374,7 @@ def _refresh_live_data(
     else:
         adj_prev_6m = dict(zip(prev_day_df["ts_code"].astype(str), (prev_day_df["close"].astype(float) * prev_day_df["adj_factor"].astype(float))))
 
-    return last_td, db_df, adj_now, adj_prev_6m, amt_map, tail_df, csi_df
+    return last_td, exec_td, db_df, adj_now, adj_prev_6m, amt_map, tail_df, csi_df
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -390,13 +397,14 @@ def main(argv: list[str] | None = None) -> int:
     t1_a_holds = [s.strip() for s in args.t1_a_holds.split(",") if s.strip()]
 
     if args.live:
-        sig_d, db_df, adj_now, adj_prev_6m, amt_map, tail_df, csi_df = _refresh_live_data(
+        sig_d, exec_d, db_df, adj_now, adj_prev_6m, amt_map, tail_df, csi_df = _refresh_live_data(
             div_snap, daily_df, csi300_df
         )
         src_tag = "tushare_live_incremental"
     else:
         latest_mp = div_snap["month_pairs"][-1]
         sig_d = latest_mp["signal_date"]
+        exec_d = str(latest_mp.get("exec_date") or sig_d)
         db_df = div_snap["daily_basic"][sig_d]
         d_now = div_snap["daily"][sig_d]
         a_now = div_snap["adj_factor"][sig_d]
@@ -413,6 +421,7 @@ def main(argv: list[str] | None = None) -> int:
 
     payload = build_experimental_signal_payload(
         signal_date=sig_d,
+        rebalance_date=exec_d,
         db_df=db_df,
         adj_now=adj_now,
         adj_prev_6m=adj_prev_6m,

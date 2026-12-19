@@ -13,7 +13,10 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from src.services.event_arbitrage_monitor import is_noise_announcement_title
+
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_LEGACY_POSTCLOSE_FILL_DATES: tuple[str, ...] = ("2026-12-04", "2026-12-09")
 _REPO_ROOT = _PROJECT_ROOT.parent
 
 PAPER_LEDGER_PATH = _PROJECT_ROOT / "output" / "v6_paper_ledger.json"
@@ -272,19 +275,35 @@ def load_v6_lab_snapshot(
         marks = ledger.get("marks") or []
         latest = marks[-1] if marks else {}
         navs = latest.get("nav") or {}
-        bench_ret = (float(navs.get("BENCH_红利低波512890", cap)) / cap - 1.0) * 100.0 if cap > 0 else 0.0
+        latest_bench_nav = float(navs.get("BENCH_红利低波512890", cap))
+        bench_ret = (latest_bench_nav / cap - 1.0) * 100.0 if cap > 0 else 0.0
         sleeves_out = []
         for name, sl in (ledger.get("sleeves") or {}).items():
             nav = float(navs.get(name, sl.get("cash") or cap))
             ret = (nav / cap - 1.0) * 100.0 if cap > 0 else 0.0
             peak = max(float(sl.get("equity_peak") or cap), cap)
             dd = (nav / peak - 1.0) * 100.0 if peak > 0 else 0.0
+            first_idx = next(
+                (i for i, m in enumerate(marks) if name in (m.get("nav") or {})),
+                0,
+            )
+            since_date = (
+                str(marks[first_idx].get("date") or ledger.get("start_date") or "")
+                if marks
+                else str(ledger.get("start_date") or "")
+            )
+            if first_idx > 0 and marks:
+                bench_base = float((marks[first_idx].get("nav") or {}).get("BENCH_红利低波512890") or cap)
+                aligned_bench_ret = (latest_bench_nav / bench_base - 1.0) * 100.0 if bench_base > 0 else bench_ret
+            else:
+                aligned_bench_ret = bench_ret
             sleeves_out.append({
                 "name": name,
                 "risk_tier": SLEEVE_RISK_TIERS.get(name, "未分级"),
+                "since_date": since_date,
                 "nav": round(nav, 2),
                 "return_pct": round(ret, 2),
-                "excess_vs_div_pct": round(ret - bench_ret, 2),
+                "excess_vs_div_pct": round(ret - aligned_bench_ret, 2),
                 "drawdown_pct": round(dd, 2),
                 "trades": len(sl.get("trades") or []),
                 "total_fees": round(float(sl.get("total_fees") or 0.0), 2),
@@ -316,6 +335,7 @@ def load_v6_lab_snapshot(
                 {
                     "name": "D_50_50_双引擎(合成)",
                     "risk_tier": SLEEVE_RISK_TIERS["D_50_50_双引擎(合成)"],
+                    "since_date": str(marks[0].get("date") or ledger.get("start_date") or ""),
                     "nav": round(d_nav, 2),
                     "return_pct": round(d_ret, 2),
                     "excess_vs_div_pct": round(d_ret - bench_ret, 2),
@@ -360,11 +380,57 @@ def load_v6_lab_snapshot(
                 })
         recent_trades.sort(key=lambda r: (r["date"], r["sleeve"], r["symbol"]), reverse=True)
 
+        # 只读识别早于 2026-12-10 防前视护栏上线前的历史盘后同日补单标记（不篡改原始账本）
+        legacy_postclose_dates = [
+            str(m.get("date"))
+            for m in marks
+            if str(m.get("date") or "") in _LEGACY_POSTCLOSE_FILL_DATES
+            and not m.get("same_bar_deferred")
+            and not m.get("mark_only")
+        ]
+        clean_window: Optional[Dict[str, Any]] = None
+        if legacy_postclose_dates and len(marks) >= 2:
+            last_legacy = max(legacy_postclose_dates)
+            base_idx = next(
+                (i for i, m in enumerate(marks) if str(m.get("date") or "") > last_legacy),
+                None,
+            )
+            if base_idx is not None and base_idx < len(marks) - 1:
+                base_mark = marks[base_idx]
+                base_date = str(base_mark.get("date") or "")
+                base_navs = base_mark.get("nav") or {}
+                clean_rets: Dict[str, float] = {}
+                for sl_name, raw_end in navs.items():
+                    if sl_name not in base_navs:
+                        continue
+                    try:
+                        b_val = float(base_navs[sl_name])
+                        e_val = float(raw_end)
+                    except (TypeError, ValueError):
+                        continue
+                    if b_val > 0:
+                        clean_rets[str(sl_name)] = round((e_val / b_val - 1.0) * 100.0, 2)
+                latest_d_key = str(latest.get("date") or "")
+                if base_date in d_series_nav and latest_d_key in d_series_nav and d_series_nav[base_date] > 0:
+                    clean_rets["D_50_50_双引擎(合成)"] = round(
+                        (d_series_nav[latest_d_key] / d_series_nav[base_date] - 1.0) * 100.0,
+                        2,
+                    )
+                clean_window = {
+                    "base_date": base_date,
+                    "latest_date": latest_d_key,
+                    "trading_days": len(marks) - base_idx,
+                    "legacy_postclose_fill_dates": legacy_postclose_dates,
+                    "returns_pct": clean_rets,
+                }
+
         paper_summary = {
             "start_date": ledger.get("start_date"),
             "latest_date": latest.get("date"),
             "trading_days": len(marks),
             "initial_capital": cap,
+            "legacy_postclose_fill_dates": legacy_postclose_dates,
+            "clean_window": clean_window,
             "sleeves": sleeves_out,
             "marks_series": marks_series,
             "recent_trades": recent_trades[:20],
@@ -382,7 +448,10 @@ def load_v6_lab_snapshot(
     if event_state:
         raw_seen = event_state.get("seen") if isinstance(event_state.get("seen"), dict) else {}
         raw_recent = event_state.get("recent_events") if isinstance(event_state.get("recent_events"), list) else []
-        cleaned_events = [dict(e) for e in raw_recent if isinstance(e, dict)]
+        cleaned_events = [
+            dict(e) for e in raw_recent
+            if isinstance(e, dict) and not is_noise_announcement_title(str(e.get("title") or ""))
+        ]
         satellite_a_summary = {
             "state_available": True,
             "last_scan_at": event_state.get("last_scan_at"),
@@ -461,6 +530,27 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
             lines.append(
                 f"- {tier_tag}{sl['name']}：¥{sl['nav']:,.2f}（{sl['return_pct']:+.2f}% ｜ 超额红利 {sl['excess_vs_div_pct']:+.2f}%）｜ {holds}"
             )
+        cw = paper.get("clean_window")
+        if isinstance(cw, dict) and isinstance(cw.get("returns_pct"), dict):
+            cr = cw["returns_pct"]
+            cw_parts = [
+                f"{short} {cr[full]:+.2f}%"
+                for short, full in (
+                    ("E", "E_真13k双仓_B1+C低价"),
+                    ("D", "D_50_50_双引擎(合成)"),
+                    ("B1", "B1_跨资产ETF_VolAdj"),
+                    ("C", "C_主板真高股息9M_Top2"),
+                    ("R1", "R1_保守固收+_债红金"),
+                    ("红利512890", "BENCH_红利低波512890"),
+                )
+                if full in cr
+            ]
+            if cw_parts:
+                lines.append(
+                    f"同起跑线零前视窗口（{cw.get('base_date')} → {cw.get('latest_date')}，"
+                    f"剔除护栏前 {len(cw.get('legacy_postclose_fill_dates') or [])} 次盘后补单）："
+                    + " ｜ ".join(cw_parts)
+                )
         gate = snapshot.get("forward_gate")
         if isinstance(gate, dict):
             lines.append(f"晋级门禁 [{gate.get('status_label')}]：{gate.get('summary')}")

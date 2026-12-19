@@ -754,3 +754,108 @@ def test_apply_signal_fallback_quotes_protects_held_last_price_and_direct_proxy_
     monkeypatch.setattr(mod.urllib.request, "build_opener", lambda *a, **kw: _FakeOpener())
     req = mod.urllib.request.Request("https://qt.gtimg.cn/q=sh512890")
     assert mod._urlopen_with_direct_fallback(req, timeout=3.0) == b"ok-direct"
+
+
+def test_v6_lab_aligns_late_sleeve_excess_and_exposes_clean_window(tmp_path):
+    """晚建仓赛道（如 12-08 建仓的 R1）超额必须按同日红利净值对齐，且只读输出护栏后同起跑线净窗口。"""
+    import json
+    from src.services.v6_lab_service import load_v6_lab_snapshot, render_v6_lab_text
+
+    ledger_path = tmp_path / "v6_paper_ledger.json"
+    ledger_path.write_text(
+        json.dumps(
+            {
+                "initial_capital": 13000.0,
+                "start_date": "2026-12-04",
+                "sleeves": {
+                    "B1_跨资产ETF_VolAdj": {"cash": 100.0, "equity_peak": 13100.0, "total_fees": 10.0, "positions": {}, "trades": []},
+                    "C_主板真高股息9M_Top2": {"cash": 100.0, "equity_peak": 13300.0, "total_fees": 10.0, "positions": {}, "trades": []},
+                    "E_真13k双仓_B1+C低价": {"cash": 100.0, "equity_peak": 13200.0, "total_fees": 15.0, "positions": {}, "trades": []},
+                    "R1_保守固收+_债红金": {"cash": 100.0, "equity_peak": 13000.0, "total_fees": 15.0, "positions": {}, "trades": []},
+                    "BENCH_红利低波512890": {"cash": 0.0, "equity_peak": 13260.0, "total_fees": 5.0, "positions": {}, "trades": []},
+                },
+                "marks": [
+                    {
+                        "date": "2026-12-04",
+                        "nav": {
+                            "B1_跨资产ETF_VolAdj": 13000.0,
+                            "C_主板真高股息9M_Top2": 13000.0,
+                            "E_真13k双仓_B1+C低价": 13000.0,
+                            "BENCH_红利低波512890": 13000.0,
+                        },
+                    },
+                    {
+                        "date": "2026-12-08",
+                        "nav": {
+                            "B1_跨资产ETF_VolAdj": 13130.0,
+                            "C_主板真高股息9M_Top2": 13260.0,
+                            "E_真13k双仓_B1+C低价": 13195.0,
+                            "R1_保守固收+_债红金": 13000.0,
+                            "BENCH_红利低波512890": 13260.0,  # 12-04→12-08 已涨 +2.00%
+                        },
+                    },
+                    {
+                        "date": "2026-12-09",
+                        "nav": {
+                            "B1_跨资产ETF_VolAdj": 12900.0,
+                            "C_主板真高股息9M_Top2": 13200.0,
+                            "E_真13k双仓_B1+C低价": 13050.0,
+                            "R1_保守固收+_债红金": 12950.0,
+                            "BENCH_红利低波512890": 13000.0,
+                        },
+                    },
+                    {
+                        "date": "2026-12-10",
+                        "same_bar_deferred": True,
+                        "nav": {
+                            "B1_跨资产ETF_VolAdj": 12800.0,
+                            "C_主板真高股息9M_Top2": 13100.0,
+                            "E_真13k双仓_B1+C低价": 12950.0,
+                            "R1_保守固收+_债红金": 12900.0,
+                            "BENCH_红利低波512890": 13000.0,
+                        },
+                    },
+                    {
+                        "date": "2026-12-18",
+                        "nav": {
+                            "B1_跨资产ETF_VolAdj": 13056.0,   # 较 12-10 +2.00%
+                            "C_主板真高股息9M_Top2": 13231.0,  # 较 12-10 +1.00%
+                            "E_真13k双仓_B1+C低价": 13079.5,   # 较 12-10 +1.00%
+                            "R1_保守固收+_债红金": 13000.0,    # 累计 0.00%（自 12-08 起）
+                            "BENCH_红利低波512890": 12994.8,   # 较 12-08 (13260) 跌 -2.00%，较 12-04 约 -0.04%
+                        },
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    missing = tmp_path / "none.json"
+    snap = load_v6_lab_snapshot(
+        paper_ledger_path=ledger_path,
+        b1_signal_path=missing,
+        c_signal_path=missing,
+        direction_cmp_path=missing,
+        wf_audit_path=missing,
+        stress_audit_path=missing,
+        risk_spectrum_audit_path=missing,
+        event_arbitrage_state_path=missing,
+        experimental_ledger_path=missing,
+        experimental_signal_path=missing,
+        experimental_audit_path=missing,
+    )
+    paper = snap["paper_tracking"]
+    assert paper["legacy_postclose_fill_dates"] == ["2026-12-04", "2026-12-09"]
+    by_name = {s["name"]: s for s in paper["sleeves"]}
+    # R1 在 12-08 才建账：累计 0.00%，同期 512890 从 13260 跌至 12994.8（-2.00%），故超额应为 +2.00% 而非 +0.04%
+    assert by_name["R1_保守固收+_债红金"]["since_date"] == "2026-12-08"
+    assert by_name["R1_保守固收+_债红金"]["excess_vs_div_pct"] == 2.0
+
+    cw = paper["clean_window"]
+    assert cw["base_date"] == "2026-12-10"
+    assert cw["latest_date"] == "2026-12-18"
+    assert cw["returns_pct"]["B1_跨资产ETF_VolAdj"] == 2.0
+    assert cw["returns_pct"]["C_主板真高股息9M_Top2"] == 1.0
+    txt = render_v6_lab_text(snap)
+    assert "同起跑线零前视窗口（2026-12-10 → 2026-12-18" in txt

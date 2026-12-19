@@ -46,9 +46,37 @@ EVENT_KEYWORDS: tuple[str, ...] = (
 NOISE_PATTERNS: tuple[str, ...] = (
     "风险提示",
     "终止上市风险",
+    "终止上市事先告知书",
+    "强制退市",
+    "终止上市暨摘牌",
     "吸收合并全资子公司",  # 母公司内部重组（无套利意义），区别于换股吸收合并
     "配售",
+    # 已期满 / 已清算 / 交割完毕 / 转债兑付类历史收尾公告，不再具有可参与套利窗口
+    "要约收购期满",
+    "要约期满",
+    "要约收购结果",
+    "要约结果",
+    "清算公告",
+    "清算与交割",
+    "交割结果",
+    "交割完成",
+    "实施结果",
+    "实施完毕",
+    "申报结果",
+    "申报还本付息",
 )
+
+
+def is_noise_announcement_title(title: str) -> bool:
+    """判断公告标题是否属于风险提示、已期满清算、已撤回或母公司内部吸收合并等非套利噪声。"""
+    text = str(title or "")
+    if any(pattern in text for pattern in NOISE_PATTERNS):
+        return True
+    if re.search(r"吸收合并.{0,40}全资子公司", text):
+        return True
+    if re.search(r"撤回.{0,20}吸收合并", text):
+        return True
+    return False
 
 # 状态文件保留天数（超过该天数的 seen 记录会被清理）
 STATE_RETENTION_DAYS = 7
@@ -390,7 +418,9 @@ class EventArbitrageMonitorService:
                     if isinstance(raw.get("recent_events"), list):
                         recent_events = [
                             dict(item) for item in raw["recent_events"]
-                            if isinstance(item, dict) and item.get("fingerprint")
+                            if isinstance(item, dict)
+                            and item.get("fingerprint")
+                            and not self._is_noise(str(item.get("title") or ""))
                         ]
                     if isinstance(raw.get("last_scan_at"), str):
                         last_scan_at = raw["last_scan_at"]
@@ -429,6 +459,8 @@ class EventArbitrageMonitorService:
         recent_cutoff = (today - timedelta(days=RECENT_EVENTS_RETENTION_DAYS)).strftime("%Y%m%d")
         kept_recent: List[Dict[str, Any]] = []
         for rec in self._recent_events:
+            if self._is_noise(str(rec.get("title") or "")):
+                continue
             norm = self._normalize_yyyymmdd(rec.get("notice_date"))
             if norm and norm >= recent_cutoff:
                 rec_copy = dict(rec)
@@ -509,7 +541,7 @@ class EventArbitrageMonitorService:
 
     @staticmethod
     def _is_noise(title: str) -> bool:
-        return any(pattern in title for pattern in NOISE_PATTERNS)
+        return is_noise_announcement_title(title)
 
     @classmethod
     def _match_keyword(cls, title: str) -> Optional[str]:

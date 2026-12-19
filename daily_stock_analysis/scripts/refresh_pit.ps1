@@ -67,6 +67,13 @@ try {
             Add-Content -Path $LogFile -Value "assemble failed exit=$assembleCode (tail exit=$code)" -Encoding UTF8
             $code = $assembleCode
         }
+        else {
+            $ExportPlanPy = Join-Path $QuantRoot "scripts\run_paper_tracking.py"
+            if (Test-Path $ExportPlanPy) {
+                & $py $ExportPlanPy --export-plan 2>&1 |
+                    ForEach-Object { Add-Content -Path $LogFile -Value "$_" -Encoding UTF8 }
+            }
+        }
     }
 }
 finally {

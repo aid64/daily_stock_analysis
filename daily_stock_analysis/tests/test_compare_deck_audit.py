@@ -657,3 +657,45 @@ def test_audit_quant_snapshot_backup_pass_and_missing_manifest_warn(monkeypatch,
     rc2, _, rows2 = _run_audit(monkeypatch, case2, _ledger([_today()]), log_txt)
     assert rc2 == 0
     assert _row(rows2, "量化快照备份")["status"] == "PASS"
+
+
+def test_audit_pit_log_over_4000_lines_and_warns_on_mass_active_failure(monkeypatch, tmp_path):
+    """coverage.json 超 4000 行不得把 start 行截丢；大面积活跃券失败或截面裁剪必须报 WARN。"""
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: True)
+    intraday_log = f"{_today()}T09:00:00 intraday start\n{_today()}T09:00:01 intraday exit=0\n"
+    long_cov = "\n".join(f'    "128{i:03d}.SZ": {{"last": "2026-12-18"}}' for i in range(4500))
+
+    # 场景 A：仅 1 只活跃券失败、未裁剪截面、日志超 4500 行 → 不得误报“无 start 记录”，判 PASS
+    minor_dir = tmp_path / "minor"
+    minor_dir.mkdir()
+    minor_pit_log = (
+        f"{_today()}T16:40:00 pit-refresh start scope=active\n"
+        f"{_today()} 16:44:00 | INFO | pit_tail_update | 完成: 更新 304, 已最新 5, 失败 1（活跃 1，陈旧 0）\n"
+        f"{long_cov}\n"
+        f"{_today()}T16:45:00 pit-refresh exit=1\n"
+    )
+    _, _, rows_ok = _run_audit(
+        monkeypatch, minor_dir, _ledger([_today()]), intraday_log,
+        last_result={"DSA_PIT_Close": "1"}, pit_log=minor_pit_log,
+    )
+    assert _row(rows_ok, "任务结果")["status"] == "PASS"
+    assert "未启动" not in _row(rows_ok, "任务结果")["detail"]
+
+    # 场景 B：116 只活跃券失败且尾部截面被裁剪 → 禁止掩盖为设计性退出，必须报 WARN
+    deg_dir = tmp_path / "degraded"
+    deg_dir.mkdir()
+    degraded_pit_log = (
+        f"{_today()}T19:03:16 pit-refresh start scope=active\n"
+        f"{_today()} 19:33:13 | INFO | pit_tail_update | 完成: 更新 188, 已最新 6, 失败 116（活跃 116，陈旧 0）\n"
+        f"{_today()} 19:34:39 WARNING 部分日截面裁剪: 去除尾部 1 个不完整交易日 ['{_today()}']\n"
+        f"{long_cov}\n"
+        f"{_today()}T19:35:47 pit-refresh exit=1\n"
+    )
+    _, _, rows_deg = _run_audit(
+        monkeypatch, deg_dir, _ledger([_today()]), intraday_log,
+        last_result={"DSA_PIT_Close": "1"}, pit_log=degraded_pit_log,
+    )
+    task_row = _row(rows_deg, "任务结果")
+    assert task_row["status"] == "WARN"
+    assert "活跃券失败 116 只" in task_row["detail"]
+    assert "当日截面被裁剪" in task_row["detail"]

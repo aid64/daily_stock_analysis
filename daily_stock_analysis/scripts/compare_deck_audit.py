@@ -1010,37 +1010,56 @@ def main() -> int:
     # 判据改为看 pit_refresh.log：真跑过就必有 start/exit 行；只有 start 没有
     # exit 说明被中断；连 start 都没有说明脚本根本没启动，属真实故障。
     _pit_log = PROJECT_DIR / "logs" / "pit_refresh.log"
-    _pit_recent = {"start": None, "exit": None}
+    _pit_recent: dict = {"start": None, "exit": None, "active_failed": 0, "pruned_tail": False}
     try:
-        for _ln in _pit_log.read_text(encoding="utf-8", errors="replace").splitlines()[-4000:]:
+        # 完整扫描 pit_refresh.log（refresh_pit.ps1 已在 5MB 处轮转；单轮 coverage.json
+        # 输出约 3800+ 行，旧 [-4000:] 截断会漏掉本轮 start 与 pit_tail_update 汇总行）
+        for _ln in _pit_log.read_text(encoding="utf-8", errors="replace").splitlines():
             _m = re.match(r"(\S+) pit-refresh (start|exit=(-?\d+))", _ln)
-            if not _m:
+            if _m:
+                if _m.group(2) == "start":
+                    _pit_recent = {
+                        "start": _m.group(1),
+                        "exit": None,
+                        "active_failed": 0,
+                        "pruned_tail": False,
+                    }
+                else:
+                    _pit_recent["exit"] = (_m.group(1), int(_m.group(3)))
                 continue
-            if _m.group(2) == "start":
-                _pit_recent["start"] = _m.group(1)
-            else:
-                _pit_recent["exit"] = (_m.group(1), int(_m.group(3)))
+            if _pit_recent["start"] is not None:
+                _mf = re.search(r"pit_tail_update\s*\|\s*完成:.*失败\s+\d+（活跃\s+(\d+)", _ln)
+                if _mf:
+                    _pit_recent["active_failed"] = int(_mf.group(1))
+                elif "部分日截面裁剪" in _ln:
+                    _pit_recent["pruned_tail"] = True
     except FileNotFoundError:
         pass
-    # 设计性退出仅限「确实运行过」的任务；没写 start 行的 1 是启动失败。
+    # 设计性退出仅限「确实运行过且未发生大面积活跃券断供/当日截面裁剪」的轮次。
     _ran_pit = _pit_recent["start"] is not None
     _pit_exit = _pit_recent["exit"]
+    _pit_degraded = bool(_pit_recent["pruned_tail"] or int(_pit_recent["active_failed"]) > 15)
     _pit_note = ""
-    # 只有「确实跑过」的 PIT 才享受「退出码 1 = 设计性」的豁免。
-    # 脚本没启动时把 1 从 DESIGN_CODES 摘掉，让它落到 bad_results 报 WARN。
-    DESIGN_CODES = {1: "设计性退出"} if _ran_pit else {}
+    DESIGN_CODES = {1: "设计性退出"} if (_ran_pit and not _pit_degraded) else {}
     if task_results.get("DSA_PIT_Close") == 1:
-        if _pit_exit and _pit_exit[1] == 0:
-            # 日志里最后一轮 PIT 是 exit=0，说明脚本能跑；LastTaskResult=1 是
-            # 更早那次失败的残留（调度器只在下次触发时才会刷新）。不判 WARN。
+        if _pit_exit and _pit_exit[1] == 0 and not _pit_degraded:
+            # 日志里最后一轮 PIT 是 exit=0 且未裁剪截面，说明数据已补齐；LastTaskResult=1 是更早残留。
             task_results["DSA_PIT_Close"] = 0
             _pit_note = f"（日志末轮 {_pit_exit[0]} exit=0）"
         elif not _ran_pit:
-            # 日志里连 start 行都没有：脚本压根没启动（实测 11-27 的语法错误），
-            # 属真实故障，保留为未登记码让 bad_results 报 WARN。
+            # 日志里连 start 行都没有：脚本压根没启动，属真实故障，落入 bad_results 报 WARN。
             _pit_note = "（pit_refresh.log 无 start 记录，脚本未启动）"
+        elif _pit_degraded:
+            # 活跃券大面积失败（>15 只）或触发尾部截面裁剪：保留 DSA_PIT_Close=1 报 WARN，禁止静默掩盖。
+            _reasons = []
+            if int(_pit_recent["active_failed"]) > 15:
+                _reasons.append(f"活跃券失败 {_pit_recent['active_failed']} 只")
+            if _pit_recent["pruned_tail"]:
+                _reasons.append("当日截面被裁剪")
+            _exit_tag = f"{_pit_exit[0]} exit={_pit_exit[1]}，" if _pit_exit else ""
+            _pit_note = f"（日志末轮 {_exit_tag}{'、'.join(_reasons)}）"
         else:
-            # 有 start 没 exit，或末轮非零：设计性退出（部分活跃券失败），不判 WARN。
+            # 零星停牌/退市活跃券（<=15 只）失败且当日截面完整：设计性退出，不判 WARN。
             task_results["DSA_PIT_Close"] = 0
             _pit_note = f"（日志末轮 {_pit_exit[0]} exit={_pit_exit[1]}）" if _pit_exit else ""
     state_notes = []

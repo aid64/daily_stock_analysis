@@ -188,3 +188,76 @@ def test_s1_event_calendar_zero_lookahead_and_repurchase_preplan_execution():
     # 必须严格在 ann_date 之后的下一个交易日（dates[30]）开盘买入，杜绝当日偷看
     assert len(buys) == 1 and buys[0]["date"] == dates[30]
     assert len(sells) == 1 and sells[0]["reason"] == "holding_period_expired"
+
+
+def test_experimental_signal_quarter_rollover_on_first_day_with_t_minus_1_data():
+    """2027-01-04 14:25 跨季首日：signal_date 必须严格锁定 20261231（零前视），但 rebalance_quarter 必须升至 2027Q1。"""
+    import importlib.util
+    from pathlib import Path
+
+    script_p = Path(__file__).resolve().parents[1] / "scripts" / "export_experimental_stock_signal.py"
+    spec = importlib.util.spec_from_file_location("exp_sig_mod", script_p)
+    assert spec and spec.loader
+    exp_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(exp_mod)
+
+    dates = [d.strftime("%Y%m%d") for d in pd.bdate_range("2026-10-01", "2026-12-31")]
+    daily_df = _make_daily_series("600100.SH", dates, [10.0] * len(dates))
+    csi_df = pd.DataFrame({
+        "ts_code": ["000300.SH"] * len(dates),
+        "trade_date": dates,
+        "close": np.full(len(dates), 3900.0),
+    })
+    inc_rows, bs_rows, cf_rows, fq_rows = [], [], [], []
+    for yr, ann in (("20231231", "20240410"), ("20241231", "20250410"), ("20251231", "20260410")):
+        inc_rows.append({"ts_code": "600100.SH", "ann_date": ann, "f_ann_date": ann, "end_date": yr, "n_income_attr_p": 8e8})
+        bs_rows.append({
+            "ts_code": "600100.SH", "ann_date": ann, "f_ann_date": ann, "end_date": yr,
+            "money_cap": 35e8, "trad_asset": 0.0, "st_borr": 0.0, "lt_borr": 0.0,
+            "non_cur_liab_due_1y": 0.0, "bond_payable": 0.0, "lease_liab": 0.0,
+            "total_liab": 5e8, "total_assets": 50e8, "goodwill": 0.0,
+            "total_hldr_eqy_exc_min_int": 45e8,
+        })
+        cf_rows.append({
+            "ts_code": "600100.SH", "ann_date": ann, "f_ann_date": ann, "end_date": yr,
+            "n_cashflow_act": 10e8, "c_pay_acq_const_fiolta": 1e8,
+        })
+        fq_rows.append({
+            "ts_code": "600100.SH", "ann_date": ann, "f_ann_date": ann, "end_date": yr,
+            "roe": 16.0, "roe_dt": 15.0, "roic": 14.0, "grossprofit_margin": 30.0, "debt_to_assets": 10.0,
+        })
+    div_snap = {
+        "stock_basic": pd.DataFrame([{"ts_code": "600100.SH", "name": "净现金甲", "industry": "制造", "list_date": "20150101"}]),
+        "namechange": pd.DataFrame(columns=["ts_code", "name", "start_date", "end_date"]),
+        "income_annual": pd.DataFrame(inc_rows),
+    }
+    val_snap = {
+        "income_annual": pd.DataFrame(inc_rows),
+        "balancesheet_annual": pd.DataFrame(bs_rows),
+        "cashflow_annual": pd.DataFrame(cf_rows),
+        "fina_quality_annual": pd.DataFrame(fq_rows),
+    }
+    r5_snap = {"fina_indicator_quarterly": pd.DataFrame()}
+    db_df = pd.DataFrame([{
+        "ts_code": "600100.SH", "trade_date": "20261231", "close": 10.0,
+        "pe_ttm": 8.0, "pb": 1.0, "dv_ttm": 4.0, "total_mv": 600000.0,
+    }])
+
+    payload = exp_mod.build_experimental_signal_payload(
+        signal_date="20261231",
+        rebalance_date="20270104",
+        db_df=db_df,
+        adj_now={"600100.SH": 11.0},
+        adj_prev_6m={"600100.SH": 10.0},
+        amt_map={"600100.SH": 150000.0},
+        daily_tail_df=daily_df,
+        csi300_tail_df=csi_df,
+        div_snap=div_snap,
+        r5_snap=r5_snap,
+        val_snap=val_snap,
+        source_tag="tushare_live_incremental",
+    )
+    assert payload["data_as_of"] == "2026-12-31"
+    assert payload["v1_e"]["rebalance_quarter"] == "2027Q1"
+    assert payload["v1_d"]["rebalance_quarter"] == "2027Q1"
+    assert payload["v1_e"]["selected"] == ["600100.SH"]
