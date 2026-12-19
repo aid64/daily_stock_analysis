@@ -30,10 +30,81 @@ from scripts import pit_lock
 logger = logging.getLogger("pit_tail_update")
 
 _RAW_DIR = Path(__file__).resolve().parent.parent / "data" / "pit" / "raw"
+_SSE_CAL_CACHE = _QUANT_ROOT / "data" / "pit" / "sse_trade_cal_cache.json"
 _CURSOR_FILE = ".tail_cursor.json"
 # 活跃券窗口：缓存末日在此范围内的券优先刷新。日更 limit=50 时
 # 约 6 个交易日覆盖全部活跃券；退市/长期停牌券只在全量轮次处理。
 _ACTIVE_WINDOW_DAYS = 120
+_CN_NO_PROXY_HOSTS = ("datacenter-web.eastmoney.com", ".eastmoney.com", "api.waditu.com", ".waditu.com")
+
+
+def _ensure_cn_api_no_proxy() -> None:
+    """为东财/Tushare 直连域名补充 NO_PROXY，防止本地系统代理停服（WinError 10061）导致 PIT 刷新全线失败。"""
+    raw = ",".join(filter(None, (os.environ.get("NO_PROXY", ""), os.environ.get("no_proxy", ""))))
+    cur: list[str] = []
+    seen: set[str] = set()
+    for part in [*raw.split(","), *_CN_NO_PROXY_HOSTS]:
+        p = part.strip()
+        if p and p.lower() not in seen:
+            cur.append(p)
+            seen.add(p.lower())
+    merged = ",".join(cur)
+    os.environ["NO_PROXY"] = merged
+    if os.name != "nt":
+        os.environ["no_proxy"] = merged
+
+
+def _load_tushare_token() -> str:
+    tok = os.environ.get("TUSHARE_TOKEN", "").strip()
+    if tok:
+        return tok
+    env_p = _QUANT_ROOT.parent / "daily_stock_analysis" / ".env"
+    if env_p.exists():
+        for line in env_p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("TUSHARE_TOKEN="):
+                val = line.split("=", 1)[1].strip().strip('"').strip("'")
+                if val:
+                    return val
+    return ""
+
+
+def _lookup_sse_open_cached(day: date, cache_path: Path | None = None) -> Optional[bool]:
+    """当 exchange-calendars 日历越界（2027+）时，优先读取 quant_research 本地年度 SSE 日历缓存（缺年时按需经 Tushare 补齐）。"""
+    resolved = cache_path if cache_path is not None else _SSE_CAL_CACHE
+    yr = str(day.year)
+    ymd = day.strftime("%Y%m%d")
+    cache: dict[str, dict[str, int]] = {}
+    if resolved.exists():
+        try:
+            loaded = json.loads(resolved.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cache = loaded
+        except Exception:  # noqa: BLE001
+            cache = {}
+
+    if yr not in cache or ymd not in (cache.get(yr) or {}):
+        tok = _load_tushare_token()
+        if not tok:
+            return None
+        _ensure_cn_api_no_proxy()
+        try:
+            import tushare as ts
+
+            pro = ts.pro_api(tok)
+            df = pro.trade_cal(exchange="SSE", start_date=f"{yr}0101", end_date=f"{yr}1231")
+            if df is None or df.empty:
+                return None
+            cache[yr] = {str(r.cal_date): int(r.is_open) for r in df.itertuples(index=False)}
+            resolved.parent.mkdir(parents=True, exist_ok=True)
+            tmp = resolved.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, resolved)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Tushare SSE 年度日历补齐失败 (%s): %r", yr, exc)
+            return None
+
+    val = (cache.get(yr) or {}).get(ymd)
+    return bool(val) if val is not None else None
 
 
 def _write_csv_atomic(df: pd.DataFrame, path: Path) -> None:
@@ -49,12 +120,15 @@ def _write_csv_atomic(df: pd.DataFrame, path: Path) -> None:
             pass
 
 
-def _completed_cutoff(now: datetime | None = None) -> date:
+def _completed_cutoff(
+    now: datetime | None = None,
+    sse_cal_cache_path: Path | None = None,
+) -> date:
     """PIT 只允许写入已完成交易日：15:30 前排除当天（盘中 bar 不入库）。
 
-    按交易日历取最近已收盘 session；周末/节假日返回上一交易日。旧实现直接
-    返回自然日，周六 15:40 的收盘任务会把 cutoff 当成 10-31，导致 334 只
-    全部重新请求（每只约 5s）却无一行可写。
+    按交易日历取最近已收盘 session；周末/节假日返回上一交易日。当日期超出
+    exchange-calendars XSHG 覆盖末端（如 2027-01-01 元旦及 2027 法定节假日）时，
+    自动走本地 SSE 年度交易日历缓存精确回溯，杜绝把法定节假日误当交易日重拉全池。
     """
     current = now or datetime.now()
     before_close = (current.hour, current.minute) < (15, 30)
@@ -62,15 +136,42 @@ def _completed_cutoff(now: datetime | None = None) -> date:
         import exchange_calendars as xcals
 
         cal = xcals.get_calendar("XSHG")
-        session = cal.date_to_session(pd.Timestamp(current.date()), direction="previous")
-        if session.date() == current.date() and before_close:
-            session = cal.previous_session(session)
-        return session.date()
-    except Exception:  # noqa: BLE001 - 日历不可用时退化为工作日规则
-        day = current.date() - timedelta(days=1) if before_close else current.date()
-        while day.weekday() >= 5:
-            day -= timedelta(days=1)
-        return day
+        if cal.first_session.date() <= current.date() <= cal.last_session.date():
+            session = cal.date_to_session(pd.Timestamp(current.date()), direction="previous")
+            if session.date() == current.date() and before_close:
+                session = cal.previous_session(session)
+            return session.date()
+    except Exception:  # noqa: BLE001 - 日历不可用或越界时走 SSE 年度缓存 / 工作日回落
+        pass
+
+    # 越界年份（2027+）按本地 SSE 日历缓存逐日回溯至最近已收盘交易日（最多回溯 30 自然日覆盖春节等长假）
+    probe = current.date() - timedelta(days=1) if before_close else current.date()
+    saw_cache = False
+    for _ in range(30):
+        is_open = _lookup_sse_open_cached(probe, cache_path=sse_cal_cache_path)
+        if is_open is True:
+            return probe
+        if is_open is False:
+            saw_cache = True
+            probe -= timedelta(days=1)
+            continue
+        # 跨回 2026-12-31 时 xcals 可直接兜底回答
+        try:
+            import exchange_calendars as xcals
+
+            cal = xcals.get_calendar("XSHG")
+            if cal.first_session.date() <= probe <= cal.last_session.date():
+                return cal.date_to_session(pd.Timestamp(probe), direction="previous").date()
+        except Exception:  # noqa: BLE001
+            pass
+        if saw_cache:
+            break
+        break
+
+    day = current.date() - timedelta(days=1) if before_close else current.date()
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
 
 
 def _clean_partial_rows(raw_dir: Path, cutoff: date) -> int:
@@ -200,6 +301,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--active-only", action="store_true",
                         help="只刷新活跃券（缓存末日在 120 天内），跳过退市/长期停牌券")
     args = parser.parse_args(argv)
+    _ensure_cn_api_no_proxy()
     run_deadline = (time.monotonic() + args.time_budget) if args.time_budget else None
 
     raw_dir = Path(args.raw_dir)

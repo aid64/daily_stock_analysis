@@ -50,6 +50,9 @@ from quant_research.core.tushare_pagination import (  # noqa: E402
 
 OUT_DIR = _QUANT_ROOT / "output"
 SIGNAL_OUT = OUT_DIR / "experimental_stock_latest_signal.json"
+TAIL_CACHE_PATH = OUT_DIR / "experimental_daily_tail_cache.parquet"
+_TAIL_WINDOW_DAYS = 75
+_TAIL_CACHE_KEEP_DAYS = 85
 _CN_NO_PROXY_HOSTS = ("api.waditu.com", ".waditu.com", "qt.gtimg.cn")
 
 
@@ -294,16 +297,26 @@ def _refresh_live_data(
     div_snap: Dict[str, Any],
     daily_df: pd.DataFrame,
     csi300_df: pd.DataFrame,
+    *,
+    pro: Any | None = None,
+    today_override: date | None = None,
+    hhmm_override: int | None = None,
+    tail_cache_path: Path | None = None,
 ) -> tuple[str, str, pd.DataFrame, Dict[str, float], Dict[str, float], Dict[str, float], pd.DataFrame, pd.DataFrame]:
-    """轻量增量拉取至最近已完成交易日（严格 <= 昨日若盘中早于 15:30，杜绝同日收盘前视）。"""
-    _ensure_cn_api_no_proxy()
-    tok = _load_tushare_token()
-    if not tok:
-        raise RuntimeError("未找到 TUSHARE_TOKEN，无法启用 --live")
-    import tushare as ts
+    """轻量增量拉取至最近已完成交易日（严格 <= 昨日若盘中早于 15:30，杜绝同日收盘前视）。
 
-    pro = ts.pro_api(tok)
-    today = date.today()
+    并自动维护滚动 85 交易日尾部缓存 `experimental_daily_tail_cache.parquet`（不改动冻结历史大表），
+    确保每日 `missing_tds` 长期稳定在 <=1 个交易日，避免 60 日冻结期内逐日累积重拉拖慢 14:25 任务。
+    """
+    if pro is None:
+        _ensure_cn_api_no_proxy()
+        tok = _load_tushare_token()
+        if not tok:
+            raise RuntimeError("未找到 TUSHARE_TOKEN，无法启用 --live")
+        import tushare as ts
+
+        pro = ts.pro_api(tok)
+    today = today_override or date.today()
     start_cal = (today - timedelta(days=260)).strftime("%Y%m%d")
     end_cal = today.strftime("%Y%m%d")
     cal = _ts_call(pro.trade_cal, exchange="SSE", start_date=start_cal, end_date=end_cal, is_open="1")
@@ -314,18 +327,46 @@ def _refresh_live_data(
     # 而 last_td（signal_date）在 15:30 前严格锁定上一已完成交易日（20261231），兼顾零前视与跨季首日准点换仓。
     exec_td = all_open_tds[-1]
     tds = all_open_tds
-    if time.localtime().tm_hour * 100 + time.localtime().tm_min < 1530:
+    cur_hhmm = hhmm_override if hhmm_override is not None else (time.localtime().tm_hour * 100 + time.localtime().tm_min)
+    if cur_hhmm < 1530:
         tds = [d for d in tds if d < end_cal]
     if len(tds) < 65:
         raise RuntimeError(f"交易日历不足: {len(tds)}")
     last_td = tds[-1]
     prev6m_td = tds[max(0, len(tds) - 126)]
 
-    # 1. 增量补全最近缺失的主板逐日行（只保留近 75 交易日用于 T1-A，耗时 ~1-2 秒）
-    tail_cutoff = tds[-75]
-    tail_df = daily_df[daily_df["trade_date"].astype(str) >= tail_cutoff].copy()
-    existing_tds = set(tail_df["trade_date"].astype(str).unique())
-    missing_tds = [d for d in tds[-75:] if d not in existing_tds]
+    # 1. 叠加历史大表 + 滚动尾部缓存，只补齐真正缺失的新交易日（常规日 <=1 日，耗时 ~1-2 秒）
+    tail_cutoff = tds[max(0, len(tds) - _TAIL_WINDOW_DAYS)]
+    cache_keep_cutoff = tds[max(0, len(tds) - _TAIL_CACHE_KEEP_DAYS)]
+    tail_parts: List[pd.DataFrame] = []
+    if daily_df is not None and not daily_df.empty:
+        base_tail = daily_df[daily_df["trade_date"].astype(str) >= cache_keep_cutoff].copy()
+        if not base_tail.empty:
+            tail_parts.append(base_tail)
+
+    resolved_cache = tail_cache_path if tail_cache_path is not None else TAIL_CACHE_PATH
+    if resolved_cache.exists():
+        try:
+            cached_df = pd.read_parquet(resolved_cache)
+            if not cached_df.empty:
+                cached_df = cached_df[cached_df["trade_date"].astype(str) >= cache_keep_cutoff].copy()
+                if not cached_df.empty:
+                    tail_parts.append(cached_df)
+        except Exception:  # noqa: BLE001 - 滚动缓存损坏时静默回退重拉，不影响主流程
+            pass
+
+    if tail_parts:
+        full_tail_df = (
+            pd.concat(tail_parts, ignore_index=True)
+            .drop_duplicates(["trade_date", "ts_code"], keep="last")
+        )
+    else:
+        full_tail_df = pd.DataFrame(
+            columns=["ts_code", "trade_date", "open", "high", "low", "close", "pre_close", "pct_chg", "vol", "amount", "adj_factor"]
+        )
+
+    existing_tds = set(full_tail_df["trade_date"].astype(str).unique()) if not full_tail_df.empty else set()
+    missing_tds = [d for d in tds[-_TAIL_WINDOW_DAYS:] if d not in existing_tds]
     add_frames: List[pd.DataFrame] = []
     for td in missing_tds:
         d_df = fetch_tushare_paginated(
@@ -351,11 +392,26 @@ def _refresh_live_data(
             m[col] = pd.to_numeric(m[col], errors="coerce").astype(np.float32)
         add_frames.append(m.dropna(subset=["open", "high", "low", "close", "adj_factor"]))
     if add_frames:
-        tail_df = pd.concat([tail_df, *add_frames], ignore_index=True).drop_duplicates(["trade_date", "ts_code"], keep="last")
+        full_tail_df = (
+            pd.concat([full_tail_df, *add_frames], ignore_index=True)
+            .drop_duplicates(["trade_date", "ts_code"], keep="last")
+        )
+        # 原子持久化滚动 85 日尾部缓存，次日零重复拉取
+        try:
+            keep_df = full_tail_df[full_tail_df["trade_date"].astype(str) >= cache_keep_cutoff].copy()
+            keep_df = keep_df.sort_values(["trade_date", "ts_code"]).reset_index(drop=True)
+            resolved_cache.parent.mkdir(parents=True, exist_ok=True)
+            tmp_cache = resolved_cache.with_suffix(".parquet.tmp")
+            keep_df.to_parquet(tmp_cache, index=False)
+            os.replace(tmp_cache, resolved_cache)
+        except Exception:  # noqa: BLE001 - 缓存落盘失败不阻断当日信号生成
+            pass
+
+    tail_df = full_tail_df[full_tail_df["trade_date"].astype(str) >= tail_cutoff].copy()
 
     # 2. 沪深 300 近期日线
     csi_df = _ts_call(
-        pro.index_daily, ts_code="000300.SH", start_date=tds[-100], end_date=last_td,
+        pro.index_daily, ts_code="000300.SH", start_date=tds[max(0, len(tds) - 100)], end_date=last_td,
         fields="ts_code,trade_date,open,high,low,close,pre_close,pct_chg,vol,amount",
     )
     if csi_df is None or csi_df.empty:

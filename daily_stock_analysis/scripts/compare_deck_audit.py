@@ -805,84 +805,88 @@ def main() -> int:
     except Exception as exc:
         check('轮次完整性', 'WARN', '读取失败: ' + repr(exc)[:80])
 
-    # 3d. 盘中覆盖（声明栅格 vs 今日实际启动；容差=半个间隔，未覆盖即报警）
+    # 3d. 盘中覆盖（声明栅格 vs 今日实际启动；非交易日不要求盘中唤醒，直接跳过以免周末误报）
     try:
-        import re as _re3d
-        _now_min3d = datetime.now().hour * 60 + datetime.now().minute
-        _day3d = datetime.now().strftime('%Y-%m-%d')
-        _start3d = -1
-        _iv3d = 0
-        _du3d = 0
-        _src3d = 'none'
-        _xr3 = subprocess.run(['schtasks', '/Query', '/TN', 'DSA_Deck_Intraday', '/XML'],
-                              capture_output=True, timeout=20)
-        _xt3 = None
-        for _enc3 in ('utf-16', 'utf-8', 'gbk', 'latin-1'):
-            try:
-                _cand3 = _xr3.stdout.decode(_enc3)
-            except Exception:
-                continue
-            if '<Task' in _cand3:
-                _xt3 = _cand3
-                break
-        if _xt3:
-            _mc3 = _re3d.search(r'<CalendarTrigger>(.*?)</CalendarTrigger>', _xt3, _re3d.S)
-            if _mc3:
-                _seg3 = _mc3.group(1)
-                _sb3 = _re3d.search(r'<StartBoundary>(.*?)</StartBoundary>', _seg3)
-                _rp3 = _re3d.search(r'<Repetition>(.*?)</Repetition>', _seg3, _re3d.S)
-                if _sb3 and _rp3:
-                    _rseg3 = _rp3.group(1)
-                    _iv3 = _re3d.search(r'<Interval>PT([0-9]+)M</Interval>', _rseg3)
-                    _du3 = _re3d.search(r'<Duration>PT([0-9]+)H</Duration>', _rseg3)
-                    _hm3 = _re3d.search(r'T([0-9]{2}):([0-9]{2})', _sb3.group(1))
-                    if _iv3 and _du3 and _hm3:
-                        _iv3d = int(_iv3.group(1))
-                        _du3d = int(_du3.group(1)) * 60
-                        _start3d = int(_hm3.group(1)) * 60 + int(_hm3.group(2))
-                        _src3d = 'task_definition'
-        if _start3d < 0:
-            _start3d = 9 * 60 + 20
-            _iv3d = 20
-            _du3d = 420
-            _src3d = 'fallback'
-        _slot3d = []
-        _t3 = _start3d
-        _end3d = min(_now_min3d, _start3d + _du3d)
-        while _t3 <= _end3d:
-            _slot3d.append(_t3)
-            _t3 += _iv3d
-        _act3d = []
-        for _ln3 in TASK_LOG.read_text(encoding='utf-8', errors='replace').splitlines():
-            if not _ln3.startswith(_day3d) or len(_ln3) < 21 or _ln3[10:11] != 'T':
-                continue
-            if _ln3[20:] == 'intraday start':
-                _act3d.append(int(_ln3[11:13]) * 60 + int(_ln3[14:16]) + int(_ln3[17:19]) / 60.0)
-        _tol3d = _iv3d / 2.0
-        _miss3d = []
-        _hit3d = 0
-        for _s3 in _slot3d:
-            _best3 = None
-            for _a3 in _act3d:
-                _d3 = abs(_a3 - _s3)
-                if _best3 is None or _d3 < _best3:
-                    _best3 = _d3
-            if _best3 is not None and _best3 <= _tol3d:
-                _hit3d += 1
-            else:
-                _miss3d.append(_s3)
-        _off3d = 'n/a'
-        if _act3d:
-            _off3d = '%+d' % int(round(min(_act3d) - _start3d))
-        _total3d = _du3d // _iv3d + 1
-        _head3d = '声明 %d 格 / 已到点 %d 格 / 覆盖 %d 格 / 首启偏移 %s 分 / 栅格来源 %s' % (_total3d, len(_slot3d), _hit3d, _off3d, _src3d)
-        _miss3d_txt = ', '.join(['%02d:%02d' % (_m3 // 60, _m3 % 60) for _m3 in _miss3d])
-        if not _slot3d:
-            check('盘中覆盖', 'PASS', '尚未到声明窗口起点；' + _head3d)
-        elif _miss3d:
-            check('盘中覆盖', 'WARN', '未覆盖 %d 格: %s；%s' % (len(_miss3d), _miss3d_txt, _head3d))
+        _today3d = datetime.now().date()
+        if not _is_exchange_trading_day(_today3d):
+            check('盘中覆盖', 'PASS', '非交易日（%s 休市），跳过盘中栅格覆盖核验' % _today3d.isoformat())
         else:
-            check('盘中覆盖', 'PASS', _head3d)
+            import re as _re3d
+            _now_min3d = datetime.now().hour * 60 + datetime.now().minute
+            _day3d = _today3d.strftime('%Y-%m-%d')
+            _start3d = -1
+            _iv3d = 0
+            _du3d = 0
+            _src3d = 'none'
+            _xr3 = subprocess.run(['schtasks', '/Query', '/TN', 'DSA_Deck_Intraday', '/XML'],
+                                  capture_output=True, timeout=20)
+            _xt3 = None
+            for _enc3 in ('utf-16', 'utf-8', 'gbk', 'latin-1'):
+                try:
+                    _cand3 = _xr3.stdout.decode(_enc3)
+                except Exception:
+                    continue
+                if '<Task' in _cand3:
+                    _xt3 = _cand3
+                    break
+            if _xt3:
+                _mc3 = _re3d.search(r'<CalendarTrigger>(.*?)</CalendarTrigger>', _xt3, _re3d.S)
+                if _mc3:
+                    _seg3 = _mc3.group(1)
+                    _sb3 = _re3d.search(r'<StartBoundary>(.*?)</StartBoundary>', _seg3)
+                    _rp3 = _re3d.search(r'<Repetition>(.*?)</Repetition>', _seg3, _re3d.S)
+                    if _sb3 and _rp3:
+                        _rseg3 = _rp3.group(1)
+                        _iv3 = _re3d.search(r'<Interval>PT([0-9]+)M</Interval>', _rseg3)
+                        _du3 = _re3d.search(r'<Duration>PT([0-9]+)H</Duration>', _rseg3)
+                        _hm3 = _re3d.search(r'T([0-9]{2}):([0-9]{2})', _sb3.group(1))
+                        if _iv3 and _du3 and _hm3:
+                            _iv3d = int(_iv3.group(1))
+                            _du3d = int(_du3.group(1)) * 60
+                            _start3d = int(_hm3.group(1)) * 60 + int(_hm3.group(2))
+                            _src3d = 'task_definition'
+            if _start3d < 0:
+                _start3d = 9 * 60 + 20
+                _iv3d = 20
+                _du3d = 360
+                _src3d = 'fallback'
+            _slot3d = []
+            _t3 = _start3d
+            _end3d = min(_now_min3d, _start3d + _du3d)
+            while _t3 <= _end3d:
+                _slot3d.append(_t3)
+                _t3 += _iv3d
+            _act3d = []
+            for _ln3 in TASK_LOG.read_text(encoding='utf-8', errors='replace').splitlines():
+                if not _ln3.startswith(_day3d) or len(_ln3) < 21 or _ln3[10:11] != 'T':
+                    continue
+                if _ln3[20:] == 'intraday start':
+                    _act3d.append(int(_ln3[11:13]) * 60 + int(_ln3[14:16]) + int(_ln3[17:19]) / 60.0)
+            _tol3d = _iv3d / 2.0
+            _miss3d = []
+            _hit3d = 0
+            for _s3 in _slot3d:
+                _best3 = None
+                for _a3 in _act3d:
+                    _d3 = abs(_a3 - _s3)
+                    if _best3 is None or _d3 < _best3:
+                        _best3 = _d3
+                if _best3 is not None and _best3 <= _tol3d:
+                    _hit3d += 1
+                else:
+                    _miss3d.append(_s3)
+            _off3d = 'n/a'
+            if _act3d:
+                _off3d = '%+d' % int(round(min(_act3d) - _start3d))
+            _total3d = _du3d // _iv3d + 1
+            _head3d = '声明 %d 格 / 已到点 %d 格 / 覆盖 %d 格 / 首启偏移 %s 分 / 栅格来源 %s' % (_total3d, len(_slot3d), _hit3d, _off3d, _src3d)
+            _miss3d_txt = ', '.join(['%02d:%02d' % (_m3 // 60, _m3 % 60) for _m3 in _miss3d])
+            if not _slot3d:
+                check('盘中覆盖', 'PASS', '尚未到声明窗口起点；' + _head3d)
+            elif _miss3d:
+                check('盘中覆盖', 'WARN', '未覆盖 %d 格: %s；%s' % (len(_miss3d), _miss3d_txt, _head3d))
+            else:
+                check('盘中覆盖', 'PASS', _head3d)
     except Exception as exc:
         check('盘中覆盖', 'WARN', '读取失败: ' + repr(exc)[:80])
 

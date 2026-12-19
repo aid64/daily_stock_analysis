@@ -268,3 +268,28 @@ def test_write_csv_atomic_replaces_and_cleans(tmp_path):
     assert not (tmp_path / "2026.csv.tmp").exists()
     text = path.read_text(encoding="utf-8")
     assert "2026-10-02" in text and "2026-10-01" not in text
+
+
+def test_completed_cutoff_2027_holidays_use_sse_calendar_cache_and_no_proxy(tmp_path, monkeypatch):
+    """2027-01-01 元旦法定假日（周五）与 2027-01-04 盘前均须精确回溯至 2026-12-31，不得误把节假日当完成日。"""
+    import os
+
+    cal_p = tmp_path / "sse_trade_cal_cache.json"
+    cal_p.write_text(
+        json.dumps({
+            "2026": {"20261230": 1, "20261231": 1},
+            "2027": {"20270101": 0, "20270102": 0, "20270103": 0, "20270104": 1},
+        }),
+        encoding="utf-8",
+    )
+    # 2027-01-01 (周五元旦休市) 16:40 收盘任务 -> 必须回溯至 2026-12-31
+    assert update_pit_tail._completed_cutoff(datetime(2027, 1, 1, 16, 40), sse_cal_cache_path=cal_p) == date(2026, 12, 31)
+    # 2027-01-04 (周一开市) 07:30 盘前任务 -> 必须回溯至 2026-12-31（非 2027-01-01！）
+    assert update_pit_tail._completed_cutoff(datetime(2027, 1, 4, 7, 30), sse_cal_cache_path=cal_p) == date(2026, 12, 31)
+    # 2027-01-04 16:00 收盘后 -> 完成日为 2027-01-04
+    assert update_pit_tail._completed_cutoff(datetime(2027, 1, 4, 16, 0), sse_cal_cache_path=cal_p) == date(2027, 1, 4)
+
+    monkeypatch.setenv("NO_PROXY", "localhost")
+    update_pit_tail._ensure_cn_api_no_proxy()
+    assert "datacenter-web.eastmoney.com" in os.environ["NO_PROXY"]
+    assert "api.waditu.com" in os.environ["NO_PROXY"]

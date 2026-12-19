@@ -261,3 +261,97 @@ def test_experimental_signal_quarter_rollover_on_first_day_with_t_minus_1_data()
     assert payload["v1_e"]["rebalance_quarter"] == "2027Q1"
     assert payload["v1_d"]["rebalance_quarter"] == "2027Q1"
     assert payload["v1_e"]["selected"] == ["600100.SH"]
+
+
+def test_experimental_refresh_live_data_persists_rolling_tail_cache_and_eliminates_refetch(tmp_path):
+    """验证滚动尾部缓存落盘后，次轮零重复拉取、跨年首日 2027-01-04 14:25 仅增量拉 1 日且严格锁定 20261231 零前视。"""
+    import importlib.util
+    from datetime import date
+    from pathlib import Path
+
+    script_p = Path(__file__).resolve().parents[1] / "scripts" / "export_experimental_stock_signal.py"
+    spec = importlib.util.spec_from_file_location("exp_tail_cache_test", script_p)
+    assert spec and spec.loader
+    exp_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(exp_mod)
+
+    # 构造 90 个交易日（含 2026-12-30、2026-12-31 与 2027-01-04），基表只覆盖到前 87 日
+    base_days = [d.strftime("%Y%m%d") for d in pd.bdate_range("2026-08-25", periods=87)]
+    all_open_days = [*base_days, "20261230", "20261231", "20270104"]
+    daily_df = _make_daily_series("600100.SH", base_days, [10.0] * len(base_days))
+    csi_df = pd.DataFrame({
+        "ts_code": ["000300.SH"] * len(base_days),
+        "trade_date": base_days,
+        "close": np.full(len(base_days), 3900.0),
+    })
+
+    daily_calls: list[str] = []
+
+    class _FakePro:
+        def __init__(self, cutoff_end: str):
+            self.cutoff_end = cutoff_end
+
+        def trade_cal(self, **kw):
+            return pd.DataFrame({"cal_date": [d for d in all_open_days if d <= self.cutoff_end]})
+
+        def daily(self, **kw):
+            if kw.get("offset", 0) > 0:
+                return pd.DataFrame()
+            td = kw["trade_date"]
+            daily_calls.append(td)
+            return pd.DataFrame([{
+                "ts_code": "600100.SH", "trade_date": td, "open": 10.0, "high": 10.2, "low": 9.9,
+                "close": 10.1, "pre_close": 10.0, "pct_chg": 1.0, "vol": 100000.0, "amount": 200000.0,
+            }])
+
+        def adj_factor(self, **kw):
+            if kw.get("offset", 0) > 0:
+                return pd.DataFrame()
+            return pd.DataFrame([{"ts_code": "600100.SH", "trade_date": kw["trade_date"], "adj_factor": 1.0}])
+
+        def index_daily(self, **kw):
+            return csi_df
+
+        def daily_basic(self, **kw):
+            if kw.get("offset", 0) > 0:
+                return pd.DataFrame()
+            return pd.DataFrame([{
+                "ts_code": "600100.SH", "trade_date": kw["trade_date"], "close": 10.1,
+                "pe_ttm": 8.0, "pb": 1.0, "dv_ttm": 4.0, "total_mv": 600000.0,
+            }])
+
+    cache_p = tmp_path / "experimental_daily_tail_cache.parquet"
+    # 第 1 轮（2026-12-31 14:25）：基表缺 20261230，增量拉取 1 日并原子写缓存
+    last_td1, exec_td1, *_ = exp_mod._refresh_live_data(
+        {}, daily_df, csi_df,
+        pro=_FakePro("20261231"),
+        today_override=date(2026, 12, 31),
+        hhmm_override=1425,
+        tail_cache_path=cache_p,
+    )
+    assert last_td1 == "20261230" and exec_td1 == "20261231"
+    assert daily_calls == ["20261230"]
+    assert cache_p.exists() and not cache_p.with_suffix(".parquet.tmp").exists()
+
+    # 第 2 轮同日重跑：命中滚动缓存，pro.daily 零重复调用
+    daily_calls.clear()
+    exp_mod._refresh_live_data(
+        {}, daily_df, csi_df,
+        pro=_FakePro("20261231"),
+        today_override=date(2026, 12, 31),
+        hhmm_override=1425,
+        tail_cache_path=cache_p,
+    )
+    assert daily_calls == []
+
+    # 第 3 轮（2027-01-04 14:25 跨年首日）：只拉 1 日 20261231，exec_td=20270104，last_td=20261231
+    daily_calls.clear()
+    last_td3, exec_td3, *_ = exp_mod._refresh_live_data(
+        {}, daily_df, csi_df,
+        pro=_FakePro("20270104"),
+        today_override=date(2027, 1, 4),
+        hhmm_override=1425,
+        tail_cache_path=cache_p,
+    )
+    assert last_td3 == "20261231" and exec_td3 == "20270104"
+    assert daily_calls == ["20261231"]

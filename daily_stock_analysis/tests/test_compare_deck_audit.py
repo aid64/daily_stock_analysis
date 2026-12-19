@@ -699,3 +699,12 @@ def test_audit_pit_log_over_4000_lines_and_warns_on_mass_active_failure(monkeypa
     assert task_row["status"] == "WARN"
     assert "活跃券失败 116 只" in task_row["detail"]
     assert "当日截面被裁剪" in task_row["detail"]
+
+
+def test_audit_skips_intraday_coverage_grid_on_non_trading_day(monkeypatch, tmp_path):
+    """非交易日（周末/法定假日）无需唤醒盘中轮，盘中覆盖项应直接报 PASS 而非未覆盖 WARN。"""
+    monkeypatch.setattr(mod, "_is_exchange_trading_day", lambda d: False)
+    _, _, rows = _run_audit(monkeypatch, tmp_path, _ledger([_today()]), "")
+    cov_row = _row(rows, "盘中覆盖")
+    assert cov_row["status"] == "PASS"
+    assert "非交易日" in cov_row["detail"]
