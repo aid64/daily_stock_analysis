@@ -43,6 +43,10 @@ from quant_research.backtest.high_dividend_momentum import (  # noqa: E402
     _is_st_on_date,
     is_main_board,
 )
+from quant_research.core.tushare_pagination import (  # noqa: E402
+    call_with_retry,
+    fetch_tushare_paginated,
+)
 
 OUT_DIR = _QUANT_ROOT / "output"
 SIGNAL_OUT = OUT_DIR / "experimental_stock_latest_signal.json"
@@ -79,18 +83,7 @@ def _load_tushare_token() -> str:
 
 
 def _ts_call(fn: Callable[..., Any], *args: Any, attempts: int = 3, delay_s: float = 0.8, **kwargs: Any) -> Any:
-    last_exc: Exception | None = None
-    for i in range(max(1, attempts)):
-        try:
-            res = fn(*args, **kwargs)
-            time.sleep(0.12)
-            return res
-        except Exception as exc:  # noqa: BLE001
-            last_exc = exc
-            if i + 1 < attempts:
-                time.sleep(delay_s * (i + 1))
-    assert last_exc is not None
-    raise last_exc
+    return call_with_retry(fn, *args, attempts=attempts, sleep_s=0.12, backoff_s=delay_s, **kwargs)
 
 
 def _quarter_key(ymd: str) -> str:
@@ -335,11 +328,20 @@ def _refresh_live_data(
     missing_tds = [d for d in tds[-75:] if d not in existing_tds]
     add_frames: List[pd.DataFrame] = []
     for td in missing_tds:
-        d_df = _ts_call(
-            pro.daily, trade_date=td,
+        d_df = fetch_tushare_paginated(
+            pro.daily,
+            attempts=3,
+            sleep_s=0.1,
+            trade_date=td,
             fields="ts_code,trade_date,open,high,low,close,pre_close,pct_chg,vol,amount",
         )
-        a_df = _ts_call(pro.adj_factor, trade_date=td, fields="ts_code,trade_date,adj_factor")
+        a_df = fetch_tushare_paginated(
+            pro.adj_factor,
+            attempts=3,
+            sleep_s=0.1,
+            trade_date=td,
+            fields="ts_code,trade_date,adj_factor",
+        )
         if d_df is None or d_df.empty or a_df is None or a_df.empty:
             continue
         d_df = d_df[d_df["ts_code"].map(is_main_board)]
@@ -360,15 +362,23 @@ def _refresh_live_data(
         csi_df = csi300_df[csi300_df["trade_date"].astype(str) <= last_td].tail(100).copy()
 
     # 3. 最新日 daily_basic + 6M 前复权收盘（供 V1-E / V1-D）
-    db_df = _ts_call(pro.daily_basic, trade_date=last_td, fields="ts_code,trade_date,close,pe_ttm,pb,dv_ttm,total_mv")
+    db_df = fetch_tushare_paginated(
+        pro.daily_basic,
+        attempts=3,
+        sleep_s=0.1,
+        trade_date=last_td,
+        fields="ts_code,trade_date,close,pe_ttm,pb,dv_ttm,total_mv",
+    )
     last_day_df = tail_df[tail_df["trade_date"].astype(str) == last_td]
     adj_now = dict(zip(last_day_df["ts_code"].astype(str), (last_day_df["close"].astype(float) * last_day_df["adj_factor"].astype(float))))
     amt_map = dict(zip(last_day_df["ts_code"].astype(str), last_day_df["amount"].astype(float)))
 
     prev_day_df = daily_df[daily_df["trade_date"].astype(str) == prev6m_td]
     if prev_day_df.empty:
-        d6 = _ts_call(pro.daily, trade_date=prev6m_td, fields="ts_code,close")
-        a6 = _ts_call(pro.adj_factor, trade_date=prev6m_td, fields="ts_code,adj_factor")
+        d6 = fetch_tushare_paginated(pro.daily, attempts=3, sleep_s=0.1, trade_date=prev6m_td, fields="ts_code,close")
+        a6 = fetch_tushare_paginated(
+            pro.adj_factor, attempts=3, sleep_s=0.1, trade_date=prev6m_td, fields="ts_code,adj_factor"
+        )
         m6 = d6.merge(a6, on="ts_code", how="inner")
         adj_prev_6m = dict(zip(m6["ts_code"].astype(str), (m6["close"].astype(float) * m6["adj_factor"].astype(float))))
     else:

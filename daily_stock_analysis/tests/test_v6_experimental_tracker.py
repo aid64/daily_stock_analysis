@@ -128,3 +128,37 @@ def test_experimental_tracker_value_quarterly_t1_stops_and_anti_lookahead(tmp_pa
     assert "实验观察轨（纯个股独立对照，不入核心门禁" in txt
     assert "V1-E_深度净现金_6M动量" in txt
     assert "hard_stop=1" in txt
+
+
+def test_2027_01_04_q1_rollover_rebalances_v1_sleeves_without_lookahead():
+    """验证 2027-01-04 跨季首日（data_as_of=2026-12-31）V1-E/V1-D 自动由 2026Q4 换仓至 2027Q1 且零前视。"""
+    mod = _load_mod()
+    ledger = mod.init_experimental_ledger(initial_capital=13000.0, start_date="2026-12-14")
+    sig_q4 = {
+        "schema_version": "experimental_stock_signal_v1",
+        "data_as_of": "2026-12-11",
+        "v1_e": {"rebalance_quarter": "2026Q4", "selected": ["600694.SH", "600861.SH"]},
+        "v1_d": {"rebalance_quarter": "2026Q4", "selected": ["600694.SH", "002091.SZ"]},
+        "t1_a": {"regime_open": False, "breakout_candidates": [], "atr_ref": {}},
+    }
+    quotes = {
+        "600694.SH": 16.0, "600861.SH": 11.0,
+        "002091.SZ": 8.5, "000999.SZ": 10.0, "600321.SH": 9.0,
+    }
+    mod.step_experimental_ledger(ledger, sig_q4, quotes, "2026-12-14")
+    assert ledger["sleeves"]["V1-E_深度净现金_6M动量"]["last_rebalance_quarter"] == "2026Q4"
+    assert ledger["sleeves"]["V1-D_深度净现金_纯左侧"]["last_rebalance_quarter"] == "2026Q4"
+
+    sig_q1 = {
+        "schema_version": "experimental_stock_signal_v1",
+        "data_as_of": "2026-12-31",
+        "v1_e": {"rebalance_quarter": "2027Q1", "selected": ["600694.SH", "000999.SZ"]},
+        "v1_d": {"rebalance_quarter": "2027Q1", "selected": ["002091.SZ", "600321.SH"]},
+        "t1_a": {"regime_open": False, "breakout_candidates": [], "atr_ref": {}},
+    }
+    r_q1 = mod.step_experimental_ledger(ledger, sig_q1, quotes, "2027-01-04")
+    assert r_q1["same_bar_deferred"] is False
+    assert ledger["sleeves"]["V1-E_深度净现金_6M动量"]["last_rebalance_quarter"] == "2027Q1"
+    assert set(ledger["sleeves"]["V1-E_深度净现金_6M动量"]["positions"].keys()) == {"600694.SH", "000999.SZ"}
+    assert ledger["sleeves"]["V1-D_深度净现金_纯左侧"]["last_rebalance_quarter"] == "2027Q1"
+    assert set(ledger["sleeves"]["V1-D_深度净现金_纯左侧"]["positions"].keys()) == {"002091.SZ", "600321.SH"}

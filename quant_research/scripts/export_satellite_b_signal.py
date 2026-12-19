@@ -12,7 +12,6 @@ import json
 import os
 import pickle
 import sys
-import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List
@@ -29,6 +28,10 @@ from quant_research.backtest.high_dividend_momentum import (  # noqa: E402
     _build_st_lookup,
     _prepare_pit_financials,
     select_candidates_pit,
+)
+from quant_research.core.tushare_pagination import (  # noqa: E402
+    call_with_retry,
+    fetch_tushare_paginated,
 )
 
 SNAPSHOT_PATH = _QUANT_ROOT / "output" / "dividend_pit_snapshot.pkl"
@@ -70,28 +73,21 @@ def _load_tushare_token() -> str:
 
 def _ts_call(fn: Callable[..., Any], *args: Any, attempts: int = 3, delay_s: float = 1.0, **kwargs: Any) -> Any:
     """对 Tushare 接口做有限次退避重试，避免月初调仓瞬时限流导致整月信号中断。"""
-    last_exc: Exception | None = None
-    for i in range(max(1, attempts)):
-        try:
-            return fn(*args, **kwargs)
-        except Exception as exc:  # noqa: BLE001
-            last_exc = exc
-            if i + 1 < attempts:
-                time.sleep(delay_s * (i + 1))
-    assert last_exc is not None
-    raise last_exc
+    return call_with_retry(fn, *args, attempts=attempts, sleep_s=0.0, backoff_s=delay_s, **kwargs)
 
 
 def generate_satellite_b_signal_live(
     cfg: HighDivConfig,
     current_holds: List[str] | None = None,
     as_of: date | None = None,
+    pro: Any | None = None,
 ) -> Dict[str, Any]:
-    """轻量实时增量模式（~3 秒）：仅向 Tushare 拉取当期与 N 月前两个截面 + 近两年年报，无需重跑 8 年全量快照。"""
-    _ensure_cn_api_no_proxy()
-    import tushare as ts
+    """轻量实时增量模式（~5 秒）：仅向 Tushare 分页拉取当期与 N 月前两个截面 + 近两年年报，零截断。"""
+    if pro is None:
+        _ensure_cn_api_no_proxy()
+        import tushare as ts
 
-    pro = ts.pro_api(_load_tushare_token())
+        pro = ts.pro_api(_load_tushare_token())
     ref_day = as_of or date.today()
     start_cal = (ref_day - timedelta(days=400)).strftime("%Y%m%d")
     end_cal = ref_day.strftime("%Y%m%d")
@@ -115,28 +111,50 @@ def generate_satellite_b_signal_live(
     prev_ym_idx = max(0, len(yms) - 1 - cfg.momentum_months)
     prev_sig_d = by_ym[yms[prev_ym_idx]][-1]
 
-    db_sig = _ts_call(
+    # 全市场接口统一使用 limit=5000 + offset 分页，根除 cashflow_vip(6400)/income_vip(9000)/namechange(10000) 等静默截断
+    db_sig = fetch_tushare_paginated(
         pro.daily_basic,
-        trade_date=sig_d, fields="ts_code,close,dv_ttm,pe_ttm,pb,total_mv,turnover_rate"
+        attempts=3,
+        sleep_s=0.1,
+        trade_date=sig_d,
+        fields="ts_code,close,dv_ttm,pe_ttm,pb,total_mv,turnover_rate",
     )
-    dl_sig = _ts_call(pro.daily, trade_date=sig_d, fields="ts_code,open,close,amount")
-    af_sig = _ts_call(pro.adj_factor, trade_date=sig_d, fields="ts_code,adj_factor")
-    dl_prev = _ts_call(pro.daily, trade_date=prev_sig_d, fields="ts_code,close")
-    af_prev = _ts_call(pro.adj_factor, trade_date=prev_sig_d, fields="ts_code,adj_factor")
-    sb = _ts_call(pro.stock_basic, list_status="L", fields="ts_code,name,industry,list_date")
-    nc = _ts_call(pro.namechange, fields="ts_code,name,start_date,end_date")
+    dl_sig = fetch_tushare_paginated(
+        pro.daily, attempts=3, sleep_s=0.1, trade_date=sig_d, fields="ts_code,open,close,amount"
+    )
+    af_sig = fetch_tushare_paginated(
+        pro.adj_factor, attempts=3, sleep_s=0.1, trade_date=sig_d, fields="ts_code,adj_factor"
+    )
+    dl_prev = fetch_tushare_paginated(
+        pro.daily, attempts=3, sleep_s=0.1, trade_date=prev_sig_d, fields="ts_code,close"
+    )
+    af_prev = fetch_tushare_paginated(
+        pro.adj_factor, attempts=3, sleep_s=0.1, trade_date=prev_sig_d, fields="ts_code,adj_factor"
+    )
+    sb = fetch_tushare_paginated(
+        pro.stock_basic, attempts=3, sleep_s=0.1, list_status="L", fields="ts_code,name,industry,list_date"
+    )
+    nc = fetch_tushare_paginated(
+        pro.namechange, attempts=3, sleep_s=0.1, fields="ts_code,name,start_date,end_date"
+    )
 
     yr = int(sig_d[:4])
     inc_parts, cf_parts = [], []
     for y in (yr - 2, yr - 1):
-        inc = _ts_call(
+        inc = fetch_tushare_paginated(
             pro.income_vip,
-            period=f"{y}1231", report_type="1",
+            attempts=3,
+            sleep_s=0.12,
+            period=f"{y}1231",
+            report_type="1",
             fields="ts_code,ann_date,f_ann_date,end_date,n_income_attr_p",
         )
-        cf = _ts_call(
+        cf = fetch_tushare_paginated(
             pro.cashflow_vip,
-            period=f"{y}1231", report_type="1",
+            attempts=3,
+            sleep_s=0.12,
+            period=f"{y}1231",
+            report_type="1",
             fields="ts_code,ann_date,f_ann_date,end_date,n_cashflow_act",
         )
         if inc is not None and not inc.empty:

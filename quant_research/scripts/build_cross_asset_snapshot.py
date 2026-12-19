@@ -88,13 +88,30 @@ def _load_tushare_token() -> Optional[str]:
     return None
 
 
+def _iter_year_chunks(start_date: str, end_date: str, span_years: int = 4) -> list[Tuple[str, str]]:
+    """按固定年宽（默认 4 年，约 ~980 交易日 < Tushare 2,000 行上限）动态切分日期区间，杜绝 2028+ 静默截断。"""
+    s_yr = int(start_date[:4])
+    e_yr = int(end_date[:4])
+    step = max(1, int(span_years))
+    chunks: list[Tuple[str, str]] = []
+    cur = s_yr
+    while cur <= e_yr:
+        nxt = min(e_yr, cur + step - 1)
+        c_start = start_date if cur == s_yr else f"{cur}0101"
+        c_end = end_date if nxt == e_yr else f"{nxt}1231"
+        if c_start <= c_end:
+            chunks.append((c_start, c_end))
+        cur = nxt + 1
+    return chunks
+
+
 def fetch_etf_tushare_qfq(pro, ts_code: str, start_date: str = "20150101") -> pd.DataFrame:
     """使用 Tushare fund_daily + fund_adj 构建无拆分畸变的前复权 ETF 日线。"""
     end_d = date.today().strftime("%Y%m%d")
-    # Tushare 单次 fund_daily 上限约 2000 行，分两段拉取确保覆盖 2015 至今
+    # Tushare 单次 fund_daily 上限约 2000 行，按动态 4 年分片拉取（每片 <= ~1000 交易日），永久防截断
     chunks_d = []
     chunks_a = []
-    for s_d, e_d in ((start_date, "20201231"), ("20210101", end_d)):
+    for s_d, e_d in _iter_year_chunks(start_date, end_d, span_years=4):
         fd = pro.fund_daily(ts_code=ts_code, start_date=s_d, end_date=e_d)
         fa = pro.fund_adj(ts_code=ts_code, start_date=s_d, end_date=e_d)
         if fd is not None and not fd.empty:

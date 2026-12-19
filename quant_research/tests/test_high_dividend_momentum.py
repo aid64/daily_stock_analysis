@@ -336,3 +336,129 @@ def test_export_satellite_b_signal_preserves_selected_beyond_top10_under_industr
     assert sig["selected"] == ["600001.SH", "600011.SH"]
     assert [r["symbol"] for r in sig["selected_details"]] == ["600001.SH", "600011.SH"]
     assert len(sig["top_candidates"]) == 12
+
+
+def test_export_satellite_b_signal_live_2027_01_04_rollover_and_pagination():
+    """验证 2027-01-04 跨年首日 --live 准确锁定 20261231 信号日、202701 调仓月，并完整翻页保留第 2 页深市股票。"""
+    import importlib.util
+    from datetime import date
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "export_satellite_b_signal.py"
+    spec = importlib.util.spec_from_file_location("export_satellite_b_live_test", script)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 构造 2026-01..2026-12 每月 2 个交易日 + 2027-01-04（元旦 01-01~01-03 休市）
+    open_dates = []
+    for m in range(1, 13):
+        open_dates.append(f"2026{m:02d}15")
+        open_dates.append(f"2026{m:02d}28" if m != 12 else "20261231")
+    open_dates.append("20270104")
+
+    cf_calls: list[tuple[str, int, int]] = []
+    inc_periods: list[str] = []
+
+    class _FakePro:
+        def trade_cal(self, **kw):
+            return pd.DataFrame({"cal_date": open_dates})
+
+        def daily_basic(self, **kw):
+            if kw.get("offset", 0) > 0:
+                return pd.DataFrame()
+            assert kw["trade_date"] == "20261231"
+            return pd.DataFrame({
+                "ts_code": ["601838.SH", "000888.SZ"],
+                "close": [18.0, 12.0],
+                "dv_ttm": [6.5, 8.2],
+                "pe_ttm": [6.5, 7.0],
+                "pb": [0.9, 1.0],
+                "total_mv": [1_000_000.0, 1_200_000.0],
+                "turnover_rate": [1.0, 1.2],
+            })
+
+        def daily(self, **kw):
+            if kw.get("offset", 0) > 0:
+                return pd.DataFrame()
+            td = kw["trade_date"]
+            if td == "20261231":
+                return pd.DataFrame({
+                    "ts_code": ["601838.SH", "000888.SZ"],
+                    "open": [18.0, 12.0],
+                    "close": [18.0, 12.0],
+                    "amount": [200000.0, 220000.0],
+                })
+            # 9M 前收盘价较低，确保两只股票 9M 动量均为正
+            return pd.DataFrame({"ts_code": ["601838.SH", "000888.SZ"], "close": [15.0, 9.0]})
+
+        def adj_factor(self, **kw):
+            if kw.get("offset", 0) > 0:
+                return pd.DataFrame()
+            return pd.DataFrame({"ts_code": ["601838.SH", "000888.SZ"], "adj_factor": [1.0, 1.0]})
+
+        def stock_basic(self, **kw):
+            if kw.get("offset", 0) > 0:
+                return pd.DataFrame()
+            return pd.DataFrame({
+                "ts_code": ["601838.SH", "000888.SZ"],
+                "name": ["沪银行样本", "深高息样本"],
+                "industry": ["银行", "水运"],
+                "list_date": ["20180101", "20180101"],
+            })
+
+        def namechange(self, **kw):
+            return pd.DataFrame(columns=["ts_code", "name", "start_date", "end_date"])
+
+        def income_vip(self, **kw):
+            if kw.get("offset", 0) > 0:
+                return pd.DataFrame()
+            inc_periods.append(kw["period"])
+            if kw["period"] != "20251231":
+                return pd.DataFrame()
+            return pd.DataFrame({
+                "ts_code": ["601838.SH", "000888.SZ"],
+                "ann_date": ["20260420", "20260420"],
+                "f_ann_date": ["20260420", "20260420"],
+                "end_date": ["20251231", "20251231"],
+                "n_income_attr_p": [15e8, 16e8],
+            })
+
+        def cashflow_vip(self, **kw):
+            limit = int(kw["limit"])
+            offset = int(kw["offset"])
+            cf_calls.append((kw["period"], limit, offset))
+            if kw["period"] != "20251231":
+                return pd.DataFrame()
+            # 模拟 page 0 返回满页 limit 行（仅含沪市 601838.SH 与占位行），深市 000888.SZ 落在 page 1！
+            if offset == 0:
+                filler = [f"699{i:03d}.SH" for i in range(limit - 1)]
+                codes = ["601838.SH", *filler]
+                return pd.DataFrame({
+                    "ts_code": codes,
+                    "ann_date": ["20260420"] * limit,
+                    "f_ann_date": ["20260420"] * limit,
+                    "end_date": ["20251231"] * limit,
+                    "n_cashflow_act": [18e8] * limit,
+                })
+            if offset == limit:
+                return pd.DataFrame({
+                    "ts_code": ["000888.SZ"],
+                    "ann_date": ["20260420"],
+                    "f_ann_date": ["20260420"],
+                    "end_date": ["20251231"],
+                    "n_cashflow_act": [20e8],
+                })
+            return pd.DataFrame()
+
+    cfg = HighDivConfig(top_k=2, momentum_months=9, require_true_cash_div=True, require_pos_momentum=True)
+    sig = mod.generate_satellite_b_signal_live(
+        cfg, current_holds=["601838.SH"], as_of=date(2027, 1, 4), pro=_FakePro()
+    )
+    assert sig["rebalance_ym"] == "202701"
+    assert sig["signal_date"] == "2026-12-31"
+    assert sig["exec_date"] == "2027-01-04"
+    assert inc_periods == ["20241231", "20251231"]
+    assert ("20251231", 5000, 0) in cf_calls and ("20251231", 5000, 5000) in cf_calls
+    # 位于 page 1 的深市股票 000888.SZ 必须被分页完整召回并入选 Top-2！
+    assert set(sig["selected"]) == {"601838.SH", "000888.SZ"}

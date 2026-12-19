@@ -14,7 +14,6 @@ import argparse
 import os
 import pickle
 import sys
-import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable, List
@@ -27,6 +26,10 @@ if str(_QUANT_ROOT) not in sys.path:
     sys.path.insert(0, str(_QUANT_ROOT))
 
 from quant_research.backtest.high_dividend_momentum import is_main_board  # noqa: E402
+from quant_research.core.tushare_pagination import (  # noqa: E402
+    call_with_retry,
+    fetch_tushare_paginated,
+)
 
 DEFAULT_OUT = _QUANT_ROOT / "output" / "value_event_pit_snapshot.pkl"
 _CN_NO_PROXY_HOSTS = ("api.waditu.com", ".waditu.com", "qt.gtimg.cn")
@@ -62,17 +65,7 @@ def _load_tushare_token() -> str:
 
 
 def _call_with_retry(fn: Callable, *args, retries: int = 4, sleep_s: float = 0.16, **kwargs):
-    last_exc = None
-    for i in range(retries):
-        try:
-            df = fn(*args, **kwargs)
-            if sleep_s > 0:
-                time.sleep(sleep_s)
-            return df
-        except Exception as exc:  # noqa: BLE001
-            last_exc = exc
-            time.sleep(1.5 * (i + 1))
-    raise RuntimeError(f"Tushare 调用失败: {last_exc!r}")
+    return call_with_retry(fn, *args, attempts=retries, sleep_s=sleep_s, **kwargs)
 
 
 def _fetch_date_range_adaptive(
@@ -120,6 +113,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=str(DEFAULT_OUT))
     ap.add_argument("--start-year", type=int, default=2015)
     ap.add_argument("--event-start", default="2018-01-01")
+    ap.add_argument(
+        "--refresh-financials-only",
+        action="store_true",
+        help="保留既有增持/回购事件表，仅用全量分页刷新 4 张年报财务表",
+    )
     args = ap.parse_args(argv)
 
     _ensure_cn_api_no_proxy()
@@ -128,18 +126,26 @@ def main(argv: list[str] | None = None) -> int:
     pro = ts.pro_api(_load_tushare_token())
     today = date.today()
     periods = [f"{y}1231" for y in range(args.start_year, today.year + 1)]
+    out_p = Path(args.out)
 
-    print(f"1/6 拉取 {len(periods)} 期年报利润表 income_vip ({args.start_year}..{today.year})...")
+    existing_payload = None
+    if args.refresh_financials_only:
+        if not out_p.exists():
+            raise FileNotFoundError(f"无法增量刷新，现有快照不存在: {out_p}")
+        with out_p.open("rb") as f:
+            existing_payload = pickle.load(f)
+
+    print(f"1/6 分页拉取 {len(periods)} 期年报利润表 income_vip ({args.start_year}..{today.year})...")
     inc_fields = "ts_code,ann_date,f_ann_date,end_date,report_type,n_income_attr_p"
     inc_frames: List[pd.DataFrame] = []
     for p in periods:
-        df = _call_with_retry(pro.income_vip, period=p, report_type="1", fields=inc_fields)
+        df = fetch_tushare_paginated(pro.income_vip, period=p, report_type="1", fields=inc_fields, sleep_s=0.14)
         if df is not None and not df.empty:
             inc_frames.append(df[df["ts_code"].map(is_main_board)])
     inc_df = pd.concat(inc_frames, ignore_index=True) if inc_frames else pd.DataFrame()
     print(f"   income_annual rows={len(inc_df)}")
 
-    print(f"2/6 拉取 {len(periods)} 期年报资产负债表 balancesheet_vip ({args.start_year}..{today.year})...")
+    print(f"2/6 分页拉取 {len(periods)} 期年报资产负债表 balancesheet_vip ({args.start_year}..{today.year})...")
     bs_fields = (
         "ts_code,ann_date,f_ann_date,end_date,report_type,"
         "total_assets,total_liab,goodwill,money_cap,st_borr,lt_borr,bond_payable,"
@@ -147,60 +153,67 @@ def main(argv: list[str] | None = None) -> int:
     )
     bs_frames: List[pd.DataFrame] = []
     for p in periods:
-        df = _call_with_retry(pro.balancesheet_vip, period=p, report_type="1", fields=bs_fields)
+        df = fetch_tushare_paginated(pro.balancesheet_vip, period=p, report_type="1", fields=bs_fields, sleep_s=0.14)
         if df is not None and not df.empty:
             bs_frames.append(df[df["ts_code"].map(is_main_board)])
     bs_df = pd.concat(bs_frames, ignore_index=True) if bs_frames else pd.DataFrame()
     print(f"   balancesheet_annual rows={len(bs_df)}")
 
-    print(f"2/5 拉取 {len(periods)} 期年报现金流量表 cashflow_vip ({args.start_year}..{today.year})...")
+    print(f"3/6 分页拉取 {len(periods)} 期年报现金流量表 cashflow_vip ({args.start_year}..{today.year})...")
     cf_fields = "ts_code,ann_date,f_ann_date,end_date,report_type,n_cashflow_act,c_pay_acq_const_fiolta"
     cf_frames: List[pd.DataFrame] = []
     for p in periods:
-        df = _call_with_retry(pro.cashflow_vip, period=p, report_type="1", fields=cf_fields)
+        df = fetch_tushare_paginated(pro.cashflow_vip, period=p, report_type="1", fields=cf_fields, sleep_s=0.14)
         if df is not None and not df.empty:
             cf_frames.append(df[df["ts_code"].map(is_main_board)])
     cf_df = pd.concat(cf_frames, ignore_index=True) if cf_frames else pd.DataFrame()
     print(f"   cashflow_annual rows={len(cf_df)}")
 
-    print(f"3/5 拉取 {len(periods)} 期年报质量指标 fina_indicator_vip ({args.start_year}..{today.year})...")
+    print(f"4/6 分页拉取 {len(periods)} 期年报质量指标 fina_indicator_vip ({args.start_year}..{today.year})...")
     fq_fields = "ts_code,ann_date,end_date,roe,roe_dt,roic,grossprofit_margin,debt_to_assets,ocfps,fcff,fcfe"
     fq_frames: List[pd.DataFrame] = []
     for p in periods:
-        df = _call_with_retry(pro.fina_indicator_vip, period=p, fields=fq_fields)
+        df = fetch_tushare_paginated(pro.fina_indicator_vip, period=p, fields=fq_fields, sleep_s=0.14)
         if df is not None and not df.empty:
             fq_frames.append(df[df["ts_code"].map(is_main_board)])
     fq_df = pd.concat(fq_frames, ignore_index=True) if fq_frames else pd.DataFrame()
     print(f"   fina_quality_annual rows={len(fq_df)}")
 
-    ev_start = date.fromisoformat(args.event_start)
-    print(f"4/5 拉取主板增持事件 stk_holdertrade ({ev_start}..{today}, 自适应二分防截断)...")
-    ht_raw = _fetch_date_range_adaptive(
-        pro.stk_holdertrade,
-        ev_start,
-        today,
-        cap_threshold=2800,
-        step_days=60,
-        extra_kwargs={"trade_type": "IN"},
-    )
-    if not ht_raw.empty:
-        ht_raw = ht_raw[ht_raw["ts_code"].map(is_main_board)].drop_duplicates().reset_index(drop=True)
-    print(f"   holdertrade_in rows={len(ht_raw)}")
+    if args.refresh_financials_only and existing_payload is not None:
+        ht_raw = existing_payload.get("holdertrade_in", pd.DataFrame())
+        rp_raw = existing_payload.get("repurchase", pd.DataFrame())
+        print(f"5/6-6/6 保留既有事件表 (holdertrade_in={len(ht_raw)}, repurchase={len(rp_raw)})")
+    else:
+        ev_start = date.fromisoformat(args.event_start)
+        print(f"5/6 拉取主板增持事件 stk_holdertrade ({ev_start}..{today}, 自适应二分防截断)...")
+        ht_raw = _fetch_date_range_adaptive(
+            pro.stk_holdertrade,
+            ev_start,
+            today,
+            cap_threshold=2800,
+            step_days=60,
+            extra_kwargs={"trade_type": "IN"},
+        )
+        if not ht_raw.empty:
+            ht_raw = ht_raw[ht_raw["ts_code"].map(is_main_board)].drop_duplicates().reset_index(drop=True)
+        print(f"   holdertrade_in rows={len(ht_raw)}")
 
-    print(f"5/5 拉取主板回购事件 repurchase ({ev_start}..{today}, 自适应二分防截断)...")
-    rp_raw = _fetch_date_range_adaptive(
-        pro.repurchase,
-        ev_start,
-        today,
-        cap_threshold=1900,
-        step_days=45,
-    )
-    if not rp_raw.empty:
-        rp_raw = rp_raw[rp_raw["ts_code"].map(is_main_board)].drop_duplicates().reset_index(drop=True)
-    print(f"   repurchase rows={len(rp_raw)}")
+        print(f"6/6 拉取主板回购事件 repurchase ({ev_start}..{today}, 自适应二分防截断)...")
+        rp_raw = _fetch_date_range_adaptive(
+            pro.repurchase,
+            ev_start,
+            today,
+            cap_threshold=1900,
+            step_days=45,
+        )
+        if not rp_raw.empty:
+            rp_raw = rp_raw[rp_raw["ts_code"].map(is_main_board)].drop_duplicates().reset_index(drop=True)
+        print(f"   repurchase rows={len(rp_raw)}")
 
-    payload = {
-        "built_at": datetime.now().isoformat(timespec="seconds"),
+    payload = dict(existing_payload) if existing_payload is not None else {}
+    payload.update({
+        "built_at": payload.get("built_at") or datetime.now().isoformat(timespec="seconds"),
+        "financials_refreshed_at": datetime.now().isoformat(timespec="seconds"),
         "start_year": args.start_year,
         "event_start": args.event_start,
         "end_date": today.isoformat(),
@@ -210,8 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         "fina_quality_annual": fq_df,
         "holdertrade_in": ht_raw,
         "repurchase": rp_raw,
-    }
-    out_p = Path(args.out)
+    })
     out_p.parent.mkdir(parents=True, exist_ok=True)
     tmp_p = out_p.with_suffix(".pkl.tmp")
     with tmp_p.open("wb") as f:

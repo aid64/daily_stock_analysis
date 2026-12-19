@@ -26,6 +26,10 @@ if str(_QUANT_ROOT) not in sys.path:
     sys.path.insert(0, str(_QUANT_ROOT))
 
 from quant_research.backtest.high_dividend_momentum import is_main_board  # noqa: E402
+from quant_research.core.tushare_pagination import (  # noqa: E402
+    call_with_retry,
+    fetch_tushare_paginated,
+)
 
 CACHE_DIR = _QUANT_ROOT / "output" / "_daily_cache"
 DEFAULT_OUT = _QUANT_ROOT / "output" / "mainboard_daily_2018_2026.parquet"
@@ -63,17 +67,7 @@ def _load_tushare_token() -> str:
 
 
 def _call_with_retry(fn: Callable, *args, retries: int = 4, sleep_s: float = 0.13, **kwargs):
-    last_exc = None
-    for i in range(retries):
-        try:
-            df = fn(*args, **kwargs)
-            if sleep_s > 0:
-                time.sleep(sleep_s)
-            return df
-        except Exception as exc:  # noqa: BLE001
-            last_exc = exc
-            time.sleep(1.5 * (i + 1))
-    raise RuntimeError(f"Tushare 调用失败: {last_exc!r}")
+    return call_with_retry(fn, *args, attempts=retries, sleep_s=sleep_s, **kwargs)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -156,15 +150,17 @@ def main(argv: list[str] | None = None) -> int:
         frames: List[pd.DataFrame] = [existing_df] if not existing_df.empty else []
         t0 = time.time()
         for i, td in enumerate(todo, 1):
-            d_df = _call_with_retry(
+            d_df = fetch_tushare_paginated(
                 pro.daily,
                 trade_date=td,
                 fields="ts_code,trade_date,open,high,low,close,pre_close,pct_chg,vol,amount",
+                sleep_s=0.1,
             )
-            a_df = _call_with_retry(
+            a_df = fetch_tushare_paginated(
                 pro.adj_factor,
                 trade_date=td,
                 fields="ts_code,trade_date,adj_factor",
+                sleep_s=0.1,
             )
             if d_df is None or d_df.empty:
                 continue

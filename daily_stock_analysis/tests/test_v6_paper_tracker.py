@@ -859,3 +859,75 @@ def test_v6_lab_aligns_late_sleeve_excess_and_exposes_clean_window(tmp_path):
     assert cw["returns_pct"]["C_主板真高股息9M_Top2"] == 1.0
     txt = render_v6_lab_text(snap)
     assert "同起跑线零前视窗口（2026-12-10 → 2026-12-18" in txt
+
+
+def test_2027_01_04_cross_year_rollover_rebalances_monthly_sleeves_and_dividend_tax():
+    """验证 2026-12-31 → 2027-01-04 跨年首个交易日：月频赛道换仓至 202701 且跨年满 31 自然日红利税准确按 10% 扣缴。"""
+    mod = _load_mod()
+    ledger = mod.init_ledger(initial_capital=13000.0, start_date="2026-12-04")
+    quotes_dec = {
+        "159985.SZ": 2.20,
+        "518880.SH": 7.50,
+        "511220.SH": 10.40,
+        "512890.SH": 1.25,
+        "510300.SH": 4.10,
+        "588000.SH": 1.45,
+        "601838.SH": 20.0,
+        "601083.SH": 14.0,
+        "000888.SZ": 12.0,
+    }
+    b1_dec = {
+        "data_as_of": "2026-12-03",
+        "selected": ["159985.SZ"],
+        "r4_aggressive_signal": {"data_as_of": "2026-12-03", "selected": ["588000.SH"]},
+    }
+    c_dec = {
+        "rebalance_ym": "202612",
+        "selected": ["601838.SH", "601083.SH"],
+        "selected_details": [
+            {"symbol": "601838.SH", "close": 20.0, "industry": "银行"},
+            {"symbol": "601083.SH", "close": 14.0, "industry": "水运"},
+        ],
+    }
+    mod.step_paper_ledger(ledger, b1_dec, c_dec, quotes_dec, trade_date="2026-12-04")
+    assert ledger["sleeves"]["C_主板真高股息9M_Top2"]["last_rebalance_ym"] == "202612"
+    shares_601838 = ledger["sleeves"]["C_主板真高股息9M_Top2"]["positions"]["601838.SH"]["shares"]
+    assert shares_601838 > 0
+
+    # 2027-01-04（跨年首日，距离 2026-12-04 恰好 31 自然日 -> 红利税 10%）：
+    # B1 信号 data_as_of="2026-12-31"（非同日），C 信号切至 202701 新标的 000888.SZ
+    b1_jan = {
+        "data_as_of": "2026-12-31",
+        "selected": ["159985.SZ"],
+        "r4_aggressive_signal": {"data_as_of": "2026-12-31", "selected": ["588000.SH"]},
+    }
+    c_jan = {
+        "rebalance_ym": "202701",
+        "selected": ["601838.SH", "000888.SZ"],
+        "selected_details": [
+            {"symbol": "601838.SH", "close": 20.5, "industry": "银行"},
+            {"symbol": "000888.SZ", "close": 12.0, "industry": "公用事业"},
+        ],
+    }
+    res = mod.step_paper_ledger(
+        ledger,
+        b1_jan,
+        c_jan,
+        quotes_dec,
+        trade_date="2027-01-04",
+        dividends={"601838.SH": 1.0},
+    )
+    assert res["same_bar_deferred"] is False
+    sl_c = ledger["sleeves"]["C_主板真高股息9M_Top2"]
+    sl_e = ledger["sleeves"]["E_真13k双仓_B1+C低价"]
+    sl_r5 = ledger["sleeves"]["R5_激进高息单吊_Top1"]
+    assert sl_c["last_rebalance_ym"] == "202701"
+    assert set(sl_c["positions"].keys()) == {"601838.SH", "000888.SZ"}
+    assert sl_e["sub_c"]["last_rebalance_ym"] == "202701"
+    assert set(sl_e["sub_c"]["positions"].keys()) == {"601838.SH", "000888.SZ"}
+    assert sl_r5["last_rebalance_ym"] == "202701"
+    div_recs = [t for t in sl_c["trades"] if t.get("side") == "DIVIDEND"]
+    assert len(div_recs) == 1
+    # 持股 31 自然日（2026-12-04 -> 2027-01-04）适用 10% 红利个税
+    assert div_recs[0]["fee"] == round(shares_601838 * 1.0 * 0.10, 2)
+    assert div_recs[0]["net_cash"] == round(shares_601838 * 1.0 * 0.90, 2)
