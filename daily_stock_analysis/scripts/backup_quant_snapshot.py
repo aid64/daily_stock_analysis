@@ -76,6 +76,8 @@ def _sources(quant_root: Path, deck_root: Path, day: str) -> list[tuple[str, Pat
          quant_root / "output" / "experimental_stock_latest_signal.json", False),
         ("experimental_stock_audit_2019_2026.json",
          quant_root / "output" / "experimental_stock_audit_2019_2026.json", False),
+        ("value_swing_audit_2019_2026.json",
+         quant_root / "output" / "value_swing_audit_2019_2026.json", False),
         ("chip_concentration_audit_2019_2026.json",
          quant_root / "output" / "chip_concentration_audit_2019_2026.json", False),
     ]

@@ -236,6 +236,23 @@ export interface V6ExperimentalSignal {
     selected_details?: V6ExperimentalValueCandidate[];
     top_candidates?: V6ExperimentalValueCandidate[];
   } | null;
+  sw_b1?: {
+    role?: string;
+    breadth_ma20_pct?: number | null;
+    panic_threshold_pct?: number;
+    recovery_threshold_pct?: number;
+    panic_open?: boolean;
+    breadth_recovered?: boolean;
+    safe_pool_size?: number;
+    panic_candidates?: Array<{
+      symbol: string;
+      name?: string;
+      industry?: string;
+      close?: number;
+      ret_10d_pct?: number;
+      ma20_raw?: number;
+    }>;
+  } | null;
   t1_a?: {
     role?: string;
     regime_open?: boolean;

@@ -39,6 +39,7 @@ _CN_NO_PROXY_HOSTS = ("api.waditu.com", ".waditu.com", "qt.gtimg.cn")
 EXP_SLEEVE_DEFS = (
     ("V1-E_深度净现金_6M动量", "value_candidate", "主板净现金>=15% + 低PB<=1.5 + FCF>0 + 6M正动量（季频Top-2）"),
     ("V1-D_深度净现金_纯左侧", "value_ab_control", "主板净现金>=15% + 低PB<=1.5 + FCF>0 纯左侧A/B对照（季频Top-2）"),
+    ("SW-B1_市场宽度极恐慌抄底", "panic_swing_candidate", "主板宽度<12%极恐慌左侧抄底安全池Top-2（宽度>=45%/回MA20/-10%/15日退出）"),
     ("T1-A_20日放量突破_ATR止损", "aggressive_control", "主板20日放量突破 + 沪深300 MA60闸 + -8%硬止损/2.5×ATR追踪（负期望激进对照）"),
 )
 
@@ -340,6 +341,9 @@ def _apply_signal_fallback_quotes(
         t1 = signal.get("t1_a") or {}
         for c in t1.get("breakout_candidates") or []:
             _put(c.get("symbol"), c.get("close"))
+        sw = signal.get("sw_b1") or {}
+        for c in sw.get("panic_candidates") or []:
+            _put(c.get("symbol"), c.get("close"))
     return quotes
 
 
@@ -503,6 +507,70 @@ def step_experimental_ledger(
             if t1_fills:
                 actions["T1-A_20日放量突破_ATR止损"] = t1_fills
 
+            # C. 主板市场宽度极恐慌波段狙击：SW-B1（平时空仓休眠，仅宽度 <12% 出手安全池，宽度>=45%/回MA20/-10%/15日退出）
+            sl_sw = ledger["sleeves"]["SW-B1_市场宽度极恐慌抄底"]
+            sw_blk = signal.get("sw_b1") or {}
+            ma20_ref = sw_blk.get("ma20_ref") or {}
+            sw_fills: List[Dict[str, Any]] = []
+
+            for sym in list(sl_sw["positions"].keys()):
+                pos = sl_sw["positions"][sym]
+                if str(pos.get("entry_date") or "") == trade_date:
+                    continue
+                px = quotes.get(sym)
+                if not px or px <= 0:
+                    continue
+                entry_px = float(pos.get("avg_cost") or px)
+                hold_days = int(pos.get("hold_days") or 0)
+                ma20_val = float((ma20_ref.get(sym) or {}).get("ma20_raw") or 0.0)
+                exit_reason: Optional[str] = None
+                if px <= entry_px * (1.0 - 0.10):
+                    exit_reason = "hard_stop"
+                elif sw_blk.get("breadth_recovered"):
+                    exit_reason = "breadth_recovery"
+                elif hold_days >= 2 and ma20_val > 0 and px >= ma20_val:
+                    exit_reason = "ma20_rebound"
+                elif hold_days >= 15:
+                    exit_reason = "time_stop"
+                if exit_reason:
+                    rec = _sell_position(sl_sw, sym, px, trade_date, exit_reason, meta=meta_map.get(sym))
+                    if rec:
+                        sw_fills.append(rec)
+
+            if sw_blk.get("panic_open") and len(sl_sw["positions"]) < 2:
+                held_inds = {str(p.get("industry") or "") for p in sl_sw["positions"].values() if p.get("industry")}
+                cands_sw = []
+                for c in sw_blk.get("panic_candidates") or []:
+                    sym = str(c.get("symbol") or "")
+                    if not sym or sym in sl_sw["positions"] or sym not in quotes:
+                        continue
+                    ind = str(c.get("industry") or "")
+                    if ind and ind in held_inds:
+                        continue
+                    cands_sw.append(c)
+                    if ind:
+                        held_inds.add(ind)
+                    if len(cands_sw) >= (2 - len(sl_sw["positions"])):
+                        break
+                for j, c in enumerate(cands_sw):
+                    sym = str(c["symbol"])
+                    budget = float(sl_sw["cash"]) / max(len(cands_sw) - j, 1)
+                    rec = _buy_position(
+                        sl_sw,
+                        sym,
+                        quotes[sym],
+                        budget,
+                        trade_date,
+                        "breadth_panic_left",
+                        industry=str(c.get("industry") or ""),
+                        meta=meta_map.get(sym),
+                        max_gap_pct=4.0,
+                    )
+                    if rec:
+                        sw_fills.append(rec)
+            if sw_fills:
+                actions["SW-B1_市场宽度极恐慌抄底"] = sw_fills
+
     nav_row: Dict[str, float] = {}
     for name, sl in ledger["sleeves"].items():
         nav = _sleeve_nav(sl, quotes)
@@ -594,6 +662,9 @@ def main(argv: list[str] | None = None) -> int:
         for k in ("v1_e", "v1_d"):
             syms_needed.update((signal.get(k) or {}).get("selected") or [])
         for c in (signal.get("t1_a") or {}).get("breakout_candidates") or []:
+            if c.get("symbol"):
+                syms_needed.add(str(c["symbol"]))
+        for c in (signal.get("sw_b1") or {}).get("panic_candidates") or []:
             if c.get("symbol"):
                 syms_needed.add(str(c["symbol"]))
 

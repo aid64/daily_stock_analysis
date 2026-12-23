@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """导出纯个股实验观察轨最新信号契约 experimental_stock_latest_signal.json（schema: experimental_stock_signal_v1）
 
-覆盖 3 条完全隔离于核心 60 日冻结门禁的实验观察赛道：
+覆盖 4 条完全隔离于核心 60 日冻结门禁的实验观察赛道：
 1. `V1-E_深度净现金_6M动量`（季频主板 Top-2，深度净现金低 PB + 6M 正动量）
 2. `V1-D_深度净现金_纯左侧`（季频主板 Top-2，纯左侧深度净现金安全边际 A/B 对照）
-3. `T1-A_20日放量突破_ATR止损`（日频主板 Top-2，MA60 大盘闸 + 20 日放量突破 + 2.5×ATR14 追踪止损负期望对照）
+3. `SW-B1_市场宽度极恐慌抄底`（日频主板 Top-2，全主板宽度 <12% 极恐慌时抄底真现金流安全池，宽度 >=45%/反抽 MA20/-10%/15日退出）
+4. `T1-A_20日放量突破_ATR止损`（日频主板 Top-2，MA60 大盘闸 + 20 日放量突破 + 2.5×ATR14 追踪止损负期望对照）
 
 契约路径（已登记于 docs/agents/domain.md）：
 - 输出：`quant_research/output/experimental_stock_latest_signal.json`
@@ -41,7 +42,11 @@ from quant_research.backtest.experimental_stock_strategies import (  # noqa: E40
 from quant_research.backtest.high_dividend_momentum import (  # noqa: E402
     _build_st_lookup,
     _is_st_on_date,
+    _prepare_pit_financials,
     is_main_board,
+)
+from quant_research.backtest.value_swing_strategies import (  # noqa: E402
+    select_safe_pool_on_date,
 )
 from quant_research.core.tushare_pagination import (  # noqa: E402
     call_with_retry,
@@ -144,6 +149,7 @@ def build_experimental_signal_payload(
     v1_e_holds: Sequence[str] = (),
     v1_d_holds: Sequence[str] = (),
     t1_a_holds: Sequence[str] = (),
+    sw_b1_holds: Sequence[str] = (),
     source_tag: str = "snapshot_offline",
 ) -> Dict[str, Any]:
     """纯函数构建实验观察轨最新信号载荷（离线单测与实盘共享唯一逻辑）。"""
@@ -274,6 +280,66 @@ def build_experimental_signal_payload(
                     "adj_factor": round(af, 6),
                 }
 
+    # SW-B1：主板市场宽度（% > MA20）极恐慌左侧抄底安全池波段（与 T1-A 共用同一 75 日主板日线缓存，零额外拉取）
+    pit_fin = _prepare_pit_financials(
+        div_snap.get("income_annual", pd.DataFrame()),
+        div_snap.get("cashflow_annual", val_snap.get("cashflow_annual", pd.DataFrame())),
+    )
+    safe_pool = select_safe_pool_on_date(
+        signal_date, db_df, pit_val, pit_fin, st_lookup, name_map, ind_map, ld_map
+    )
+    breadth_ma20 = float("nan")
+    if not day_df.empty and "ma20" in day_df.columns:
+        valid_b = day_df["ma20"].notna()
+        if bool(valid_b.any()):
+            breadth_ma20 = float((day_df.loc[valid_b, "adj_close"] > day_df.loc[valid_b, "ma20"]).mean())
+    panic_open = bool(math.isfinite(breadth_ma20) and breadth_ma20 < 0.12)
+    breadth_recovered = bool(math.isfinite(breadth_ma20) and breadth_ma20 >= 0.45)
+
+    panic_cands: List[Dict[str, Any]] = []
+    if panic_open and safe_pool and not day_df.empty:
+        pool_syms = [s for s in safe_pool.keys() if s in day_df.index]
+        if pool_syms:
+            sub_sw = day_df.loc[pool_syms]
+            sw_cond = (
+                sub_sw["amt_ma20"].notna()
+                & (sub_sw["amt_ma20"] >= 50000.0)
+                & (sub_sw["close"] > 0.0)
+                & (sub_sw["close"] <= 45.0)
+                & sub_sw["ret_10d"].notna()
+                & (sub_sw["ret_10d"] < 0.0)
+            )
+            for r in sub_sw.loc[sw_cond].sort_values("ret_10d", ascending=True).itertuples(index=False):
+                sym = str(r.ts_code)
+                if _is_st_on_date(sym, latest_td, st_lookup, name_map.get(sym, "")):
+                    continue
+                af = float(r.adj_factor) if float(r.adj_factor) > 0 else 1.0
+                ma20_raw = (float(r.ma20) / af) if pd.notna(r.ma20) else 0.0
+                panic_cands.append({
+                    "symbol": sym,
+                    "name": name_map.get(sym, sym),
+                    "industry": ind_map.get(sym, ""),
+                    "close": round(float(r.close), 3),
+                    "ret_10d_pct": round(float(r.ret_10d) * 100.0, 2),
+                    "ma20_raw": round(ma20_raw, 4),
+                })
+                if len(panic_cands) >= 8:
+                    break
+
+    sw_ma20_map: Dict[str, Dict[str, float]] = {}
+    symbols_for_ma20 = list(dict.fromkeys([*sw_b1_holds, *(c["symbol"] for c in panic_cands)]))
+    if not day_df.empty:
+        for sym in symbols_for_ma20:
+            if sym in day_df.index:
+                r = day_df.loc[sym]
+                af = float(r["adj_factor"]) if float(r["adj_factor"]) > 0 else 1.0
+                ma20_raw = (float(r["ma20"]) / af) if pd.notna(r["ma20"]) else 0.0
+                sw_ma20_map[sym] = {
+                    "prev_close": round(float(r["close"]), 4),
+                    "ma20_raw": round(ma20_raw, 4),
+                    "adj_factor": round(af, 6),
+                }
+
     data_as_of_iso = f"{latest_td[:4]}-{latest_td[4:6]}-{latest_td[6:]}"
     return {
         "schema_version": "experimental_stock_signal_v1",
@@ -282,6 +348,17 @@ def build_experimental_signal_payload(
         "data_as_of": data_as_of_iso,
         "v1_e": v1_e_out,
         "v1_d": v1_d_out,
+        "sw_b1": {
+            "role": "panic_swing_candidate",
+            "breadth_ma20_pct": round(breadth_ma20 * 100.0, 2) if math.isfinite(breadth_ma20) else None,
+            "panic_threshold_pct": 12.0,
+            "recovery_threshold_pct": 45.0,
+            "panic_open": panic_open,
+            "breadth_recovered": breadth_recovered,
+            "safe_pool_size": len(safe_pool),
+            "panic_candidates": panic_cands,
+            "ma20_ref": sw_ma20_map,
+        },
         "t1_a": {
             "role": "experimental_control",
             "regime_open": regime_open,
@@ -444,11 +521,12 @@ def _refresh_live_data(
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="导出实验观察轨（V1-E / V1-D / T1-A）最新前向信号")
+    ap = argparse.ArgumentParser(description="导出实验观察轨（V1-E / V1-D / SW-B1 / T1-A）最新前向信号")
     ap.add_argument("--live", action="store_true", help="轻量实时增量模式（自动刷新至 t-1 收盘，零前视）")
     ap.add_argument("--v1-e-holds", default="")
     ap.add_argument("--v1-d-holds", default="")
     ap.add_argument("--t1-a-holds", default="")
+    ap.add_argument("--sw-b1-holds", default="")
     ap.add_argument("--out", default=str(SIGNAL_OUT))
     args = ap.parse_args(argv)
 
@@ -461,6 +539,7 @@ def main(argv: list[str] | None = None) -> int:
     v1_e_holds = [s.strip() for s in args.v1_e_holds.split(",") if s.strip()]
     v1_d_holds = [s.strip() for s in args.v1_d_holds.split(",") if s.strip()]
     t1_a_holds = [s.strip() for s in args.t1_a_holds.split(",") if s.strip()]
+    sw_b1_holds = [s.strip() for s in args.sw_b1_holds.split(",") if s.strip()]
 
     if args.live:
         sig_d, exec_d, db_df, adj_now, adj_prev_6m, amt_map, tail_df, csi_df = _refresh_live_data(
@@ -500,6 +579,7 @@ def main(argv: list[str] | None = None) -> int:
         v1_e_holds=v1_e_holds,
         v1_d_holds=v1_d_holds,
         t1_a_holds=t1_a_holds,
+        sw_b1_holds=sw_b1_holds,
         source_tag=src_tag,
     )
     out_p = Path(args.out)

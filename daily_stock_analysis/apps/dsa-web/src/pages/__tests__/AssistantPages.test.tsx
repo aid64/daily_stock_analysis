@@ -283,6 +283,17 @@ describe('SimulationComparePage', () => {
             attribution_counts: { quarterly_rebalance: 1 },
           },
           {
+            name: 'SW-B1_市场宽度极恐慌抄底',
+            role: 'panic_swing_candidate',
+            nav: 13000.0,
+            return_pct: 0.0,
+            drawdown_pct: 0.0,
+            trades: 0,
+            total_fees: 0.0,
+            positions: {},
+            attribution_counts: { breadth_recovery: 1 },
+          },
+          {
             name: 'T1-A_20日放量突破_ATR止损',
             role: 'aggressive_control',
             nav: 13000.0,
@@ -327,6 +338,16 @@ describe('SimulationComparePage', () => {
                 fcf_yield_pct: 2.36,
               },
             ],
+          },
+          sw_b1: {
+            role: 'panic_swing_candidate',
+            breadth_ma20_pct: 40.02,
+            panic_threshold_pct: 12.0,
+            recovery_threshold_pct: 45.0,
+            panic_open: false,
+            breadth_recovered: false,
+            safe_pool_size: 220,
+            panic_candidates: [],
           },
           t1_a: {
             role: 'experimental_control',
@@ -505,10 +526,16 @@ describe('SimulationComparePage', () => {
     expect(screen.getByText(/跨档位风险收益前沿/)).toBeInTheDocument();
     expect(screen.getByText('50% R1 + 50% D双引擎(25%B1+25%C3)')).toBeInTheDocument();
 
-    // 物理隔离纯个股实验观察轨（V1-E / V1-D / T1-A）与归因徽标均正常渲染
-    expect(screen.getByText(/纯个股实验观察轨（V1-E \/ V1-D \/ T1-A）/)).toBeInTheDocument();
+    // 物理隔离纯个股实验观察轨（V1-E / V1-D / SW-B1 / T1-A）与归因徽标均正常渲染
+    expect(screen.getByText(/纯个股实验观察轨（V1-E \/ V1-D \/ SW-B1 \/ T1-A）/)).toBeInTheDocument();
     expect(screen.getByText('独立台账 · 不入核心门禁')).toBeInTheDocument();
     expect(screen.getByText('V1-E_深度净现金_6M动量')).toBeInTheDocument();
+    expect(screen.getByText('SW-B1_市场宽度极恐慌抄底')).toBeInTheDocument();
+    expect(screen.getByText('恐慌波段')).toBeInTheDocument();
+    expect(screen.getByText('宽度修复×1')).toBeInTheDocument();
+    expect(screen.getByText('40.0%')).toBeInTheDocument();
+    expect(screen.getByText(/安全池 220 只/)).toBeInTheDocument();
+    expect(screen.getByText('常态空仓休眠')).toBeInTheDocument();
     expect(screen.getByText('硬止损×1')).toBeInTheDocument();
     expect(screen.getByText(/大商股份 \(600694\.SH · 百货\)/)).toBeInTheDocument();
     expect(screen.getByText(/广日股份 \(600894\.SH · 运输设备\)/)).toBeInTheDocument();

@@ -447,17 +447,18 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:  # noqa: BLE001 - 门禁提醒失败不拖垮每日纸面记账
             logger.warning("[v6-gate] 前向门禁检查/告警异常（已跳过）: %r", exc)
 
-        # 纯个股独立实验观察轨（V1-E / V1-D / T1-A）：严格非阻断、独立落盘 v6_experimental_ledger.json，
+        # 纯个股独立实验观察轨（V1-E / V1-D / SW-B1 / T1-A）：严格非阻断、独立落盘 v6_experimental_ledger.json，
         # 绝不触碰核心 60 日纸面账本或晋级熔断门禁。
         try:
             exp_ledger_p = _PROJECT_ROOT / "output" / "v6_experimental_ledger.json"
-            exp_holds: Dict[str, list[str]] = {"v1_e": [], "v1_d": [], "t1_a": []}
+            exp_holds: Dict[str, list[str]] = {"v1_e": [], "v1_d": [], "t1_a": [], "sw_b1": []}
             if exp_ledger_p.exists():
                 edata = json.loads(exp_ledger_p.read_text(encoding="utf-8"))
                 esl = edata.get("sleeves") or {}
                 exp_holds["v1_e"] = list(((esl.get("V1-E_深度净现金_6M动量") or {}).get("positions") or {}).keys())
                 exp_holds["v1_d"] = list(((esl.get("V1-D_深度净现金_纯左侧") or {}).get("positions") or {}).keys())
                 exp_holds["t1_a"] = list(((esl.get("T1-A_20日放量突破_ATR止损") or {}).get("positions") or {}).keys())
+                exp_holds["sw_b1"] = list(((esl.get("SW-B1_市场宽度极恐慌抄底") or {}).get("positions") or {}).keys())
             exp_sig_cmd = [py_exe, str(_QUANT_SCRIPTS / "export_experimental_stock_signal.py")]
             if not args.skip_fetch:
                 exp_sig_cmd.append("--live")
@@ -467,6 +468,8 @@ def main(argv: list[str] | None = None) -> int:
                 exp_sig_cmd.extend(["--v1-d-holds", ",".join(exp_holds["v1_d"])])
             if exp_holds["t1_a"]:
                 exp_sig_cmd.extend(["--t1-a-holds", ",".join(exp_holds["t1_a"])])
+            if exp_holds["sw_b1"]:
+                exp_sig_cmd.extend(["--sw-b1-holds", ",".join(exp_holds["sw_b1"])])
             _run_step(exp_sig_cmd, "export_experimental_stock_signal")
 
             exp_trk_cmd = [

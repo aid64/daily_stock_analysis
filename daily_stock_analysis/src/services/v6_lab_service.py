@@ -643,6 +643,16 @@ def render_v6_lab_text(snapshot: Dict[str, Any]) -> str:
             lines.append(
                 f"- [{sl.get('role')}] {sl['name']}：¥{sl['nav']:,.2f}（{sl['return_pct']:+.2f}% / 回撤 {sl['drawdown_pct']:.2f}%）｜ {holds}{attr_s}"
             )
+        exp_sig_blk = exp_lab.get("signal") or {}
+        sw_blk = exp_sig_blk.get("sw_b1") if isinstance(exp_sig_blk, dict) else None
+        if isinstance(sw_blk, dict) and isinstance(sw_blk.get("breadth_ma20_pct"), (int, float)):
+            sw_state = "极恐慌开闸抄底" if sw_blk.get("panic_open") else (
+                "宽度修复离场区" if sw_blk.get("breadth_recovered") else "常态休眠空仓"
+            )
+            lines.append(
+                f"主板市场宽度温度 [{exp_sig_blk.get('data_as_of') or '-'}]：{sw_blk['breadth_ma20_pct']:.1f}% 站上 MA20"
+                f"（<12% 触发 / 安全池 {sw_blk.get('safe_pool_size', 0)} 只 · {sw_state}）"
+            )
 
     cmp_doc = snapshot.get("direction_comparison")
     if cmp_doc and isinstance(cmp_doc.get("strategies"), dict):

@@ -65,6 +65,7 @@ const CAPITAL_TIER_LABELS: Record<string, string> = {
 const EXP_ROLE_LABELS: Record<string, string> = {
   value_candidate: '价值主选',
   value_ab_control: '左侧对照',
+  panic_swing_candidate: '恐慌波段',
   aggressive_control: '激进对照',
 };
 
@@ -72,6 +73,9 @@ const EXP_ATTR_LABELS: Record<string, string> = {
   quarterly_rebalance: '季频换仓',
   hard_stop: '硬止损',
   atr_trailing_stop: 'ATR追踪止损',
+  breadth_recovery: '宽度修复',
+  ma20_rebound: '反抽MA20',
+  time_stop: '时间止损',
   limit_up_or_gap_skipped: '高开/涨停跳过',
   limit_down_blocked: '跌停锁死',
 };
@@ -584,7 +588,7 @@ export default function SimulationComparePage() {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-base font-semibold">
-                    纯个股实验观察轨（V1-E / V1-D / T1-A）
+                    纯个股实验观察轨（V1-E / V1-D / SW-B1 / T1-A）
                   </h2>
                   <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
                     独立台账 · 不入核心门禁
@@ -620,9 +624,11 @@ export default function SimulationComparePage() {
                       const roleBadgeCls =
                         sl.role === 'value_candidate'
                           ? 'mr-1.5 inline-block rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300'
-                          : sl.role === 'aggressive_control'
-                            ? 'mr-1.5 inline-block rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400'
-                            : 'mr-1.5 inline-block rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-600 dark:text-sky-400';
+                          : sl.role === 'panic_swing_candidate'
+                            ? 'mr-1.5 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300'
+                            : sl.role === 'aggressive_control'
+                              ? 'mr-1.5 inline-block rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400'
+                              : 'mr-1.5 inline-block rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-600 dark:text-sky-400';
                       return (
                         <tr key={sl.name} className="border-b last:border-0">
                           <td className="py-1.5 pr-3 font-medium whitespace-nowrap">
@@ -714,37 +720,84 @@ export default function SimulationComparePage() {
                     ) : null}
                   </div>
 
-                  {expLab.signal.t1_a ? (
-                    <div className="space-y-1 text-xs md:border-l md:pl-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold">T1-A 激进突破对照（沪深300 MA60 闸）</span>
-                        <span
-                          className={
-                            expLab.signal.t1_a.regime_open
-                              ? 'rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300'
-                              : 'rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground'
-                          }
-                        >
-                          {expLab.signal.t1_a.regime_open ? '开闸可建仓' : '关闸空仓防守'}
-                        </span>
-                      </div>
-                      <p className="text-muted-foreground">
-                        沪深300 收盘 {typeof expLab.signal.t1_a.csi300_close === 'number' ? expLab.signal.t1_a.csi300_close.toFixed(2) : '-'}
-                        {' / '}MA60 {typeof expLab.signal.t1_a.csi300_ma60 === 'number' ? expLab.signal.t1_a.csi300_ma60.toFixed(2) : '-'}
-                      </p>
-                      <p className="text-muted-foreground">
-                        今日突破候选：
-                        {(expLab.signal.t1_a.breakout_candidates ?? []).length > 0 ? (
-                          <span className="font-medium text-foreground">
-                            {(expLab.signal.t1_a.breakout_candidates ?? [])
-                              .slice(0, 4)
-                              .map((c) => `${c.name ?? c.symbol}(${c.symbol})`)
-                              .join('、')}
-                          </span>
-                        ) : (
-                          <span>无（当前维持空仓或等待止损触发归因）</span>
-                        )}
-                      </p>
+                  {expLab.signal.t1_a || expLab.signal.sw_b1 ? (
+                    <div className="space-y-2.5 text-xs md:border-l md:pl-3">
+                      {expLab.signal.sw_b1 ? (
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold">SW-B1 市场宽度极恐慌抄底（&lt;12% 触发）</span>
+                            <span
+                              className={
+                                expLab.signal.sw_b1.panic_open
+                                  ? 'rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300'
+                                  : 'rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground'
+                              }
+                            >
+                              {expLab.signal.sw_b1.panic_open
+                                ? '极恐慌开闸抄底'
+                                : expLab.signal.sw_b1.breadth_recovered
+                                  ? '宽度修复离场区'
+                                  : '常态空仓休眠'}
+                            </span>
+                          </div>
+                          <p className="text-muted-foreground">
+                            主板宽度（站上 MA20）{' '}
+                            <span className="font-medium text-foreground">
+                              {typeof expLab.signal.sw_b1.breadth_ma20_pct === 'number'
+                                ? `${expLab.signal.sw_b1.breadth_ma20_pct.toFixed(1)}%`
+                                : '-'}
+                            </span>
+                            {' · '}安全池 {expLab.signal.sw_b1.safe_pool_size ?? 0} 只
+                          </p>
+                          {(expLab.signal.sw_b1.panic_candidates ?? []).length > 0 ? (
+                            <p className="text-muted-foreground">
+                              恐慌深跌候选：
+                              <span className="font-medium text-foreground">
+                                {(expLab.signal.sw_b1.panic_candidates ?? [])
+                                  .slice(0, 4)
+                                  .map(
+                                    (c) =>
+                                      `${c.name ?? c.symbol}(${c.symbol}${typeof c.ret_10d_pct === 'number' ? ` ${c.ret_10d_pct.toFixed(1)}%` : ''})`,
+                                  )
+                                  .join('、')}
+                              </span>
+                            </p>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      {expLab.signal.t1_a ? (
+                        <div className={expLab.signal.sw_b1 ? 'space-y-1 border-t pt-2' : 'space-y-1'}>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold">T1-A 激进突破对照（沪深300 MA60 闸）</span>
+                            <span
+                              className={
+                                expLab.signal.t1_a.regime_open
+                                  ? 'rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300'
+                                  : 'rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground'
+                              }
+                            >
+                              {expLab.signal.t1_a.regime_open ? '开闸可建仓' : '关闸空仓防守'}
+                            </span>
+                          </div>
+                          <p className="text-muted-foreground">
+                            沪深300 收盘 {typeof expLab.signal.t1_a.csi300_close === 'number' ? expLab.signal.t1_a.csi300_close.toFixed(2) : '-'}
+                            {' / '}MA60 {typeof expLab.signal.t1_a.csi300_ma60 === 'number' ? expLab.signal.t1_a.csi300_ma60.toFixed(2) : '-'}
+                          </p>
+                          <p className="text-muted-foreground">
+                            今日突破候选：
+                            {(expLab.signal.t1_a.breakout_candidates ?? []).length > 0 ? (
+                              <span className="font-medium text-foreground">
+                                {(expLab.signal.t1_a.breakout_candidates ?? [])
+                                  .slice(0, 4)
+                                  .map((c) => `${c.name ?? c.symbol}(${c.symbol})`)
+                                  .join('、')}
+                              </span>
+                            ) : (
+                              <span>无（当前维持空仓或等待止损触发归因）</span>
+                            )}
+                          </p>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
